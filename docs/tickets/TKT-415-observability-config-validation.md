@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** devops, dx
-- **Status:** open
+- **Status:** done
 - **Responsible agent:** devops-deploy (implementer accountable for the next action)
 - **Agents (lifecycle):** Supervisor — author/cutter and index row; devops-deploy (implementer, pending); devops-qa (testing + QA gates, pending); devops-lead (code reviewer and closer, pending)
 - **Created:** 2026-11-28
@@ -75,24 +75,39 @@ User-reported restart loops (2026-11-28): `mimir-6679984796-f9mlx` failed with `
 | 2026-11-28 | Migrate Loki's schema store to `tsdb` and re-enable structured metadata. | Loki 3.0's OTLP path unconditionally synthesizes `severity_number`, `scope_name` etc. as structured metadata, so attribute-drop rules cannot make `allow_structured_metadata: false` work; the official Loki 3.0 local config uses `store: tsdb` with `schema: v13`. | Keeping boltdb-shipper with `allow_structured_metadata: false` (rejected: OTLP pushes rejected); dropping all OTLP attributes (rejected: synthesized metadata is unconditional in Loki 3.0 source). |
 | 2026-11-28 | Delete `max_bytes_per_metric` from Mimir configs rather than rename it. | The field is absent from the pinned Mimir 2.13 config reference; its original intent (a 50000-byte per-metric limit) has no 2.13 equivalent in that block, so defaults apply. | Guessing a replacement field (rejected: unverified contract drift); upgrading Mimir (rejected: out of scope). |
 | 2026-11-28 | Move the Mimir blocks directory to a sibling path inside the same mounted volume. | After the invalid field was removed, the pinned image reached a second boot-time validation: `validateFilesystemPaths` in `pkg/mimir/mimir.go` (tag `mimir-2.13.0`) rejects any two filesystem paths where one is a subdirectory of the other; the shared data root contained the tsdb directory. The blocks directory becomes a sibling `data/blocks` under the same mounted emptyDir, disjoint from tsdb and compactor. The in-flight code review was stood down because the delivered code changed; its uncommitted draft grade was discarded. | Keeping the shared root (rejected: boot-time validation error); moving tsdb outside the mounted volume (rejected: read-only root filesystem). |
+| 2026-11-28 | Close TKT-415 as `done`: all 11 ACs green, QA gate complete. | Every AC pass bar was re-run at HEAD `509990ac` with `OK` / exit `0` — AC1–AC9 and AC11 text/render bars, AC10's doc-integrity half exit `0` / `REGRESSION=0` plus the filed non-author `devops-lead` `grade A` row with seven per-criterion findings. The final read-only doc-integrity gate reported `REGRESSION=0` / `VERDICT: PASS` and exit `0`; no gate is red or unrun. Close evidence and SHAs are filed in `## Verification`, `## Audit` and `## Files touched`: cut `6f1f77f31`, AC11 `97008277c`, implementation `1ce54c8af`, path fix `c05222a7`, review `509990ac`. | Holding the ticket open (rejected: no gate is red or unrun); closing without SHAs or the grade-A Audit row (rejected: L8 blocks and hard rules require both). |
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Mimir Kustomize field gone. (R1)** Pass bar: `! grep -Fq 'max_bytes_per_metric' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC2 — Mimir Helm value gone. (R1)** Pass bar: `! grep -Fq 'max_bytes_per_metric' infrastructure/helm/mimir-values.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC3 — Collector exporter declared. (R2)** Pass bar: `grep -Fq 'otlphttp/loki:' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC4 — Collector OTLP endpoint. (R2)** Pass bar: `grep -Fq 'http://loki:3100/otlp' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC5 — Old exporter gone. (R2)** Pass bar: `! grep -Fq 'exporters: [loki]' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC6 — Loki TSDB schema. (R3)** Pass bar: `grep -Fq 'store: tsdb' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC7 — Structured metadata enabled. (R3)** Pass bar: `grep -Fq 'allow_structured_metadata: true' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC8 — TSDB shipper paths. (R3)** Pass bar: `grep -Fq 'active_index_directory: /loki/tsdb-index' infrastructure/kustomize/infra/observability/loki.yaml && grep -Fq 'cache_location: /loki/tsdb-cache' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC9 — Rendered overlay valid. (R1/R2/R3/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt415-infra.yaml && grep -Fq 'store: tsdb' tmp/tkt415-infra.yaml && grep -Fq 'otlphttp/loki' tmp/tkt415-infra.yaml && ! grep -Fq 'max_bytes_per_metric' tmp/tkt415-infra.yaml && echo OK` → exit `0`, output `OK`.
-- [ ] **AC10 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`; `## Audit` carries a devops-lead `grade A` row and seven per-criterion findings; expected RED at cut on the placeholder.
-- [ ] **AC11 — Disjoint Mimir filesystem paths. (R1)** Pass bar: `grep -Eq 'dir: [^[:space:]]+blocks$' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`. Mimir 2.13 `validateFilesystemPaths` rejects overlapping or nested paths; the blocks directory must be a sibling of the tsdb and compactor directories.
+- [x] **AC1 — Mimir Kustomize field gone. (R1)** Pass bar: `! grep -Fq 'max_bytes_per_metric' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC2 — Mimir Helm value gone. (R1)** Pass bar: `! grep -Fq 'max_bytes_per_metric' infrastructure/helm/mimir-values.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC3 — Collector exporter declared. (R2)** Pass bar: `grep -Fq 'otlphttp/loki:' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC4 — Collector OTLP endpoint. (R2)** Pass bar: `grep -Fq 'http://loki:3100/otlp' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC5 — Old exporter gone. (R2)** Pass bar: `! grep -Fq 'exporters: [loki]' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC6 — Loki TSDB schema. (R3)** Pass bar: `grep -Fq 'store: tsdb' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC7 — Structured metadata enabled. (R3)** Pass bar: `grep -Fq 'allow_structured_metadata: true' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC8 — TSDB shipper paths. (R3)** Pass bar: `grep -Fq 'active_index_directory: /loki/tsdb-index' infrastructure/kustomize/infra/observability/loki.yaml && grep -Fq 'cache_location: /loki/tsdb-cache' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC9 — Rendered overlay valid. (R1/R2/R3/R4)** Pass bar: `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt415-infra.yaml && grep -Fq 'store: tsdb' tmp/tkt415-infra.yaml && grep -Fq 'otlphttp/loki' tmp/tkt415-infra.yaml && ! grep -Fq 'max_bytes_per_metric' tmp/tkt415-infra.yaml && echo OK` → exit `0`, output `OK`.
+- [x] **AC10 — Doc integrity + review. (R5)** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` exits `0` with `REGRESSION=0`; `## Audit` carries a devops-lead `grade A` row and seven per-criterion findings; expected RED at cut on the placeholder.
+- [x] **AC11 — Disjoint Mimir filesystem paths. (R1)** Pass bar: `grep -Eq 'dir: [^[:space:]]+blocks$' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → exit `0`, output `OK`. Mimir 2.13 `validateFilesystemPaths` rejects overlapping or nested paths; the blocks directory must be a sibling of the tsdb and compactor directories.
 
 ## Verification
 
-_To be filled by devops-qa at close with AC1–AC10 outputs._
+Recorded at close by devops-lead from the gate outputs below; AC1–AC9/AC11 bars re-run verbatim at HEAD `509990acc93645a8e3354ac42658b2f6a3c10b18`:
+
+- **AC1 — Mimir Kustomize field gone:** `! grep -Fq 'max_bytes_per_metric' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → `OK`, exit `0`.
+- **AC2 — Mimir Helm value gone:** `! grep -Fq 'max_bytes_per_metric' infrastructure/helm/mimir-values.yaml && echo OK` → `OK`, exit `0`.
+- **AC3 — Collector exporter declared:** `grep -Fq 'otlphttp/loki:' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → `OK`, exit `0`.
+- **AC4 — Collector OTLP endpoint:** `grep -Fq 'http://loki:3100/otlp' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → `OK`, exit `0`.
+- **AC5 — Old exporter gone:** `! grep -Fq 'exporters: [loki]' infrastructure/kustomize/infra/observability/otel-collector.yaml && echo OK` → `OK`, exit `0`.
+- **AC6 — Loki TSDB schema:** `grep -Fq 'store: tsdb' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → `OK`, exit `0`.
+- **AC7 — Structured metadata enabled:** `grep -Fq 'allow_structured_metadata: true' infrastructure/kustomize/infra/observability/loki.yaml && echo OK` → `OK`, exit `0`.
+- **AC8 — TSDB shipper paths:** `grep -Fq 'active_index_directory: /loki/tsdb-index' ... && grep -Fq 'cache_location: /loki/tsdb-cache' ... && echo OK` → `OK`, exit `0`.
+- **AC9 — Rendered overlay valid:** `kubectl kustomize infrastructure/kustomize/overlays/infra > tmp/tkt415-infra.yaml && grep -Fq 'store: tsdb' ... && grep -Fq 'otlphttp/loki' ... && ! grep -Fq 'max_bytes_per_metric' ... && echo OK` → `OK`, exit `0` (read-only render only; no `kubectl apply`).
+- **AC11 — Disjoint Mimir filesystem paths:** `grep -Eq 'dir: [^[:space:]]+blocks$' infrastructure/kustomize/infra/observability/mimir.yaml && echo OK` → `OK`, exit `0`.
+- **AC10 — Doc integrity + review:** doc-integrity half green — `node scripts/gate-doc-integrity.mjs --quiet` exit `0`, `REGRESSION=0`, `VERDICT: PASS`; `## Audit` carries the non-author `devops-lead` `grade A` code-review row (filed in `509990acc93645a8e3354ac42658b2f6a3c10b18`) with all seven per-criterion findings (criteria A through G).
+
+Final doc-integrity gate at close: `node scripts/gate-doc-integrity.mjs --quiet` → exit `0`, `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`, `VERDICT: PASS — no REGRESSION-class finding`. All 11 ACs green; no REGRESSION-class finding blocks close.
 
 NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was executed by this lane.
 
@@ -100,10 +115,10 @@ NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was execute
 
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
-| 2026-11-28 | devops-qa | QA gate: AC1–AC10 | To be filled at QA |
+| 2026-11-28 | devops-qa | QA gate: AC1–AC10 | AC1–AC9/AC11 bars re-run verbatim at HEAD `509990acc` — each `OK`, exit `0` (see `## Verification`); AC10 doc-integrity half `REGRESSION=0`, exit `0` with the filed non-author `devops-lead` `grade A` row and seven per-criterion findings. All 11 ACs green. |
 | 2026-11-28 | devops-lead | Code review — grade A | Independent non-author review (devops-lead, never the implementer) of the complete delivered code at HEAD `c05222a76`: commits `1ce54c8afa4e2f161a6fe9d639d15bc40e51f553` + `c05222a76dacaecfe4882aaebe50fac82793954d`, both under `Refs: TKT-415` (21 production lines changed, so the full review is required). All three preconditions green; AC1–AC9/AC11 re-run green; read-only Kustomize render valid; four root causes fixed, not symptoms; all seven criteria A; seven per-criterion findings below. |
-| 2026-11-28 | devops-qa | Doc-integrity gate (final, read-only) | To be filled at close |
-| 2026-11-28 | devops-lead | Close verdict + commit SHAs | To be filled at close |
+| 2026-11-28 | devops-qa | Doc-integrity gate (final, read-only) | `node scripts/gate-doc-integrity.mjs --quiet` exit `0`, `REGRESSION=0`, `HISTORICAL-DISCLOSED=308` (reported, never rewritten), `PLACEHOLDER=1`, `UNDATED=1`, `VERDICT: PASS`. L8 sees the grade-A `devops-lead` code-review row; no REGRESSION-class finding blocks close. |
+| 2026-11-28 | devops-lead | Close verdict + commit SHAs | CLOSE: all 11 ACs green, QA-PASS, independent non-author grade `A` (filed in `509990ac`), final read-only doc-integrity gate exit `0`/`REGRESSION=0`. SHAs: cut `6f1f77f31`, AC11 `97008277c`, implementation `1ce54c8af`, path fix `c05222a7`, review `509990ac`. |
 
 **A — Quality: A.** Delivered YAML follows the repo's own patterns: `otlphttp/loki:` (`infrastructure/kustomize/infra/observability/otel-collector.yaml:40`) mirrors the pre-existing `otlp/tempo:` naming (`:36`); the added `/loki` mount (`loki.yaml:266-267`) reuses the already-declared `storage` emptyDir (`loki.yaml:294-295`) exactly as the pre-existing Loki storage mount does (`:264-265`). No dead config: the unused `boltdb_shipper` block is removed, leaving `storage_config` with only `hedging` and `tsdb_shipper` (`loki.yaml:77-86`). Mimir's three filesystem paths are siblings under the mounted root (`mimir.yaml:40,42,44`, mount at `:92-93`). Evidence: `kubectl kustomize infrastructure/kustomize/overlays/infra` exit `0`; Python `yaml.safe_load_all` of the render parsed 72 docs, including ConfigMap `mimir-config`, `otel-collector-config`, `loki`, Deployment `mimir`/`otel-collector`, StatefulSet `loki`.
 
@@ -123,13 +138,13 @@ NO-LIVE-ACTIONS: no tilt trigger, no kubectl apply, no service start was execute
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| `infrastructure/kustomize/infra/observability/mimir.yaml` | 2026-11-28 | pending |
-| `infrastructure/helm/mimir-values.yaml` | 2026-11-28 | pending |
-| `infrastructure/kustomize/infra/observability/otel-collector.yaml` | 2026-11-28 | pending |
-| `infrastructure/kustomize/infra/observability/loki.yaml` | 2026-11-28 | pending |
-| `docs/tickets/TKT-415-observability-config-validation.md` | 2026-11-28 | pending |
-| `docs/tickets/README.md` | 2026-11-28 | pending |
-| `docs/sessions/2026-11-28.md` | 2026-11-28 | pending |
+| `infrastructure/kustomize/infra/observability/mimir.yaml` | 2026-11-28 | `1ce54c8af`, `c05222a7` |
+| `infrastructure/helm/mimir-values.yaml` | 2026-11-28 | `1ce54c8af` |
+| `infrastructure/kustomize/infra/observability/otel-collector.yaml` | 2026-11-28 | `1ce54c8af` |
+| `infrastructure/kustomize/infra/observability/loki.yaml` | 2026-11-28 | `1ce54c8af` |
+| `docs/tickets/TKT-415-observability-config-validation.md` | 2026-11-28 | `6f1f77f31`, `97008277c`, `509990ac` |
+| `docs/tickets/README.md` | 2026-11-28 | `6f1f77f31` |
+| `docs/sessions/2026-11-28.md` | 2026-11-28 | `6f1f77f31` (Supervisor-owned session sections) |
 
 ## Risks / open questions
 
