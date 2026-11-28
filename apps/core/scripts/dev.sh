@@ -48,6 +48,7 @@ Notes:
   - Health endpoint: http://localhost:8080/healthz
   - HTTP PORT 8080, gRPC GRPC_PORT 50051
   - Debug mode serves Delve on :8999 with DEBUG=1 (see .air.debug.toml full_bin)
+  - Debug mode also appends console output to apps/core/logs/core-debug.log (gitignored).
 
 Options:
   --debug     Run with Delve via air -c .air.debug.toml (:8999, DEBUG=1).
@@ -163,6 +164,17 @@ if ! command -v air >/dev/null 2>&1; then
 fi
 
 if [ "$DEBUG_MODE" -eq 1 ]; then
-  exec air -c .air.debug.toml
+  # Keep both channels: console stays live, and every byte is appended to a
+  # file outside tmp/ (Air's clean_on_exit wipes tmp/ when it exits).
+  LOG_DIR="$APP_DIR/logs"
+  mkdir -p "$LOG_DIR"
+  LOG_FILE="$LOG_DIR/core-debug.log"
+  (umask 077; : >>"$LOG_FILE")
+  printf 'dev.sh [core]: debug log -> %s (console output preserved)\n' "$LOG_FILE" >&2
+  set +e
+  air -c .air.debug.toml 2>&1 | tee -a "$LOG_FILE"
+  status=$?
+  set -e
+  exit "$status"
 fi
 exec air -c .air.toml
