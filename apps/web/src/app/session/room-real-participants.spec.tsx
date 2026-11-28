@@ -185,10 +185,13 @@ function makeWorld(): CallScreenDeps {
 
 /* -------------------------- the device seam ------------------------ */
 
-/** The fabricated stream: jsdom has no `MediaStream` constructor. */
+/** The fabricated device stream: jsdom has no `MediaStream` constructor. */
 function makeFakeStream(): MediaStream {
   return {
-    getTracks: () => [{ stop: () => undefined }],
+    getTracks: () => [
+      { kind: 'audio', stop: () => undefined },
+      { kind: 'video', stop: () => undefined },
+    ],
   } as unknown as MediaStream;
 }
 

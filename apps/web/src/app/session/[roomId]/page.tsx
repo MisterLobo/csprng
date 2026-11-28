@@ -1577,6 +1577,26 @@ export function CallScreen({
   if (!inCall) return null;
 
   /*
+   * TKT-207aj: acquisition can land an audio-only or video-only stream (or
+   * none at all). A missing track is an unconditional off state; the raw
+   * user toggle is an override only for a track that actually exists, so
+   * neither the tile nor the controls claim a mic or camera we never got.
+   */
+  const localTracks = previewStreamRef.current?.getTracks() ?? [];
+  const noAudio = !localTracks.some((track) => track.kind === 'audio');
+  const noVideo = !localTracks.some((track) => track.kind === 'video');
+  const effectiveMuted = noAudio || muted;
+  const effectiveVideoOff = noVideo || cameraOff;
+  const toggleMute = (): void => {
+    if (noAudio) return;
+    setMuted((m) => !m);
+  };
+  const toggleCamera = (): void => {
+    if (noVideo) return;
+    setCameraOff((c) => !c);
+  };
+
+  /*
    * The REAL participant set (TKT-207n).
    *
    * The LOCAL participant carries the lobby's REAL device stream, read
@@ -1590,8 +1610,8 @@ export function CallScreen({
     name: 'You',
     stream: previewStreamRef.current,
     isLocal: true,
-    muted,
-    videoOff: cameraOff,
+    muted: effectiveMuted,
+    videoOff: effectiveVideoOff,
   };
 
   /*
@@ -1856,8 +1876,8 @@ export function CallScreen({
             <button
               type="button"
               aria-label="Mute"
-              aria-pressed={muted}
-              onClick={() => setMuted((m) => !m)}
+              aria-pressed={effectiveMuted}
+              onClick={toggleMute}
               style={{
                 width: 60,
                 height: 60,
@@ -1874,8 +1894,8 @@ export function CallScreen({
             <button
               type="button"
               aria-label="Camera"
-              aria-pressed={!cameraOff}
-              onClick={() => setCameraOff((c) => !c)}
+              aria-pressed={!effectiveVideoOff}
+              onClick={toggleCamera}
               style={{
                 width: 60,
                 height: 60,
@@ -1952,8 +1972,8 @@ export function CallScreen({
         ) : (
           <ControlsBar
             surface="session"
-            muted={muted}
-            cameraOff={cameraOff}
+            muted={effectiveMuted}
+            cameraOff={effectiveVideoOff}
             sharing={sharing}
             recording={recording}
             transcriptOn={transcriptOpen}
@@ -1964,8 +1984,8 @@ export function CallScreen({
             showAnnotate={sharing}
             annotateOn={annotateOn}
             reconnecting={phase === 'reconnecting'}
-            onToggleMute={() => setMuted((m) => !m)}
-            onToggleCamera={() => setCameraOff((c) => !c)}
+            onToggleMute={toggleMute}
+            onToggleCamera={toggleCamera}
             onToggleShare={toggleShare}
             onWorkflow={() =>
               pushToast({
