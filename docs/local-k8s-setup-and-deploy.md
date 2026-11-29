@@ -29,7 +29,7 @@ The manual `kubectl apply -k` path applies only the overlay's resources (base + 
 | `helm`               | **Optional** — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the staging loop |
 | k3d                  | Local cluster plus the in-cluster registry                                                                                                 |
 | Tilt                 | Deploy/watch path; `setup-local.sh` execs into it and refuses to run it as root                                                            |
-| Go 1.23+             | `core` runtime and native host dev                                                                                                         |
+| Go 1.26+             | `core` runtime and native host dev                                                                                                         |
 | Rust 1.81+           | `signal` runtime                                                                                                                           |
 | Python 3.12+         | `ai` runtime                                                                                                                               |
 | .NET 10 SDK          | `ops` runtime                                                                                                                              |
@@ -229,3 +229,4 @@ Material claims above map to these files at HEAD. Path-only anchors are relative
 | N32  | `--observability` deprecated/no-op                                                                                                    | `setup-local.sh:13`, `61-62`, `120-122`                                                                                                            |
 | N33  | Help and unknown-flag handling                                                                                                        | `setup-local.sh:66-104`, `106-147`                                                                                                                 |
 | N34  | TKT-040 selector-safe label pattern                                                                                                   | `infrastructure/kustomize/overlays/staging/kustomization.yaml:18-25`; `infrastructure/kustomize/infra/kustomization.yaml:68-71`; `TKT-386:22` (R3) |
+| N35  | Go 1.26+ prerequisite for the `core` runtime                                                                                          | `apps/core/go.mod:3` (binding `go 1.26.0`); `apps/core/scripts/dev.sh:166-172` (best-effort version check warns below 1.25)                        |
