@@ -6,6 +6,8 @@ Contributor guide for the current, working procedure that brings up a **staging-
 
 The `fullstack` and `infra-only` dev modes appear below only as context — for example, to explain which flags are mutually exclusive or where the shared registry pin comes from. They are **not** the subject of this guide.
 
+**Switching modes overwrites the dev workloads in place — it does not recreate the cluster or wipe data.** Staging applies the same `../../base` + `../../infra` resources with `environment: staging` labels and `:staging` image tags onto the shared cluster, so the dev-configured `gateway`, `core`, `signal`, `ai`, `ops` workloads are replaced by staging-configured ones. No cluster, namespace, registry, or PVC is recreated, and no data is deleted. To return to dev, re-run `sudo ./infrastructure/scripts/setup-local.sh` (default `fullstack`) or `tilt up -- --mode=fullstack`, which re-applies the dev labels and `:dev` tags onto the same cluster (N37).
+
 > Every command below is for **the user to run**. Automation agents must not run cluster or service commands (`kubectl`, `k3d`, `tilt`, `helm`, `docker`, port-forwards) under house rule 5. Nothing here was executed by an agent; the steps are documented from source bytes.
 
 ## The three staging entry points
@@ -234,3 +236,4 @@ Material claims above map to these files at HEAD. Path-only anchors are relative
 | N34  | TKT-040 selector-safe label pattern                                                                                                   | `infrastructure/kustomize/overlays/staging/kustomization.yaml:18-25`; `infrastructure/kustomize/infra/kustomization.yaml:68-71`; `TKT-386:22` (R3)                    |
 | N35  | Go 1.26+ prerequisite for the `core` runtime                                                                                          | `apps/core/go.mod:3` (binding `go 1.26.0`); `apps/core/scripts/dev.sh:166-172` (best-effort version check warns below 1.25)                                           |
 | N36  | Staging = Docker image build + deploy; no local dev services/live reload; Tilt UI streams logs of deployed workloads                  | `Tiltfile:267-330`; `Tiltfile:374-384`; `setup-local.sh:5-7`; `Tiltfile:386-402`                                                                                      |
+| N37  | Applying staging replaces dev workloads in place; shared cluster/data preserved; return via dev mode                                  | `infrastructure/kustomize/overlays/staging/kustomization.yaml:12-37`; `infrastructure/kustomize/overlays/dev/kustomization.yaml:7-38`; `TKT-386:208-211`              |
