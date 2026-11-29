@@ -260,6 +260,30 @@ Recorded by `backend-auth` for the reopened refresh-mode wiring. Every bar below
 
 Scoped gates at this slice: `go build ./internal/server/` exit 0, `go vet ./internal/server/` exit 0, `gofmt -l internal/server/auth_grpc.go internal/server/auth_grpc_refresh_mode_test.go` empty, `go tool staticcheck -checks SA1019 ./internal/server/` exit 0. `go test ./internal/server/ -run 'Auth|Refresh|Session|JWT' -count=1` exit 0; the full `go test ./internal/server/` still reports the eight pre-existing foreign reds already disclosed in `## Audit` and none is on this slice's paths. `node scripts/gate-doc-integrity.mjs --quiet` exit 0 with `REGRESSION=0`; both session-stamp gates exit 0.
 
+### Second-reopen delivery bars (2026-11-30)
+
+Recorded by `backend-auth` for the one-line production validator re-fix and its hermetic carrier. Every bar below was executed verbatim from the AC lines above at the repo root unless the bar changes directory; AC9 and AC13 use their by-addition operative bars. No AC box is ticked here (close bars), `Status` stays `in-progress`, and this append does not touch the landed verification rows, the composed-evidence line, the 2026-11-30 reopen decision row or `## Audit`. QA, the grade-A team-lead review, re-close of this child, re-close of parent TKT-416 and a fresh TKT-416g live re-proof remain owed.
+
+| AC | Exit | Pinned stdout / evidence |
+| -- | ---- | ------------------------ |
+| AC1 | 0 | `REFRESH_ISSUE_SEAM_OK` |
+| AC2 | 0 | `REFRESH_CREDENTIAL_SCOPED_OK` |
+| AC3 | 0 | `REFRESH_VALIDATION_OK` |
+| AC4 | 0 | `GATEWAY_REFRESH_FIELD_OK` |
+| AC5 | 0 | `ADDITIVE_CARRIER_OK` |
+| AC6 | 0 | `BFF_DISTINCT_PLANT_OK` |
+| AC7 | 0 | `NO_JS_STORAGE_OK` |
+| AC8 | 0 | `ROTATED_CREDENTIAL_EMITTED_OK` |
+| AC9 (operative F1 supersession) | 0 | `NO_NUMERIC_TTL` |
+| AC10 | 0 | `CLOSED_SURFACE_OK`; executed before this verification append, because the append makes the bar's `git diff --name-only HEAD -- …TKT-416*.md` guard red until this slice commits; re-verified clean after the commit is owed to the close lane. |
+| AC11 | 0 | `SCOPED_GATES_OK` |
+| AC12 | 0 | `total: (statements) 71.2%` (≥ 60%; `-skip "Live|Census"`; no venue or DSN) |
+| AC13 (operative F2 supersession) | 0 | `DEV_TTL_OVERRIDES_OK` |
+| AC14 | 0 | `REFRESH_MODE_ROUTED_OK` |
+| AC15 | 0 | `PROD_REFRESH_VALIDATOR_PINNED_OK`; `--- PASS: TestProductionRefreshConfigPinsRefreshAudience (0.00s)`, zero `--- FAIL`. The verbatim bar extracts only the `authSvc.Exchange.RefreshExchange = &authz.RefreshExchangeConfig{...}` block and requires the fixed-string `Validate: authz.RefreshExchangeValidate(authSvc.Validate)` pin with no base `Validate: authSvc.Validate` in that block; the hermetic carrier builds the same production-shaped config from `testAuthService()`, proves a `csprng-refresh` credential validates under `cfg.Validate` and an access-audience JWT is denied, then drives the same config through `authz.ExchangeAssertionRefresh` and denies an access JWT there. |
+
+Scoped gates at this slice: `go build ./...` exit 0 and `go vet ./...` exit 0 from `apps/core`; `gofmt -l internal/server/server.go internal/server/auth_grpc_production_refresh_config_test.go` empty; `go tool staticcheck -checks SA1019 ./internal/server/` exit 0. The production change is exactly one line: `server.go` `RefreshExchangeConfig.Validate` now pins `authz.RefreshExchangeValidate(authSvc.Validate)`; the `RefreshIssueConfig` pin and the file's other base-validator uses are untouched, and no ADR, sibling-ticket, TTL, schema, cookie or service byte is in scope. `node scripts/gate-doc-integrity.mjs --quiet` exit 0 with `REGRESSION=0`; both session-stamp gates exit 0.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |

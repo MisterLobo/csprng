@@ -945,7 +945,7 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 		// The refresh branch consumes the SAME real seams as the login
 		// path; no production caller leaves Writer/Families nil.
 		authSvc.Exchange.RefreshExchange = &authz.RefreshExchangeConfig{
-			Validate: authSvc.Validate,
+			Validate: authz.RefreshExchangeValidate(authSvc.Validate),
 			Denied:   authSvc.Denied,
 			Seen:     authSvc.Seen,
 			Families: families,
