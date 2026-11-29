@@ -11,9 +11,13 @@
 //! discipline (no-stub rule): when the Core endpoint is absent the client is
 //! not constructed at all ([`CoreRecordClient::from_env`] returns `None`);
 //! when constructed but Core is unreachable or denies, every failure maps to
-//! `UNAVAILABLE` — never a mocked record, never a default. A well-formed
-//! `found = false` yields `None` so the caller takes its constant-time
-//! dummy-record path (unknown/known-`sub` timing matches by construction).
+//! `UNAVAILABLE` — never a mocked record, never a default. The sole exception
+//! is `PutRecord`'s `ALREADY_EXISTS` (Core's already-ruled `email is already
+//! taken` conflict, TKT-331), preserved verbatim so the Gateway can answer
+//! HTTP 409 `email_taken` (TKT-331i); every other code stays generic. A
+//! well-formed `found = false` yields `None` so the caller takes its
+//! constant-time dummy-record path (unknown/known-`sub` timing matches by
+//! construction).
 
 use std::time::Duration;
 
@@ -122,7 +126,9 @@ impl CoreRecordClient {
     /// Narrow write: `sub` + record bytes in; upserts.
     /// An optional invite-token metadata value is relayed verbatim — Signal
     /// never inspects it; Core decides whether it authorizes the write.
-    /// Returns `Err(UNAVAILABLE)` for transport/Core-side denials.
+    /// Returns `Err(UNAVAILABLE)` for transport/Core-side denials, except a
+    /// Core `ALREADY_EXISTS` conflict, which is preserved verbatim for the
+    /// Gateway's HTTP 409 mapping.
     pub async fn put_record(
         &self,
         sub: &str,
@@ -148,10 +154,13 @@ impl CoreRecordClient {
                 .metadata_mut()
                 .insert(INVITE_TOKEN_KEY, token.clone());
         }
-        client
-            .put_record(request)
-            .await
-            .map_err(|_| unavailable())?;
+        client.put_record(request).await.map_err(|status| {
+            if status.code() == tonic::Code::AlreadyExists {
+                status
+            } else {
+                unavailable()
+            }
+        })?;
         Ok(())
     }
 }
@@ -180,6 +189,15 @@ pub(crate) mod test_support {
     #[derive(Clone, Default)]
     pub(crate) struct CapturingCore {
         pub(crate) puts: Arc<Mutex<Vec<CapturedPut>>>,
+        put_error: Arc<Mutex<Option<(tonic::Code, String)>>>,
+    }
+
+    impl CapturingCore {
+        /// Inject the status the fake Core returns from `PutRecord`. Unset by
+        /// default, so every existing fixture still sees a successful write.
+        pub(crate) fn set_put_error(&self, code: tonic::Code, message: &str) {
+            *self.put_error.lock().expect("put-error lock") = Some((code, message.to_string()));
+        }
     }
 
     #[tonic::async_trait]
@@ -205,6 +223,10 @@ pub(crate) mod test_support {
                 sub: body.sub,
                 record: body.record,
             });
+            let put_error = self.put_error.lock().expect("put-error lock").clone();
+            if let Some((code, message)) = put_error {
+                return Err(Status::new(code, message));
+            }
             Ok(tonic::Response::new(PutRecordResponse {}))
         }
     }
@@ -410,5 +432,39 @@ mod tests {
         );
         assert_eq!(puts[0].sub, "sub_plain");
         assert_eq!(puts[0].record, vec![7, 8, 9]);
+    }
+
+    #[tokio::test]
+    async fn core_status_already_exists_surfaces_from_put_record() {
+        let (endpoint, core, server) = spawn_capturing_core().await;
+        core.set_put_error(tonic::Code::AlreadyExists, "email is already taken");
+        let client = CoreRecordClient { endpoint };
+
+        let err = client
+            .put_record("sub_conflict", vec![1, 2, 3], None)
+            .await
+            .expect_err("Core conflict must surface verbatim");
+        server.abort();
+
+        assert_eq!(err.code(), tonic::Code::AlreadyExists);
+        assert_eq!(err.message(), "email is already taken");
+    }
+
+    #[tokio::test]
+    async fn core_status_other_code_collapses_to_unavailable() {
+        for code in [tonic::Code::Internal, tonic::Code::Unavailable] {
+            let (endpoint, core, server) = spawn_capturing_core().await;
+            core.set_put_error(code, "internal detail must not leak");
+            let client = CoreRecordClient { endpoint };
+
+            let err = client
+                .put_record("sub_generic", vec![4, 5, 6], None)
+                .await
+                .expect_err("every non-conflict code must fail closed");
+            server.abort();
+
+            assert_eq!(err.code(), tonic::Code::Unavailable);
+            assert_eq!(err.message(), "Authentication failed");
+        }
     }
 }

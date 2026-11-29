@@ -537,6 +537,55 @@ mod tests {
         assert!(!text.contains(TOKEN), "Signal must not log the token value");
     }
 
+    /// Service-level proof: a Core `AlreadyExists` conflict reached through
+    /// the RPC keeps its code and message instead of collapsing to the
+    /// generic `UNAVAILABLE` every other denial maps to.
+    #[tokio::test]
+    async fn core_status_already_exists_surfaces_from_finish_registration() {
+        let (endpoint, core, server) =
+            crate::auth::records::test_support::spawn_capturing_core().await;
+        core.set_put_error(tonic::Code::AlreadyExists, "email is already taken");
+        let svc =
+            OpaqueAuthService::for_tests_with_records(Some(CoreRecordClient::for_tests(endpoint)));
+
+        let mut rng = OsRng;
+        let sub = "sub_service_conflict";
+        let credential = b"service conflict credential";
+        let start = ClientRegistration::<SignalSuite>::start(&mut rng, credential).unwrap();
+        let start_resp = svc
+            .start_registration(Request::new(StartRegistrationRequest {
+                sub: sub.to_string(),
+                registration_request: start.message.serialize().to_vec(),
+            }))
+            .await
+            .expect("start_registration succeeds")
+            .into_inner();
+        let finish = start
+            .state
+            .finish(
+                &mut rng,
+                credential,
+                RegistrationResponse::deserialize(&start_resp.registration_response).unwrap(),
+                ClientRegistrationFinishParameters::new(
+                    Identifiers::default(),
+                    Some(&client_ksf_memory_constrained().expect("valid mirrored KSF params")),
+                ),
+            )
+            .unwrap();
+
+        let err = svc
+            .finish_registration(Request::new(FinishRegistrationRequest {
+                sub: sub.to_string(),
+                registration_upload: finish.message.serialize().to_vec(),
+            }))
+            .await
+            .expect_err("Core conflict must surface through FinishRegistration");
+        server.abort();
+
+        assert_eq!(err.code(), tonic::Code::AlreadyExists);
+        assert_eq!(err.message(), "email is already taken");
+    }
+
     #[tokio::test]
     async fn registration_login_round_trip_through_rpc_issues_assertion() {
         let client = RpcTestClient::new();
