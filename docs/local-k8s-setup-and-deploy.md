@@ -97,7 +97,7 @@ This applies the staging workloads without Tilt, on a cluster that `setup-local.
 
 - **Namespace:** `csprng`.
 - **Resources:** `../../base` (the five runtime apps) **and** `../../infra` (the shared data plane) (N17).
-- **Labels:** `environment: staging` via `labels` with `includeSelectors: false` (the TKT-040 selector-safe pattern) — deliberately **not** `commonLabels`. This keeps the marker on pods/services but out of Deployment/StatefulSet selectors, so applying alongside `overlays/infra` (which labels `environment: dev`) does not trip `spec.selector field is immutable` (N17, N34).
+- **Labels:** `environment: staging` via `labels` with `includeSelectors: false` (the TKT-040 selector-safe pattern) — deliberately **not** `commonLabels`. This keeps the marker on pods/services but out of Deployment/StatefulSet selectors, so applying alongside `overlays/infra` (which labels `environment: dev`) does not trip `spec.selector field is immutable` (N17, N34). On the shared cluster the staging label supersedes the dev label on those objects; selectors on both overlays stay stable.
 - **Images:** `newTag: staging` for all five apps — `csprng/gateway`, `csprng/core`, `csprng/signal`, `csprng/ai`, `csprng/ops` (N17).
 
 The overlay contains **no PVCs** — durable volumes are applied by `setup-local.sh` from `kustomize/data`, outside Tilt and outside this overlay (N10, N27).
