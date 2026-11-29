@@ -685,6 +685,7 @@ export async function createMediaPlane(
             track.enabled,
             track.readyState,
             isObject(stream),
+            track.muted,
           );
         }
         return stream;

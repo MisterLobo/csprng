@@ -17,9 +17,36 @@ function summarizeTracks(stream: MediaStream | null): string {
     .getTracks()
     .map(
       (track) =>
-        `${track.kind}:${track.enabled !== false ? 'on' : 'off'}:${track.readyState}`,
+        `${track.kind}:${track.enabled !== false ? 'on' : 'off'}:${track.readyState}:muted=${Boolean(track.muted)}`,
     )
     .join(',');
+}
+
+/**
+ * Structural view of the optional frame-callback API. jsdom has no such
+ * method, so it is read through an optional shape rather than assumed.
+ */
+interface VideoFrameApi {
+  readonly requestVideoFrameCallback?: (
+    callback: (
+      now: number,
+      metadata: { mediaTime?: number; presentedFrames?: number },
+    ) => void,
+  ) => number;
+  readonly cancelVideoFrameCallback?: (handle: number) => void;
+}
+
+function frameApi(el: HTMLVideoElement): VideoFrameApi {
+  return el as unknown as VideoFrameApi;
+}
+
+/** `srcObject` may be a Blob/MediaSource; only a track-bearing stream is one. */
+function streamOf(el: HTMLVideoElement): MediaStream | null {
+  const src = el.srcObject;
+  return src !== null &&
+    typeof (src as { getTracks?: unknown }).getTracks === 'function'
+    ? (src as MediaStream)
+    : null;
 }
 
 /** A fixed rejection class token — never the error object or its message. */
@@ -119,7 +146,14 @@ export default function VideoTile({
           variant,
           summarizeTracks(stream),
           alreadySame,
+          el.readyState,
+          el.paused,
+          el.muted,
+          el.autoplay,
         );
+        if (typeof frameApi(el).requestVideoFrameCallback !== 'function') {
+          console.debug('[rtc-diag] video_frame_api_unavailable', variant);
+        }
       }
       el.srcObject = stream;
       void Promise.resolve(el.play())
@@ -140,6 +174,71 @@ export default function VideoTile({
         });
     }
   }, [stream, hasLiveVideo, showVideo]);
+
+  // Dev-only playback telemetry from the element itself: loadeddata/canplay/
+  // playing prove frames arrive, waiting/stalled show a stuck element, and
+  // timeupdate reports progress. Listeners are removed on unmount/re-render.
+  useEffect(() => {
+    if (!RTC_DEBUG || !showVideo) return;
+    const el = videoRef.current;
+    if (el === null) return;
+    const events = [
+      'loadeddata',
+      'canplay',
+      'playing',
+      'waiting',
+      'stalled',
+      'error',
+      'timeupdate',
+    ];
+    const onVideoEvent: EventListener = (event) => {
+      console.debug(
+        '[rtc-diag] video_event',
+        variant,
+        event.type,
+        el.readyState,
+        el.paused,
+        el.videoWidth,
+        el.videoHeight,
+        el.currentTime,
+        el.networkState,
+      );
+    };
+    events.forEach((event) => el.addEventListener(event, onVideoEvent));
+    return () => {
+      events.forEach((event) => el.removeEventListener(event, onVideoEvent));
+    };
+  }, [showVideo, variant]);
+
+  // ONE-SHOT first-frame proof. No polling and no re-registration; a pending
+  // handle is cancelled on unmount/re-render. The unavailable line is emitted
+  // at attach above, so this effect stays silent when the API is absent.
+  useEffect(() => {
+    if (!RTC_DEBUG || !showVideo) return;
+    const el = videoRef.current;
+    if (el === null) return;
+    const api = frameApi(el);
+    if (typeof api.requestVideoFrameCallback !== 'function') return;
+    let handle: number | undefined;
+    handle = api.requestVideoFrameCallback((_now, metadata) => {
+      console.debug(
+        '[rtc-diag] video_first_frame',
+        variant,
+        metadata.mediaTime,
+        metadata.presentedFrames,
+        summarizeTracks(streamOf(el)),
+      );
+      handle = undefined;
+    });
+    return () => {
+      if (
+        handle !== undefined &&
+        typeof api.cancelVideoFrameCallback === 'function'
+      ) {
+        api.cancelVideoFrameCallback(handle);
+      }
+    };
+  }, [showVideo, variant]);
 
   const label = variant === 'local' ? 'Local video' : `${name} video`;
   const tileClass = [
