@@ -1,22 +1,31 @@
 'use client';
 
 /**
- * The pure, count-aware participant tile grid (TKT-207n).
+ * The pure, count-aware participant tile grid (TKT-207n, TKT-207al).
  *
  * The grid owns ONE thing: the participant LIST it is given and the
  * count→layout rule that follows from it. It renders exactly one tile per
  * participant — never a fabricated peer, never a second frame for the same
- * participant — and it composes the surface the way a real call screen
- * does: ONE participant owns the full stage, TWO OR MORE put one
- * participant on the stage and the rest in fixed-width tiles.
+ * participant.
+ *
+ * Layout by count and viewport band (TKT-207al):
+ *   - 1–2 participants: one flat `<li>` per participant. The container stacks
+ *     below 640px (`flex-col`), becomes a two-column grid at 640–1023px
+ *     (`sm:grid sm:grid-cols-2`), and is one equal row at ≥1024px
+ *     (`lg:flex lg:flex-row`).
+ *   - 3+ participants: a Zoom/Meet-style filmstrip — a horizontal strip of
+ *     the NON-primary peers ABOVE one large PRIMARY tile (the first / local
+ *     "You" participant). The strip scrolls horizontally INSIDE itself, so
+ *     the page never grows; the primary tile fills the remaining height.
  *
  * The grid owns NO overlay markup: a caller that needs a per-tile overlay
  * (the session page's reconnecting scrim) supplies it through the
- * `renderOverlay` seam, and the tile wrapper is `position: relative` so
- * the overlay positions against the tile it covers.
+ * `renderOverlay` seam, and each tile wrapper is `position: relative` so the
+ * overlay positions against the tile it covers.
  *
- * The layout is expressed as Tailwind utilities on the `<ul>` and `<li>` —
- * equal, gap-aware flex shares at every width, never per-page CSS.
+ * The layout is expressed as Tailwind utilities on the container, the filmstrip
+ * group and the tiles — never per-page CSS. jsdom has no layout engine, so
+ * the proof is a rendered-class and hook contract, never a pixel claim.
  */
 
 import type { ReactNode } from 'react';
@@ -67,51 +76,100 @@ export type MockRoom = {
 };
 
 export interface ParticipantGridProps {
-  /** The participants to render, in order. The FIRST one owns the stage. */
+  /** The participants to render, in order. The FIRST one owns the large tile. */
   participants: ParticipantTile[];
   /** Per-tile overlay seam; the grid renders whatever it returns, nothing else. */
   renderOverlay?: (id: string) => ReactNode;
+}
+
+/**
+ * The full tile for a flat (1–2) participant or the large primary tile. The
+ * zero flex basis divides the width left after `gap-4` into equal shares;
+ * the child-fill variants make the VideoTile root fill its cell.
+ */
+const TILE_CLASS =
+  'relative flex min-w-0 flex-1 basis-0 min-h-0 [&>div]:h-full [&>div]:w-full';
+
+/** A fixed-width, NON-growing peer thumbnail in the 3+ filmstrip. */
+const THUMB_CLASS =
+  'relative flex w-40 shrink-0 aspect-video min-w-0 [&>div]:h-full [&>div]:w-full';
+
+/**
+ * The ONE tile for a participant. Every layout path calls this, so the
+ * VideoTile props and the `renderOverlay?.(id)` seam are identical for a
+ * flat tile, a strip thumbnail and the large primary tile. Locality is
+ * decided by the ID and by nothing else.
+ */
+function renderTile(
+  participant: ParticipantTile,
+  className: string,
+  renderOverlay?: (id: string) => ReactNode,
+) {
+  const isLocal = participant.id === 'local';
+  return (
+    <li
+      key={participant.id}
+      data-participant-id={participant.id}
+      className={className}
+    >
+      <VideoTile
+        name={participant.name}
+        variant={isLocal ? 'local' : 'remote'}
+        stream={participant.stream}
+        videoOff={participant.videoOff}
+        muted={participant.muted}
+        speaking={participant.speaking}
+        isHost={participant.isHost}
+        quality={participant.quality}
+      />
+      {renderOverlay?.(participant.id)}
+    </li>
+  );
 }
 
 export default function ParticipantGrid({
   participants,
   renderOverlay,
 }: ParticipantGridProps) {
-  // Equal split at EVERY width (TKT-207al). `flex-1 basis-0` gives each tile
-  // a zero flex base, so `flex-grow` divides the width left after the
-  // `gap-4` into equal shares; no tile wraps, stacks or takes a fixed rail.
-  // The child-fill variants force the VideoTile root div to fill its cell —
-  // without an explicit width/height it shrink-wraps to aspect-ratio ×
-  // min-height and leaves the rest of the cell blank.
+  const many = participants.length >= 3;
+  const primary = participants[0];
+
   return (
     <ul
       aria-label="Participants"
       data-participant-count={participants.length}
-      className="flex w-full min-w-0 gap-4 p-0 m-0 list-none flex-col md:flex-row h-full min-h-0 overflow-hidden"
+      className="flex w-full min-w-0 gap-4 p-0 m-0 list-none flex-col sm:grid sm:grid-cols-2 lg:flex lg:flex-row h-full min-h-0 overflow-hidden"
     >
-      {participants.map((participant) => {
-        // Locality is decided by the ID, and by nothing else.
-        const isLocal = participant.id === 'local';
-        return (
-          <li
-            key={participant.id}
-            data-participant-id={participant.id}
-            className="relative flex min-w-0 flex-1 basis-0 min-h-0 [&>div]:h-full [&>div]:w-full"
+      {many && primary ? (
+        // One group spans the grid columns (640–1023px) and the flex row
+        // (≥1024px); below 640px it is the single stack item.
+        <li
+          data-role="filmstrip-group"
+          className="flex flex-col min-h-0 min-w-0 sm:col-span-2 lg:flex-1"
+        >
+          {/* Horizontal peer strip: one NON-primary thumbnail per peer.
+              `overflow-x-auto` + `min-w-0` keep a growing peer count inside
+              this strip, so the page never scrolls. */}
+          <ul
+            data-role="filmstrip"
+            className="flex w-full min-w-0 gap-2 overflow-x-auto p-0 m-0 list-none shrink-0"
           >
-            <VideoTile
-              name={participant.name}
-              variant={isLocal ? 'local' : 'remote'}
-              stream={participant.stream}
-              videoOff={participant.videoOff}
-              muted={participant.muted}
-              speaking={participant.speaking}
-              isHost={participant.isHost}
-              quality={participant.quality}
-            />
-            {renderOverlay?.(participant.id)}
-          </li>
-        );
-      })}
+            {participants
+              .slice(1)
+              .map((participant) =>
+                renderTile(participant, THUMB_CLASS, renderOverlay),
+              )}
+          </ul>
+          {/* The large PRIMARY tile fills the height left under the strip. */}
+          <div className="flex min-h-0 flex-1">
+            {renderTile(primary, TILE_CLASS, renderOverlay)}
+          </div>
+        </li>
+      ) : (
+        participants.map((participant) =>
+          renderTile(participant, TILE_CLASS, renderOverlay),
+        )
+      )}
     </ul>
   );
 }
