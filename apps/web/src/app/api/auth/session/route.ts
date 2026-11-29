@@ -17,6 +17,10 @@ import { NextRequest, NextResponse } from 'next/server';
  *   `Domain` attribute: the cookie is host-only, so each tenant host keeps
  *   its own credential (ADR-025 isolation). Cross-host sharing would need
  *   an ADR, not a request field.
+ * - The refresh cookie's VALUE is the DISTINCT refresh credential emitted
+ *   by the Gateway as `refresh_token` (TKT-416f), never a copy of the
+ *   access token. It is accepted only for a remembered session and is
+ *   planted server-side, so script never reads it.
  * - No numeric lifetime is accepted from the client and none is pinned
  *   here; the remembered configuration is gated on the ratified ADR-017
  *   sibling. Both cookies are therefore browser-session cookies today.
@@ -123,9 +127,11 @@ function decodedExp(token: string): number | null {
 }
 
 /**
- * Plant the session cookies. Only `{ token, remember? }` is accepted;
- * `remember` must be exactly a boolean. Every other field — including
- * any caller-chosen duration — is refused without reflecting its value.
+ * Plant the session cookies. Only `{ token, remember?, refresh_token? }`
+ * is accepted; `remember` must be exactly a boolean. Every other field —
+ * including any caller-chosen duration — is refused without reflecting its
+ * value. A remembered session additionally requires a valid refresh
+ * credential; it is the value planted in the refresh cookie (TKT-416f).
  */
 export async function POST(request: NextRequest) {
   let body: Record<string, unknown> | null = null;
@@ -146,7 +152,7 @@ export async function POST(request: NextRequest) {
   }
 
   const unknownField = Object.keys(body).some(
-    (key) => key !== 'token' && key !== 'remember',
+    (key) => key !== 'token' && key !== 'remember' && key !== 'refresh_token',
   );
   const remember = body['remember'];
   if (
@@ -166,6 +172,25 @@ export async function POST(request: NextRequest) {
     token.length === 0 ||
     token.length > MAX_TOKEN_LENGTH
   ) {
+    return NextResponse.json(INVALID_REQUEST, { status: 400 });
+  }
+
+  // TKT-416f: the refresh leg is a DISTINCT credential supplied by the
+  // Gateway. It is never derived from the access token, and a remembered
+  // request without one fails closed before any upstream call or cookie.
+  const presentedRefresh = body['refresh_token'];
+  let refreshCredential: string | undefined;
+  if (presentedRefresh !== undefined) {
+    if (
+      typeof presentedRefresh !== 'string' ||
+      presentedRefresh.length === 0 ||
+      presentedRefresh.length > MAX_TOKEN_LENGTH
+    ) {
+      return NextResponse.json(INVALID_REQUEST, { status: 400 });
+    }
+    refreshCredential = presentedRefresh;
+  }
+  if (remember === true && refreshCredential === undefined) {
     return NextResponse.json(INVALID_REQUEST, { status: 400 });
   }
 
@@ -189,8 +214,8 @@ export async function POST(request: NextRequest) {
     sameSite: 'lax',
     secure: isHttps(request),
   });
-  if (remember === true) {
-    response.cookies.set(REFRESH_COOKIE, token, {
+  if (remember === true && refreshCredential !== undefined) {
+    response.cookies.set(REFRESH_COOKIE, refreshCredential, {
       httpOnly: true,
       path: '/api/auth',
       sameSite: 'lax',

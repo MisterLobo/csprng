@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Session-route contract spec (TKT-112; TKT-416c).
+ * Session-route contract spec (TKT-112; TKT-416c; TKT-416f AC6).
  *
  * Hermetic: `fetch` is stubbed, so neither the Gateway nor Core is
  * contacted. The `node` environment is per-file because `next/server`
@@ -10,7 +10,9 @@
  *
  * Every credential is planted by the server; no script-readable storage
  * appears in either route file. Tenancy is resolved from the mocked
- * validated Gateway response, never from a request field.
+ * validated Gateway response, never from a request field. The TKT-416f
+ * refresh fixture is DISTINCT from the access fixture: the refresh cookie
+ * must carry the Gateway's `refresh_token`, never a copy of the JWT.
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -22,6 +24,10 @@ import { DELETE, GET, POST } from './route';
 const GATEWAY_ORIGIN = 'http://gateway.test:3001';
 const TOKEN_A = 'opaque.login.token.tenant-a';
 const TOKEN_B = 'opaque.login.token.tenant-b';
+// Distinct refresh credentials — a copy of the access token here would
+// make the distinctness assertion pass vacuously.
+const REFRESH_A = 'refresh.jwt.tenant-a.distinct';
+const REFRESH_B = 'refresh.jwt.tenant-b.distinct';
 
 interface ValidateFixture {
   status: number;
@@ -44,6 +50,10 @@ const mockFetch = jest.fn(
 interface PostOptions {
   token?: unknown;
   remember?: unknown;
+  /** Explicit TKT-416f refresh fixture; defaults to REFRESH_A when remembered. */
+  refreshToken?: unknown;
+  /** Suppress the default refresh field to prove the missing-field refusal. */
+  omitRefresh?: boolean;
   extra?: Record<string, unknown>;
   host?: string;
   https?: boolean;
@@ -55,6 +65,18 @@ function sessionPost(options: PostOptions = {}): NextRequest {
     token: options.token === undefined ? TOKEN_A : options.token,
   };
   if (options.remember !== undefined) body['remember'] = options.remember;
+  if (options.remember === true && !options.omitRefresh) {
+    if (options.refreshToken !== undefined) {
+      body['refresh_token'] = options.refreshToken;
+    } else if (
+      !Object.prototype.hasOwnProperty.call(
+        options.extra ?? {},
+        'refresh_token',
+      )
+    ) {
+      body['refresh_token'] = REFRESH_A;
+    }
+  }
   if (options.extra !== undefined) Object.assign(body, options.extra);
   const headers: Record<string, string> = {
     'content-type': 'application/json',
@@ -177,6 +199,7 @@ describe('POST /api/auth/session cookie contract (TKT-416c)', () => {
         sessionPost({
           remember: true,
           token: TOKEN_A,
+          refreshToken: REFRESH_A,
           host: 'tenant-a.example.com',
         }),
       ),
@@ -186,14 +209,15 @@ describe('POST /api/auth/session cookie contract (TKT-416c)', () => {
         sessionPost({
           remember: true,
           token: TOKEN_B,
+          refreshToken: REFRESH_B,
           host: 'tenant-b.example.com',
         }),
       ),
     );
     const firstRefresh = cookieFor(first, 'csprng_refresh_token');
     const secondRefresh = cookieFor(second, 'csprng_refresh_token');
-    expect(firstRefresh).toContain(TOKEN_A);
-    expect(secondRefresh).toContain(TOKEN_B);
+    expect(firstRefresh).toContain(REFRESH_A);
+    expect(secondRefresh).toContain(REFRESH_B);
     for (const cookie of [...first, ...second]) {
       expect(cookie).not.toMatch(/;\s*Domain=/i);
     }
@@ -271,21 +295,72 @@ describe('POST /api/auth/session cookie contract (TKT-416c)', () => {
 
   it('cross_tenant_cookie_unreadable never shares a credential across hosts', async () => {
     const tenantA = setCookies(
-      await POST(sessionPost({ remember: true, token: TOKEN_A })),
+      await POST(
+        sessionPost({
+          remember: true,
+          token: TOKEN_A,
+          refreshToken: REFRESH_A,
+        }),
+      ),
     );
     const tenantB = setCookies(
       await POST(
         sessionPost({
           remember: true,
           token: TOKEN_B,
+          refreshToken: REFRESH_B,
           host: 'tenant-b.example.com',
         }),
       ),
     );
-    expect(cookieFor(tenantA, 'csprng_refresh_token')).not.toContain(TOKEN_B);
-    expect(cookieFor(tenantB, 'csprng_refresh_token')).not.toContain(TOKEN_A);
+    expect(cookieFor(tenantA, 'csprng_refresh_token')).not.toContain(REFRESH_B);
+    expect(cookieFor(tenantB, 'csprng_refresh_token')).not.toContain(REFRESH_A);
     expect(cookieFor(tenantA, 'csprng_auth_token')).not.toContain(TOKEN_B);
     expect(cookieFor(tenantB, 'csprng_auth_token')).not.toContain(TOKEN_A);
+  });
+
+  it('refresh_cookie_uses_distinct_credential', async () => {
+    const response = await POST(sessionPost({ remember: true }));
+    const cookies = setCookies(response);
+    const refresh = cookieFor(cookies, 'csprng_refresh_token');
+    const access = cookieFor(cookies, 'csprng_auth_token');
+    expect(response.status).toBe(200);
+    expect(refresh).toContain(REFRESH_A);
+    expect(refresh).not.toContain(TOKEN_A);
+    expect(access).toContain(TOKEN_A);
+    expect(access).not.toContain(REFRESH_A);
+    // ADR-017c D3: the credential expires on the server; the cookie stays
+    // a browser-session cookie with no Max-Age and no Domain.
+    expect(refresh).not.toMatch(/;\s*Max-Age=/i);
+    expect(refresh).not.toMatch(/;\s*Domain=/i);
+  });
+
+  it('refresh_missing_or_malformed_fails_closed_without_cookies', async () => {
+    for (const options of [
+      { omitRefresh: true },
+      { refreshToken: '' },
+      { refreshToken: 42 },
+      { refreshToken: 'x'.repeat(8193) },
+    ]) {
+      const response = await POST(sessionPost({ remember: true, ...options }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({
+        code: 'invalid_request',
+        message: 'Invalid request.',
+      });
+      expect(setCookies(response)).toHaveLength(0);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('refresh_ignored_without_remember plants a session-only cookie', async () => {
+    const response = await POST(
+      sessionPost({ remember: false, refreshToken: REFRESH_A }),
+    );
+    const cookies = setCookies(response);
+    expect(response.status).toBe(200);
+    expect(cookieFor(cookies, 'csprng_auth_token')).toContain(TOKEN_A);
+    expect(cookieFor(cookies, 'csprng_refresh_token')).toBe('');
   });
 });
 

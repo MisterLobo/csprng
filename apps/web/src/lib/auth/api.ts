@@ -80,6 +80,12 @@ export interface LoginFinishResponse {
   subject: string;
   tenant_id: string;
   roles: string[];
+  /**
+   * TKT-416f: the distinct refresh credential emitted by the Gateway when
+   * Core carried one. Opaque to the client — forwarded transiently to the
+   * BFF in the same login POST body, never cached or written to JS storage.
+   */
+  refresh_token?: string;
 }
 
 export interface LogoutResponse {

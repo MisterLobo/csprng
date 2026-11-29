@@ -43,15 +43,24 @@ function safeRedirectTarget(raw: string | null): string {
   return decoded.length > 0 ? decoded : '/dashboard';
 }
 
-/** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
+/**
+ * Plant the session cookie server-side (HttpOnly requires Set-Cookie).
+ * TKT-416f: the Gateway's distinct refresh credential is forwarded
+ * transiently in this same body and is never kept in a JS store.
+ */
 async function establishServerSession(
   token: string,
   remember: boolean,
+  refreshToken?: string,
 ): Promise<void> {
   const res = await fetch('/api/auth/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, remember }),
+    body: JSON.stringify({
+      token,
+      remember,
+      ...(refreshToken ? { refresh_token: refreshToken } : {}),
+    }),
   });
   if (!res.ok) {
     throw new Error('Session could not be established.');
@@ -140,7 +149,11 @@ export default function AuthLoginPage() {
         );
 
         setCachedToken(tokenResult.token);
-        await establishServerSession(tokenResult.token, remember);
+        await establishServerSession(
+          tokenResult.token,
+          remember,
+          tokenResult.refresh_token,
+        );
 
         // TKT-125i: post-login CRK unwrap ceremony (client-only).
         // Runs AFTER OPAQUE login succeeds; the protocol flow above is

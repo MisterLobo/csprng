@@ -104,6 +104,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-29 | Preserve the foreign uncommitted `apps/core/scripts/dev.sh` hunk: stage only this ticket's two explicit paths via an isolated index, and use `git add -p` for any interleaved file. | A parallel lane's unstaged hunk was present in the shared tree at this pass; blanket add, `git commit -a`, `git stash`, `git restore` and `git reset --hard` all reach into another lane's work. The isolated index is seeded from HEAD, so the foreign dev.sh hunk stays unstaged and untouched and the commit carries only the ticket file and the session section. | **Stage dev.sh** (rejected: foreign scope; commits another lane's work). **Revert or stash it** (rejected: destroys or hides another lane's uncommitted slice). **Blanket add** (rejected: sweeps foreign staged and unstaged paths). |
 | 2026-11-29 | Supersede F1–F5 by addition: AC9 operative filter, refresh-TTL consumption pin, accepted-ADR `Depends` correction, base64url framing correction, and the Verification note correction. | The unprimed technical pre-flight returned HOLD at grade C+ (below the B− floor) on the unmeetable original AC9 bar, an unpinned refresh-TTL carrier, a stale reviewed claim against an accepted ADR, a false same-framing-as-token prose, and a stale AC9 verification note. Each supersession is appended as a dated line so original bytes remain landed history and the fail-closed bars stay executable; accepting the ADR values gives them a carrier without editing the ADR. | **Rewrite the original AC9 bar or AC9 note in place** (rejected: landed bytes and decision logs are append-only). **Leave refresh TTL to implementer invention** (rejected: ADR-017c D2/D4 needs a pinned carrier and AC13 checks it). **Edit the accepted ADR** (rejected: architect-owned, user-accepted, byte-frozen). **Stage the foreign dev.sh hunk** (rejected: another lane's scope; see the preceding row). |
 | 2026-11-29 | Promote TKT-416f from `draft` to `open` on dual pre-flight ACCEPT at HEAD `8f3ffcd975e94911ff16b3ea165fdecd950ecc15` (backend-lead technical A−; devops-qa lifecycle A−) under the standing draft-to-open auto-promotion ruling (TKT-258). | Both read-only halves ACCEPTed at one tree state; all 13 original bars + 2 operative supersessions executed, every RED deliverable-absent under §2a, no vacuity. The prior HOLD/C+ blockers (AC9 unsatisfiable awk, unconsumed `cfg.RefreshTokenTTL`) were cured by addition at `8f3ffcd9` and verified, including the synthetic-stray `7h` proof. This flip rides the same commit as the README index row; AC boxes stay unticked (close bars); implementation dispatch remains a separate user ruling. | Promote on one half only (rejected: dual ACCEPT required). Tick ACs at promotion (rejected: close bars). Treat this flip as dispatch (rejected: implementation needs the user’s explicit ruling). |
+| 2026-11-29 | Land the AC6/AC7 web slice on the pinned BFF/client carriers: `refreshCredential` is the Gateway's `refresh_token` value, required as a nonempty string for a remembered session and planted into the unchanged `csprng_refresh_token` cookie; the login page forwards it transiently in the same POST body and caches only the access token. | The BFF is the cookie custodian (ADR-017b D3, TKT-416f R5/R6) and the Gateway is emit-only: re-validating or re-minting in the BFF would duplicate Core's authority, while planting the access token would leave the reported defect in place. A missing or malformed refresh credential on a remembered request returns the existing generic 400 before the upstream call and plants no cookie; a non-remembered request keeps the session-only shape. Hermetic fetch fakes and access/refresh fixtures that are deliberately distinct prove value provenance without a live Gateway or Core. No root `eslint.config.mjs` exemption was needed: scoped lint of all five touched TS/TSX paths exits 0 because `page.spec.tsx` is type-checkable under `apps/web/tsconfig.json` (only `*.spec.ts` is excluded), so the 416c/416d narrow-list pattern does not apply here. | **Keep planting the access token** (rejected: the defect survives and ADR-017b D1 stays unachievable). **Store the refresh credential in `setCachedToken`, localStorage, sessionStorage or a module variable** (rejected: R6 and a JS-readable surface). **Accept a client-supplied lifetime or cookie `Max-Age`** (rejected: ADR-017c D3 and AC9). **Add a blanket eslint spec exemption** (rejected: unnecessary — the scoped lint bar is already green). |
 
 ## Acceptance criteria
 
@@ -180,6 +181,28 @@ Static gates at this slice: `go build ./...` exit 0 and `go vet ./...` exit 0 fr
 
 The TS proto binding `apps/gateway/src/proto/csprng/auth/v1/auth.ts` is generated and gitignored (`apps/gateway/.gitignore:3`); it was regenerated with `buf generate` (ts-proto v2.12.4) in the working tree so the scoped TS gates see field 7, and is not staged — the repo's convention generates it at build time. The tracked Go stub `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go` was regenerated with protoc-gen-go v1.36.11; `auth_grpc.pb.go` is byte-identical because this slice adds no RPC.
 
+### Web delivery-time bars (2026-11-29)
+
+Recorded by `frontend-nextjs` for the BFF/client slice. Every bar below was executed verbatim from the AC lines above at the repo root unless the bar changes directory. No AC box is ticked here (close bars) and `Status` stays `open`; no composed evidence is claimed. The shared tree carried foreign staged web files and a foreign unstaged Core script hunk; this slice was staged through an isolated index seeded from HEAD and no foreign byte was edited. No root eslint exemption was needed.
+
+| AC | Exit | Pinned stdout / evidence |
+| -- | ---- | ------------------------ |
+| AC1 | 0 | `REFRESH_ISSUE_SEAM_OK` |
+| AC2 | 0 | `REFRESH_CREDENTIAL_SCOPED_OK` |
+| AC3 | 0 | `REFRESH_VALIDATION_OK` |
+| AC4 | 0 | `GATEWAY_REFRESH_FIELD_OK` |
+| AC5 | 0 | `ADDITIVE_CARRIER_OK` |
+| AC6 | 0 | `BFF_DISTINCT_PLANT_OK`; `Test Suites: 1 passed, 1 total`, `Tests: 20 passed, 20 total` from `npx jest --config jest.config.cts src/app/api/auth/session/route.spec.ts --silent` in `apps/web`. The pinned `refresh_cookie_uses_distinct_credential` case asserts the refresh cookie holds `REFRESH_A` and never the access fixture, while the access cookie holds the access fixture and never the refresh value; missing/empty/non-string/oversized refresh fields on a remembered request return the generic 400 with zero cookies and no upstream fetch. |
+| AC7 | 0 | `NO_JS_STORAGE_OK`; `Test Suites: 1 passed, 1 total`, `Tests: 6 passed, 6 total` from `npx jest --config jest.config.cts src/app/auth/login/page.spec.tsx --silent` in `apps/web`. The pinned `forwards_refresh_token_transiently` case asserts the session POST body is exactly `{ token, remember, refresh_token }` with the Gateway's distinct value, and that the JS token cache holds only the access credential; `refresh_credential_never_lands_in_js_storage` checks both page and BFF source with comment stripping. |
+| AC8 | 0 | `ROTATED_CREDENTIAL_EMITTED_OK` |
+| AC9 | 0 | `NO_NUMERIC_TTL` (operative F1 supersession) |
+| AC10 | 0 | `CLOSED_SURFACE_OK`; executed before this verification append, because the append makes the bar's `git diff --name-only HEAD -- …TKT-416*.md` guard red until this slice commits. Re-run by the lead after the commit. |
+| AC11 | 0 | `SCOPED_GATES_OK` |
+| AC12 | 0 | `total: (statements) 71.2%` (≥ 60%; `-skip "Live|Census"`; no venue or DSN) |
+| AC13 | 0 | `DEV_TTL_OVERRIDES_OK` (operative F2 supersession) |
+
+Supporting gates at this slice: `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; scoped `npx eslint apps/web/src/app/api/auth/session/route.ts apps/web/src/app/api/auth/session/route.spec.ts apps/web/src/app/auth/login/page.tsx apps/web/src/app/auth/login/page.spec.tsx apps/web/src/lib/auth/api.ts` exit 0; both web specs pass on fetch fakes only (20 + 6 tests, no live Gateway or Core). An intermediate `tsc` run saw a transient type error in the foreign `apps/web/src/components/call/VideoTile.tsx` edit; the final verbatim run exits 0 after that foreign lane fixed its own file — no foreign byte was edited by this slice. `node scripts/gate-doc-integrity.mjs --quiet` exit 0 with `REGRESSION=0`; `node scripts/gate-session-stamp-order.mjs` and `node scripts/gate-session-stamp-future.mjs` exit 0. No numeric TTL, no token in JS storage, no `RefreshSession`, and no cookie-attribute change.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -211,6 +234,11 @@ The TS proto binding `apps/gateway/src/proto/csprng/auth/v1/auth.ts` is generate
 | apps/core/internal/config/config.go (planned — R10/AC13 dev-override parsing via `GetDurationEnv`) | 2026-11-29 | <short SHA> |
 | apps/core/internal/server/server.go (planned — consume `cfg.AccessTokenTTL`, drop `authz.InterimAccessTTL`) | 2026-11-29 | <short SHA> |
 | apps/core/scripts/dev.sh (planned — only dev carrier of the `1h`/`336h` literals) | 2026-11-29 | <short SHA> |
+| apps/web/src/app/api/auth/session/route.ts (AC6 — distinct refresh credential plant) | 2026-11-29 | <short SHA> |
+| apps/web/src/app/api/auth/session/route.spec.ts (AC6 — hermetic distinctness/fail-closed carrier) | 2026-11-29 | <short SHA> |
+| apps/web/src/app/auth/login/page.tsx (AC7 — transient pass-through) | 2026-11-29 | <short SHA> |
+| apps/web/src/app/auth/login/page.spec.tsx (AC7 — hermetic pass-through/no-storage carrier) | 2026-11-29 | <short SHA> |
+| apps/web/src/lib/auth/api.ts (`LoginFinishResponse.refresh_token` edge type) | 2026-11-29 | <short SHA> |
 
 ## Risks / open questions
 

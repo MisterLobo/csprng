@@ -4,7 +4,10 @@
  * (`lib/auth/login-blobs.ts`), the REAL `loginUnwrap`, and the REAL WASM
  * crypto backend. Only OPAQUE, the router, and the HTTP edge are mocked —
  * the same harness shape `dashboard/page.spec.tsx` established, with the
- * real nodejs WASM artifact standing in for the browser's.
+ * real nodejs WASM artifact standing in for the browser's. TKT-416f AC7
+ * adds a hermetic pass-through case: the Gateway's distinct refresh
+ * credential is forwarded to the BFF in the same POST body and never
+ * stored in a JS-readable surface.
  *
  * Cases (ticket AC5c's page half + AC6a's page-level shape):
  *   (a) absent identity leg — a row sealed before this ticket serves `''`
@@ -21,6 +24,8 @@
  * pass vacuously.
  */
 
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { TextDecoder as NodeTextDecoder } from 'util';
 
@@ -43,6 +48,7 @@ import {
   CRK_HANDOFF_VERSION,
   type WrappedBlobHandoff,
 } from '@/lib/crk/handoff';
+import { getCachedToken } from '@/lib/token-store';
 
 // The wasm-bindgen `--target nodejs` glue uses `TextDecoder` at require
 // time; this jsdom version has no such global. Test-only polyfill from
@@ -190,6 +196,7 @@ function jsonResponse(status: number, body: unknown): Response {
 
 let servedBlobs: Record<string, string> = {};
 let sessionPostBodies: Array<Record<string, unknown>> = [];
+let servedRefreshToken: string | undefined;
 const mockFetch = jest.fn(
   async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -206,6 +213,7 @@ const mockFetch = jest.fn(
           subject: MOCK_LOGIN_SUBJECT,
           tenant_id: MOCK_TENANT_ID,
           roles: ['member'],
+          ...(servedRefreshToken ? { refresh_token: servedRefreshToken } : {}),
         });
       }
       return jsonResponse(200, {
@@ -244,6 +252,7 @@ beforeEach(() => {
   mockRouterReplace.mockClear();
   servedBlobs = {};
   sessionPostBodies = [];
+  servedRefreshToken = undefined;
   global.fetch = mockFetch as unknown as typeof fetch;
 });
 
@@ -350,5 +359,66 @@ describe('login page — session POST uses the boolean remember contract (TKT-41
     ]);
     expect(sessionPostBodies[0]['remember']).toBe(true);
     expect(sessionPostBodies[0]['maxAge']).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// (d) TKT-416f AC7: the Gateway refresh credential crosses the login frame
+//     transiently; it is never cached, logged or placed in JS storage.
+// ---------------------------------------------------------------------------
+
+describe('login page — transient refresh pass-through (TKT-416f AC7)', () => {
+  it('forwards_refresh_token_transiently', async () => {
+    const refreshCredential = 'refresh.jwt.416f.distinct';
+    servedRefreshToken = refreshCredential;
+    servedBlobs = servedWrappedKeys(backend, false);
+
+    render(<AuthLoginPage />);
+    await waitFor(() => {
+      const button = screen.getByRole('button', { name: /Sign In/ });
+      expect((button as HTMLButtonElement).disabled).toBe(false);
+    });
+    fireEvent.change(screen.getByLabelText('Email'), {
+      target: { value: 'enrollee@acme.test' },
+    });
+    fireEvent.change(screen.getByLabelText('Password'), {
+      target: { value: 'correct-horse-battery' },
+    });
+    fireEvent.click(screen.getByLabelText('Remember me'));
+    fireEvent.click(screen.getByRole('button', { name: /Sign In/ }));
+    await waitFor(() =>
+      expect(screen.getByText('Sign in successful!')).toBeTruthy(),
+    );
+
+    expect(sessionPostBodies).toHaveLength(1);
+    const body = sessionPostBodies[0];
+    expect(Object.keys(body).sort()).toEqual([
+      'refresh_token',
+      'remember',
+      'token',
+    ]);
+    expect(body['refresh_token']).toBe(refreshCredential);
+    expect(body['token']).toBe(LOGIN_JWT);
+    expect(body['remember']).toBe(true);
+    expect(body['maxAge']).toBeUndefined();
+
+    // The JS token cache keeps ONLY the access credential.
+    expect(getCachedToken()).toBe(LOGIN_JWT);
+    expect(getCachedToken()).not.toBe(refreshCredential);
+  });
+
+  it('refresh_credential_never_lands_in_js_storage', () => {
+    for (const file of [
+      'src/app/auth/login/page.tsx',
+      'src/app/api/auth/session/route.ts',
+    ]) {
+      const source = readFileSync(resolve(process.cwd(), file), 'utf8');
+      const code = source
+        .split('\n')
+        .filter((line) => !/^\s*(\*|\/\*|\*\/|\/\/)/.test(line))
+        .join('\n');
+      expect(code).not.toMatch(/setCachedToken\([^)]*refresh/);
+      expect(code).not.toMatch(/localStorage|sessionStorage|document\.cookie/);
+    }
   });
 });
