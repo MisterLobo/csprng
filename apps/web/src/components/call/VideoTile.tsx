@@ -50,7 +50,20 @@ export default function VideoTile({
     if (el) el.srcObject = stream;
   }, [stream]);
 
-  const showVideo = !videoOff && stream !== null;
+  const hasLiveVideo =
+    stream
+      ?.getTracks?.()
+      .some(
+        (track) =>
+          track.kind === 'video' &&
+          track.enabled !== false &&
+          track.readyState !== 'ended',
+      ) ?? false;
+  // A live, enabled video track always wins — a stale `videoOff` must never
+  // hide a real remote camera. `videoOff` is only a secondary override for
+  // the LOCAL tile, and only when no live video track exists.
+  const localCameraOff = variant === 'local' && videoOff && !hasLiveVideo;
+  const showVideo = stream !== null && hasLiveVideo && !localCameraOff;
   const label = variant === 'local' ? 'Local video' : `${name} video`;
   const tileClass = [
     styles.tile,
