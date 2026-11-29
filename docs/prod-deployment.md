@@ -6,6 +6,25 @@
 
 **Deployment venue (target).** The prod cluster is **self-hosted local/on-prem** — it runs on the operator's own host(s), with **no cloud provider, no managed control plane and no cloud LB/DNS**. All infrastructure is self-hosted on those local host(s): the registry, PVC set, OpenBao, ingress/edge proxy and CI runners. Supported environments in [single-tenant-deployment.md §3.4:113-121](./architecture/single-tenant-deployment.md#L113-L121) include on-prem and Kubernetes, and the [§4.1 note at :126-128](./architecture/single-tenant-deployment.md#L126-L128) pins the local Kustomize-overlay path (no Helm). Cloud-specific options mentioned elsewhere in the architecture docs (for example private-cloud VPCs or managed Kubernetes services) are **out of scope for this guide**; hostnames and addresses stay `<placeholder>` and no cloud resource names are invented.
 
+## Plain-language mental model (illustration, not a contract)
+
+A quick picture for non-technical readers; the precise rules are in the sections that follow.
+
+| Kubernetes                             | Analogy                                                                                                                                          |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Cluster                                | House — one self-contained environment with shared utilities                                                                                     |
+| Node (VM)                              | Room — a unit of compute/resources inside the house                                                                                              |
+| Pod                                    | Bed — the smallest schedulable unit, placed in a room                                                                                            |
+| Container                              | Person(s) in the bed — one or more containers sharing that pod's network/storage                                                                 |
+| `replicas: 2`                          | Two beds, ideally in different rooms — NOT two people in one bed                                                                                 |
+| PVC                                    | A locked closet assigned to a bed/room — cannot move to another room (ReadWriteOnce)                                                             |
+| Ingress / LB / DNS / CA                | The front door, street address, mailbox and house key — one per house, not per room                                                              |
+| Shared infra (Postgres, OpenBao, etc.) | The utility room — shared by everyone in the house                                                                                               |
+| Tenant                                 | A guest with their own key (subdomain) — uses shared beds/utility room but has a labeled, access-controlled closet (`tenant_{tid}` schema + RLS) |
+| Control plane (option A)               | House manager + shared ledger — three managers in three rooms, each with a copy of the ledger (etcd quorum)                                      |
+
+The key distinction: **two people in one bed = multiple containers in one pod (sidecar pattern); two beds = `replicas: 2` (two pods) spread across nodes.** This analogy is illustrative only, not a new contract — see [§1 isolation](#1-isolation-model), [§2 replicas](#2-replica-model-target-shape), [§9 front door](#9-dns-load-balancer-and-proxy-setup-for-tenant-subdomains), [§17 tenants and nodes](#17-multi-tenancy-vs-multi-node-how-tenants-map-to-nodes-target) and [§18 the database](#18-database-layout-in-a-multi-node-local-cluster-target) for the actual rules. All of it is target state.
+
 ## 1. Isolation model
 
 Production is a **separate, isolated self-hosted local venue** — a distinct local cluster alongside the dev/staging local k3d cluster described in [local-k8s-setup-and-deploy.md](./local-k8s-setup-and-deploy.md#L5), never a mode of it and never a cloud cluster. The target shape, with all concrete identifiers treated as **placeholders to be pinned when prod infrastructure is built**:
