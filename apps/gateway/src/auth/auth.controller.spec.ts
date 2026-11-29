@@ -30,7 +30,11 @@ import {
 } from './backends';
 import type { ClientGrpc } from '@nestjs/microservices';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
-import { MAX_INVITE_TOKEN_CHARS, parseIdentityBody } from './dto';
+import {
+  decodeBase64Field,
+  MAX_INVITE_TOKEN_CHARS,
+  parseIdentityBody,
+} from './dto';
 import { AuthModule } from './auth.module';
 import { AuthMiddleware } from './auth.middleware';
 
@@ -135,6 +139,8 @@ interface StubCalls {
   startRegistration: Array<{ sub: string; registrationRequest: Buffer }>;
   finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
+  /** TKT-416f: opt-in Core field-7 carrier; absent keeps pre-416f tests unchanged. */
+  refreshToken?: Buffer;
   fetchKeys: Array<{
     userId: string;
     request: Record<string, unknown>;
@@ -205,6 +211,11 @@ function makeStubs(
           ...STUB_TOKEN,
           token: Buffer.from(STUB_TOKEN.token),
           roles: [...STUB_TOKEN.roles],
+          // TKT-416f: opt-in additive field 7, absent by default so
+          // every pre-416f flow keeps its exact response shape.
+          ...(calls.refreshToken
+            ? { refreshToken: Buffer.from(calls.refreshToken) }
+            : {}),
         };
       },
       fetchWrappedKeys: async (input, ctx) => {
@@ -591,7 +602,9 @@ describe('Auth thin-proxy gateway slice', () => {
         },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(body['token_type']).toBe('Bearer');
       expect(body['expires_in']).toBe(3600);
       expect(body['subject']).toBe('user-123');
@@ -607,6 +620,56 @@ describe('Auth thin-proxy gateway slice', () => {
       expect(exchange?.assertion.equals(ASSERTION)).toBe(true);
     });
 
+    it('gateway_emits_distinct_refresh_token', async () => {
+      // TKT-416f / AC4: the additive carrier is emitted, distinct from
+      // the access token, and strict-base64url decodable by the very
+      // seam parseRefreshBody uses. High-bit bytes force `-`/`_` in
+      // base64url so a standard-base64 or plain-UTF-8 flip is visible.
+      const refresh = Buffer.from([0xfb, 0xff, 0xbf, 0xfe, 0xfd, 0xfc, 0xfa]);
+      calls.refreshToken = refresh;
+      try {
+        const { status: code, body } = await postJson(
+          `${stubUrl}/api/v1/auth/login`,
+          {
+            attempt_id: ATTEMPT_ID.toString('base64'),
+            credential_finalization: B64('final-bytes'),
+          },
+        );
+        expect(code).toBe(200);
+        // The access token's framing is unchanged by the new field.
+        expect(body['token']).toBe(CORE_JWT.toString('utf8'));
+        const wire = body['refresh_token'];
+        expect(typeof wire).toBe('string');
+        expect(wire).toMatch(/^[A-Za-z0-9_-]+$/);
+        expect(decodeBase64Field(wire)).not.toBeNull();
+        expect(decodeBase64Field(wire)?.equals(refresh)).toBe(true);
+        expect(Buffer.from(wire as string, 'base64url').equals(refresh)).toBe(
+          true,
+        );
+        // Distinct on the wire AND in bytes: no copy of the access JWT.
+        expect(wire).not.toBe(body['token']);
+        expect(refresh.equals(CORE_JWT)).toBe(false);
+      } finally {
+        delete calls.refreshToken;
+      }
+    });
+
+    it('gateway_omits_refresh_token_when_core_carries_none', async () => {
+      // TKT-416f / R4: when Core sends no credential the KEY is absent
+      // — never an empty string that the BFF could plant as a credential.
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/login`,
+        {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: B64('final-bytes'),
+        },
+      );
+      expect(code).toBe(200);
+      expect(Object.prototype.hasOwnProperty.call(body, 'refresh_token')).toBe(
+        false,
+      );
+    });
+
     it('validate forwards the assertion and returns the Core JWT unchanged', async () => {
       const before = calls.exchange.length;
       const { status: code, body } = await postJson(
@@ -614,7 +677,9 @@ describe('Auth thin-proxy gateway slice', () => {
         { assertion: ASSERTION.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(ASSERTION),
@@ -672,7 +737,9 @@ describe('Auth thin-proxy gateway slice', () => {
         { token: presented.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(presented),
@@ -1360,9 +1427,10 @@ describe('Auth thin-proxy gateway slice', () => {
       // No tenant exists at registration: the credential is unbound and
       // the tenant id is empty until the wizard's tenant step binds it.
       expect(body['tenant_id']).toBe('');
-      // The bootstrap credential rides the edge as base64, verbatim.
+      // The bootstrap credential rides the edge as unpadded base64url,
+      // matching the controller's `.toString('base64url')` emission.
       expect(body['bootstrap_credential']).toBe(
-        MINTED_BOOTSTRAP.toString('base64'),
+        MINTED_BOOTSTRAP.toString('base64url'),
       );
       expect(body['expires_in']).toBe(1800);
       // Signal stored the record once; Core minted once for a

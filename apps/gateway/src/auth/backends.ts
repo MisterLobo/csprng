@@ -332,6 +332,13 @@ export interface CoreToken {
   subject: string;
   tenantId: string;
   roles: string[];
+  /**
+   * TKT-416f / ADR-017b D1: the DISTINCT refresh credential from the
+   * additive proto field 7. Optional: absent when Core issued none,
+   * so every pre-416f caller keeps its exact token shape. The Gateway
+   * forwards the bytes opaquely — it never mints, validates or revokes.
+   */
+  refreshToken?: Buffer;
 }
 
 function metadataFor(ctx: BackendCallContext, inviteToken?: string): Metadata {
@@ -600,6 +607,12 @@ export class CoreAuthGrpcBackend
         subject: response.subject,
         tenantId: response.tenantId,
         roles: [...response.roles],
+        // TKT-416f: field 7 is additive. An absent/empty carrier leaves
+        // the CoreToken shape unchanged — no empty credential may reach
+        // the edge, where it would be planted by the BFF.
+        ...(response.refreshToken && response.refreshToken.length > 0
+          ? { refreshToken: Buffer.from(response.refreshToken) }
+          : {}),
       };
     } catch (err) {
       throw toBackendError('ExchangeAssertion', ctx, err);

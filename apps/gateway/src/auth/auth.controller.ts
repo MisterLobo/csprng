@@ -79,7 +79,15 @@ export class AuthController {
     throw new HttpException(body, status);
   }
 
-  /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
+  /**
+   * Core JWT bytes → edge JSON. `token` keeps its pinned plain UTF-8
+   * framing (TKT-416f F4 correction). The optional TKT-416f refresh
+   * credential is emitted ONLY when Core carried one: an empty string
+   * would be planted as a credential by the BFF. Unlike `token`, it is
+   * strict base64url because `parseRefreshBody` decodes it through
+   * `decodeBase64Field`. The Gateway maps the field only — it never
+   * mints, validates or revokes.
+   */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
       token: token.token.toString(),
@@ -88,6 +96,9 @@ export class AuthController {
       subject: token.subject,
       tenant_id: token.tenantId,
       roles: [...token.roles],
+      ...(token.refreshToken
+        ? { refresh_token: token.refreshToken.toString('base64url') }
+        : {}),
     };
   }
 

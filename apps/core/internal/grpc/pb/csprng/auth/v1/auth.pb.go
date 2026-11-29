@@ -142,7 +142,13 @@ type ExchangeAssertionResponse struct {
 	// Server-derived tenancy (R3); empty for B1 platform admins only.
 	TenantId string `protobuf:"bytes,5,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
 	// Server-derived roles, sorted.
-	Roles         []string `protobuf:"bytes,6,rep,name=roles,proto3" json:"roles,omitempty"`
+	Roles []string `protobuf:"bytes,6,rep,name=roles,proto3" json:"roles,omitempty"`
+	// TKT-416f / ADR-017b D1: the DISTINCT refresh credential minted by
+	// Core at session establishment, carried additively so every caller
+	// that does not issue one keeps the exact fields 1-6 response.
+	// Empty when no credential was minted. Gateway maps this to the
+	// `refresh_token` edge field; it never mints, validates or revokes.
+	RefreshToken  []byte `protobuf:"bytes,7,opt,name=refresh_token,json=refreshToken,proto3" json:"refresh_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -215,6 +221,13 @@ func (x *ExchangeAssertionResponse) GetTenantId() string {
 func (x *ExchangeAssertionResponse) GetRoles() []string {
 	if x != nil {
 		return x.Roles
+	}
+	return nil
+}
+
+func (x *ExchangeAssertionResponse) GetRefreshToken() []byte {
+	if x != nil {
+		return x.RefreshToken
 	}
 	return nil
 }
@@ -1484,7 +1497,7 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"pake_proof\x18\x02 \x01(\fR\tpakeProof\x12\x1f\n" +
 	"\vpake_record\x18\x03 \x01(\fR\n" +
 	"pakeRecord\x12\x1b\n" +
-	"\ttenant_id\x18\x04 \x01(\tR\btenantId\"\xbc\x01\n" +
+	"\ttenant_id\x18\x04 \x01(\tR\btenantId\"\xe1\x01\n" +
 	"\x19ExchangeAssertionResponse\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\x12\x1d\n" +
 	"\n" +
@@ -1493,7 +1506,8 @@ const file_csprng_auth_v1_auth_proto_rawDesc = "" +
 	"expires_in\x18\x03 \x01(\x03R\texpiresIn\x12\x18\n" +
 	"\asubject\x18\x04 \x01(\tR\asubject\x12\x1b\n" +
 	"\ttenant_id\x18\x05 \x01(\tR\btenantId\x12\x14\n" +
-	"\x05roles\x18\x06 \x03(\tR\x05roles\"*\n" +
+	"\x05roles\x18\x06 \x03(\tR\x05roles\x12#\n" +
+	"\rrefresh_token\x18\a \x01(\fR\frefreshToken\"*\n" +
 	"\x12RevokeTokenRequest\x12\x14\n" +
 	"\x05token\x18\x01 \x01(\fR\x05token\"/\n" +
 	"\x13RevokeTokenResponse\x12\x18\n" +

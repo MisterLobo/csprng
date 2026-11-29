@@ -203,6 +203,12 @@ message ExchangeAssertionResponse {
   string tenant_id = 5;
   // Server-derived roles, sorted.
   repeated string roles = 6;
+  // TKT-416f / ADR-017b D1: the DISTINCT refresh credential minted by
+  // Core at session establishment, carried additively so every caller
+  // that does not issue one keeps the exact fields 1-6 response.
+  // Empty when no credential was minted. Gateway maps this to the
+  // `refresh_token` edge field; it never mints, validates or revokes.
+  bytes refresh_token = 7;
 }
 
 // ---------------------------------------------------------------------------

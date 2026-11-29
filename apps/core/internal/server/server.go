@@ -917,10 +917,22 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 		}
 	}
 	families := authz.NewDurableRefreshFamily(scope, authz.NewPgRefreshFamilyBackend(dsn))
+	// TKT-416f: the refresh leg's TTL and pinned audience come from
+	// the already-loaded config — no duration literal here. An absent
+	// config, service or TTL leaves the carrier unset, so every
+	// pre-416f caller keeps the exact fields 1-6 response (fail-closed).
+	var refreshIssue *authz.RefreshIssueConfig
+	if cfg != nil && authSvc != nil && cfg.RefreshTokenTTL > 0 {
+		refreshIssue = &authz.RefreshIssueConfig{
+			Validate:        authz.RefreshExchangeValidate(authSvc.Validate),
+			RefreshTokenTTL: cfg.RefreshTokenTTL,
+		}
+	}
 	srv := &AuthGRPCServer{
 		Svc:            authSvc,
 		Tenants:        tenantDir,
 		DefaultAppSlug: enrollmentDefaultSlug(),
+		RefreshIssue:   refreshIssue,
 		// schema = tenant directory row's res.SchemaName
 		// (tenant_<slug>), NOT a tenant id — see the doc above.
 		TenantDBOpener: func(schema string) (*bun.DB, error) {

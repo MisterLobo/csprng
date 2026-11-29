@@ -122,6 +122,17 @@ type AuthGRPCServer struct {
 	// the session revoke fan-out so a Core restart reads committed
 	// family bindings rather than per-process tracker state.
 	AuthFamilies authz.RefreshFamilyStore
+
+	// RefreshIssue is the OPTIONAL Core refresh-leg config carrier
+	// (TKT-416f / ADR-017b D1). Nil — the hermetic test mode and every
+	// pre-416f caller — leaves ExchangeAssertion's fields 1-6 response
+	// byte-identical. When set, a validated establishment mint also
+	// issues a DISTINCT refresh credential through the one
+	// authz.IssueRefreshCredential seam and carries it in additive
+	// field 7. The audience and lifetime come from this config; this
+	// transport adapter writes no duration literal and holds no mint
+	// or revoke authority of its own.
+	RefreshIssue *authz.RefreshIssueConfig
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -281,6 +292,29 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		return nil, grpcAuthDenied
 	}
 
+	// TKT-416f: additive field 7. The refresh leg is minted ONLY when
+	// the composition root supplied its config carrier and this mint
+	// established a validated session id — a B1 platform-only mint has
+	// no remembered session and carries no credential. Every other
+	// caller keeps the exact pre-416f fields 1-6 response. The sid is
+	// copied from the already-validated access claims, so the refresh
+	// seam never re-mints an access JWT to discover one. A config or
+	// mint failure denies with the same generic body as the session
+	// row write above (error-deny, no half-established session).
+	var refreshToken []byte
+	if a.RefreshIssue != nil && claims.SessionID != "" {
+		refreshMint := a.Svc.Mint
+		refreshMint.SID = claims.SessionID
+		refreshMint.RefreshFamilyID = claims.SessionID
+		issued, issueErr := authz.IssueRefreshCredential(res.ctx, assertion, refreshMint, *a.RefreshIssue, a.Svc.Repo)
+		if issueErr != nil {
+			authLogWarn("auth grpc exchange: refresh issue refused",
+				zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+			return nil, grpcAuthDenied
+		}
+		refreshToken = []byte(issued)
+	}
+
 	// expires_in is derived from the TTL the minter applied, not
 	// re-parsed from the token: the minter is the authority for
 	// the lifetime it just issued.
@@ -298,6 +332,9 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		Subject:   claims.Subject,
 		TenantId:  claims.TenantID,
 		Roles:     append([]string(nil), claims.Roles...),
+		// TKT-416f: empty for every caller without a wired refresh
+		// carrier, so the wire bytes stay unchanged for them.
+		RefreshToken: refreshToken,
 	}, nil
 }
 

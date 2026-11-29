@@ -165,6 +165,21 @@ Recorded by `backend-auth` for the Core-only slice. Every bar below was executed
 
 AC4 / AC5 / AC6 / AC7 exit 1 with empty stdout: the Gateway `refresh_token` emission, the proto field-7 plus `auth_grpc.go` carrier, the BFF distinct cookie plant and the client transient pass-through are other lanes' deliverables and are absent at this slice.
 
+### Gateway delivery-time bars (2026-11-29)
+
+Recorded by `backend-api` for the Gateway + proto carrier slice. Every bar below was executed verbatim from the AC lines above at the repo root unless the bar changes directory. No AC box is ticked here (close bars) and `Status` stays `open`; AC6 / AC7 stay RED because the BFF and client carriers belong to `frontend-nextjs`. No composed evidence is claimed.
+
+| AC | Exit | Pinned stdout / evidence |
+| -- | ---- | ------------------------ |
+| AC4 | 0 | `GATEWAY_REFRESH_FIELD_OK`; `Test Suites: 1 passed, 1 total`, `Tests: 87 passed, 87 total` from `npx jest --config jest.config.ts src/auth/auth.controller.spec.ts --silent` in `apps/gateway` |
+| AC5 | 0 | `ADDITIVE_CARRIER_OK` |
+
+AC1, AC2, AC3, AC8, AC9, AC11, AC12 and AC13 were re-run at this slice and remain green with the Core slice's pinned stdout: `REFRESH_ISSUE_SEAM_OK`, `REFRESH_CREDENTIAL_SCOPED_OK`, `REFRESH_VALIDATION_OK`, `ROTATED_CREDENTIAL_EMITTED_OK`, `NO_NUMERIC_TTL`, `SCOPED_GATES_OK`, `total: (statements) 71.2%` and `DEV_TTL_OVERRIDES_OK`. AC10 was green at the Core slice; its `git diff --name-only HEAD -- …TKT-416*.md` guard is clean once this slice's ticket edit commits and is re-verified after the commit. AC6 / AC7 still exit 1 with empty stdout: the distinct BFF cookie plant and the client transient pass-through are `frontend-nextjs` deliverables and are absent at this slice.
+
+Static gates at this slice: `go build ./...` exit 0 and `go vet ./...` exit 0 from `apps/core`; `gofmt -l` empty on `internal/server/auth_grpc.go`, `internal/server/server.go` and the regenerated `internal/grpc/pb/csprng/auth/v1/auth.pb.go`; `npx tsc --noEmit -p tsconfig.json` exit 0 and scoped `npx eslint src/auth/auth.controller.ts src/auth/backends.ts src/auth/auth.controller.spec.ts` exit 0 from `apps/gateway`. `node scripts/gate-doc-integrity.mjs --quiet` exit 0, `REGRESSION=0`; `node scripts/gate-session-stamp-order.mjs` and `node scripts/gate-session-stamp-future.mjs` both exit 0.
+
+The TS proto binding `apps/gateway/src/proto/csprng/auth/v1/auth.ts` is generated and gitignored (`apps/gateway/.gitignore:3`); it was regenerated with `buf generate` (ts-proto v2.12.4) in the working tree so the scoped TS gates see field 7, and is not staged — the repo's convention generates it at build time. The tracked Go stub `apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go` was regenerated with protoc-gen-go v1.36.11; `auth_grpc.pb.go` is byte-identical because this slice adds no RPC.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
