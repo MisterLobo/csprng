@@ -357,6 +357,21 @@ Where the k3s control plane runs is a separate choice from the C9 node count. Al
 
 **Recommendation:** choose **A** when control-plane HA matters; choose **B** when the host is reliable and VM image simplicity/capacity matter more; **C** is discouraged. B is an **alternative** to C9's baseline, not a replacement for it — C9's "not multiple clusters" wording still governs the isolated prod venue.
 
+### Workload placement: automatic scheduling, not per-node deployment (target)
+
+**Direct answer: automatic.** In layout A you submit each workload **once** to the cluster API (a Kustomize manifest applied directly or an ArgoCD sync — §7, C7); the Kubernetes scheduler places its pods on whichever of the three server nodes has capacity and satisfies constraints. You do **not** deploy independently to each node.
+
+Two distinct layers:
+
+- **Per-node, one-time bootstrap:** the Packer-built VM image, node initialization, k3s install and join with the node token happen **once per VM** when the node is created (control-plane placement options above; §11/C9).
+- **Cluster-wide, continuous deployment:** one `Deployment` per app service (`infrastructure/kustomize/base/{gateway,core,signal,ai,ops}.yaml`); the target `replicas: 2` pods are placed by the scheduler, and the kubelet on each node pulls the image and runs only the pods assigned to it. Add-ons such as a MetalLB speaker would be `DaemonSet`s (one pod per node automatically); the ingress controller is a normal Deployment. The speaker DaemonSet is a target artifact — no DaemonSet exists in `infrastructure/kustomize` at HEAD.
+
+**Blue/green implication:** two color Deployments of the **same** service; the scheduler places both colors' pods, and traffic flips at the Service/ingress selector (§3, §9.5). There is no per-node action at cutover.
+
+**Placement controls (target, `verify`):** pod anti-affinity or topology-spread constraints can encourage or require the two replicas to land on different nodes, but that is a **scheduling policy**, not a per-node deployment. At HEAD the five app manifests carry no such policy (`replicas: 1` at `base/{gateway,core,signal,ai,ops}.yaml:10`); the only `podAntiAffinity` in the tree is on Loki (`infrastructure/kustomize/infra/observability/loki.yaml:276`), not on the app services.
+
+**Stateful workloads** (Postgres primary/replicas, OpenBao, Temporal) use their own controllers/StatefulSets with per-instance PVCs (§18, §2) — still one manifest each with controller-driven placement, never manual per-node assignment.
+
 ## 12. Multi-node local cluster: LB and tenant subdomains (target, self-hosted)
 
 Target only. No cloud LB exists in a local k3s/k3d venue; both patterns below are **self-hosted** and use placeholders only. Marking every adoption `verify` pending license-first review.
@@ -532,6 +547,7 @@ Read-only anchors used in this guide. Paths are relative to the repo root; links
 | N61 | Non-blocking role/extension re-assert; no HA manifests at HEAD                                 | `infrastructure/scripts/setup-local.sh:276-299`; read-only `find`/`grep` over `infrastructure/kustomize/infra` — `verify` for the proposed stateful HA design                                                                                                                                                                                                                                                                                           |
 | N62 | No read/write splitting or replica routing at HEAD                                             | read-only regex search over `apps/core`, `apps/gateway`, `infrastructure/kustomize` → one unrelated comment only — `verify` for future replica routing                                                                                                                                                                                                                                                                                                  |
 | N63 | Control-plane placement options A/B/C; upstream k3s join mechanics                             | `infrastructure/scripts/setup-local.sh:1-13`; `Tiltfile:1-13`; §11 capacity table — all k3s bootstrap steps `verify`, no repo bootstrap script                                                                                                                                                                                                                                                                                                          |
+| N64 | One Deployment per app; no app anti-affinity at HEAD; only Loki has podAntiAffinity            | `infrastructure/kustomize/base/{gateway,core,signal,ai,ops}.yaml:2,10`; `infrastructure/kustomize/infra/observability/loki.yaml:276`; read-only census of `infrastructure/kustomize` (13 Deployments, 7 StatefulSets, 0 DaemonSets) — `verify` for scheduling policy                                                                                                                                                                                    |
 
 ---
 
