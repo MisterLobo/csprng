@@ -170,7 +170,61 @@ Names only — **no values are given**. A variable marked "dev-only at HEAD" car
 
 **Not an env var:** `app.current_tenant` is a Postgres session GUC used by RLS policies (`current_setting('app.current_tenant')`), not an environment variable. It is carried by the app's DSN/session setup and migration discipline, and is governed by the RLS gate in §5; do not add it to a ConfigMap as an env var.
 
-## 9. Source notes
+## 9. DNS, load balancer and proxy setup for tenant subdomains
+
+**Target state only.** No prod DNS record, load balancer, ingress, wildcard certificate or host-based routing manifest exists at HEAD. All names below are placeholders; nothing here is a provider-specific command to run today. This section extends the [blue/green cutover](#3-bluegreen-rollout-shape-target-design-only) with the front-door layer at which the traffic flip happens.
+
+### 9.1 DNS (target)
+
+- One **wildcard** record under the prod base domain — `*.platform.example` is a **placeholder**, not a real hostname — pointing at the prod load balancer / ingress address (`<prod-lb-address>`). Add the apex record (`platform.example` → same front door) for the marketing/front-door host. Provider-specific record syntax is deliberately not given.
+- Rule: with a wildcard in place, onboarding a new tenant slug must **not** require a per-tenant DNS edit. The alternative is one DNS record per tenant; its trade-off is operational latency and change coupling at every tenant creation/deletion, versus the wildcard's broader certificate/scope surface. The provisioning work in [TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32) and [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35) covers slug uniqueness and the subdomain → Temporal namespace / Postgres schema / OpenBao path / Valkey prefix mapping; **neither ticket provisions a DNS record** — that is a target artifact (`verify` for the chosen DNS automation path).
+- TTL and propagation: pin a TTL appropriate to the prod provider and allow propagation before relying on the record; the exact value is `<placeholder>`. Do not lower a live prod TTL without considering the rollback window.
+- Operator verification (run by the operator, **not executed by this document's authors**): resolve the wildcard and apex, e.g. `dig +short <slug>.platform.example` / `nslookup <slug>.platform.example` and the same for `platform.example`; confirm both return `<prod-lb-address>`. A tenant label that does not exist should still resolve in DNS — tenant existence is an application-layer decision (§9.4), not a DNS decision.
+
+### 9.2 TLS (target)
+
+- Provision one wildcard certificate covering both `*.platform.example` and the apex, stored as a **Secret in the isolated prod cluster** (`<prod-tls-secret>`). Never commit the certificate, key, or a `.env` carrying them; deliver through the prod secret manager / manual user-run import.
+- SNI and host-based routing are required: the front door must select the certificate and route by the requested `Host` name, so a request for `<slug>.platform.example` must present a cert valid for that name.
+- Rotation/renewal ownership must be pinned by the prod ticket (issuer, renewal cadence, reload/restart of the ingress). This is a **target responsibility, not an implemented automation**.
+- Contrast: the repo's cert generation script is explicitly dev tooling — it exports `dev-ca.crt` ([`generate-certs.sh:3`](./../infrastructure/scripts/generate-certs.sh#L3), `:72`, `:272`) and bakes `DNS:localhost` / `IP:127.0.0.1` into service SANs ([`generate-certs.sh:150`](./../infrastructure/scripts/generate-certs.sh#L150)). [The staging guide:195](./local-k8s-setup-and-deploy.md#L195) describes trusting that dev CA as a client workaround. None of it is a prod certificate path.
+
+### 9.3 Load balancer / ingress (target)
+
+- Single external entrypoint on **443**, with TLS termination at the ingress/LB. Route by `Host` header to the gateway Service (`<gateway-service>`), with readiness/health checks on the backend. A tenant subdomain and the apex both terminate at the same front door.
+- **Preserve the original `Host` header and the `X-Forwarded-*` chain** (`X-Forwarded-Proto`, `X-Forwarded-Host`, `X-Forwarded-For` as applicable). Do **not** rewrite `Host` to a canonical name: the app resolves the tenant from `Host` (§9.4), so a rewrite silently changes tenant scope. Set the trusted-proxy/forwarded-header policy explicitly on the ingress.
+- The only committed Ingress at HEAD is the dev `signal` Ingress: path-based (`/`), no `host` rule, with nginx cookie-affinity annotations ([`infrastructure/kustomize/base/signal.yaml:93-111`](./../infrastructure/kustomize/base/signal.yaml#L93-L111)). It is **not** a prod front door; the prod ingress is a new artifact.
+- Dev k3d exposes load-balancer ports `80:80` and `443:443` ([`setup-local.sh:183-184`](./../infrastructure/scripts/setup-local.sh#L183-L184)). The prod LB is the analogue of that entrypoint, not the same configuration: separate cluster, separate address, separate certificate, separate DNS.
+
+### 9.4 Proxy / tenant resolution contract (source-cited)
+
+What the code does today (read-only evidence, not a prod promise):
+
+| Step                        | Behavior at HEAD                                                                                                                                                                                                                                                                               | Anchor                                                                                  |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Middleware order            | `SubdomainMiddleware` is registered before app routes; `TenantContextMiddleware` follows in the request pipeline.                                                                                                                                                                              | `apps/gateway/src/main.ts:42-45`; `apps/gateway/src/tenant-context.middleware.ts:88-98` |
+| Host parsing                | Reads `req.headers.host`, strips any `:port`, splits on `.`, takes the **first label** as `tenantSlug`. The file calls itself a "spike-interim extractor" whose final domain parsing follows TKT-047 — it does **not** validate that the remaining labels equal a configured prod base domain. | `apps/gateway/src/subdomain.middleware.ts:4-34`                                         |
+| Missing / single-label host | No subdomain pattern → empty slug; for a single-part host (dev `localhost`) the host itself becomes the slug. Public/auth routes remain available with no tenant scope.                                                                                                                        | `apps/gateway/src/subdomain.middleware.ts:13-14`, `:29-32`                              |
+| Slug guard                  | Lowercase alphanumeric + hyphens, 1–63 chars; malformed slug → `tenantSlug`/`tenantId` cleared and the request continues with no tenant scope.                                                                                                                                                 | `apps/gateway/src/tenant-context.middleware.ts:57-63`, `:98-109`                        |
+| Unknown slug                | With no resolver wired, the slug is forwarded and Core resolves it (`GetTenant(slug)`); an unknown slug is denied generically downstream. With a resolver wired, a failed/unresolvable lookup leaves `tenantId` undefined and Core denies generically; the middleware never throws.            | `apps/gateway/src/tenant-context.middleware.ts:112-144`                                 |
+| Downstream header           | Only a valid UUID-shaped resolved id is forwarded as gRPC metadata `x-tenant-id` alongside `authorization` / `x-request-id`; otherwise the field is omitted and Core sees it as absent.                                                                                                        | `apps/gateway/src/tenant-context.middleware.ts:53-55`, `:66-85`                         |
+
+**Fail-closed reading for prod:** tenant _scope_ fails closed (no fabricated tenant id; unknown/malformed slug yields no scope and Core denies generically), but the gateway itself does not emit a hard HTTP refusal for a missing subdomain — public/auth routes remain reachable. The host parser is interim and does not check a configured base domain; hardening it for prod (`<prod-base-domain>` allow-list) is a **target artifact**, tagged `verify`. Proxy config must therefore preserve `Host`, `X-Forwarded-Proto`/`X-Forwarded-Host` and `authorization` untouched; rewriting or dropping `Host` breaks resolution.
+
+Cookie/domain posture: the demo cookie helper omits `Domain` for localhost/single-label hosts and only emits it when the requested domain matches the current host ([`apps/web/src/lib/cookie-isolation.ts:19-24`](./../apps/web/src/lib/cookie-isolation.ts#L19-L24), `:41-50`); the server-issued session cookie tests assert **no `Domain=` attribute** ([`apps/web/src/app/api/auth/session/route.spec.ts:193`](./../apps/web/src/app/api/auth/session/route.spec.ts#L193), `:222`, `:335`). A cross-subdomain `Domain=.platform.example` posture for the session cookie is **not documented** — `verify`, to be ruled by the prod identity ticket.
+
+### 9.5 Cutover and rollback interaction
+
+The blue/green flip happens at this ingress/LB layer — a Service selector change or a weighted upstream move — **not** in DNS. DNS stays stable across a cutover; both color stacks remain addressable behind the same wildcard name. At cutover, preserve the original `Host` so tenant resolution is identical on both colors. Keep the previous color routable until sign-off, then roll back by moving the selector/weight back (see §3). Do not delete or scale the previous color early.
+
+### 9.6 Verification (operator-run; not executed for this guide)
+
+1. `dig +short <slug>.platform.example` / `nslookup <slug>.platform.example` → `<prod-lb-address>`; repeat for the apex.
+2. TLS/SNI: operator-run handshake against `<prod-lb-address>:443` with `-servername <slug>.platform.example`; confirm the wildcard cert chain is valid for the tenant subdomain and the apex.
+3. Tenant request: issue a request to `<slug>.platform.example` and confirm it reaches the expected tenant schema (RLS context from §5 gates) — not another tenant's data and not a generic host.
+4. Unknown subdomain: confirm the request is refused/denies tenant scope according to §9.4, with no cross-tenant data visible.
+5. Cutover: confirm the flip changes which color serves traffic while DNS and `Host` remain unchanged; confirm rollback by flipping back.
+
+## 10. Source notes
 
 Read-only anchors used in this guide. Paths are relative to the repo root; links resolve to the file at HEAD.
 
@@ -200,6 +254,14 @@ Read-only anchors used in this guide. Paths are relative to the repo root; links
 | N22 | Infra env names (Postgres, OpenBao, Temporal, Grafana, registry)      | `infrastructure/kustomize/infra/percona/deployment.yaml:72-76`; `openbao/openbao.yaml:93-99`; `temporal/statefulset-frontend.yaml:27-55`; `observability/grafana.yaml:337-353`; `registry/registry.yaml:62`              |
 | N23 | `CSPRNG_PII_READ_SWITCH`, RLS FORCE, vet/coverage gates               | [prod-hardening-full-stack.md:116-128](./architecture/prod-hardening-full-stack.md#L116-L128), [:390-410](./architecture/prod-hardening-full-stack.md#L390-L410)                                                         |
 | N24 | `CSPRNG_DEFAULT_APP_SLUG` (narrative only)                            | `docs/sessions/2026-11-28.md:768` — `verify`, tagged rather than asserted                                                                                                                                                |
+| N25 | Slug uniqueness and subdomain → infra mapping; DNS not covered        | [TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32); [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35) — `verify` for DNS automation                                      |
+| N26 | Dev cert generation exports dev CA, localhost SANs                    | `infrastructure/scripts/generate-certs.sh:3`, `:72`, `:150`, `:272`; [staging guide:195](./local-k8s-setup-and-deploy.md#L195)                                                                                           |
+| N27 | Dev LB ports 80/443; only Ingress is path-based with no host          | `infrastructure/scripts/setup-local.sh:183-184`; `infrastructure/kustomize/base/signal.yaml:93-111`                                                                                                                      |
+| N28 | Host-header slug extraction; interim parser                           | `apps/gateway/src/subdomain.middleware.ts:4-34`; `apps/gateway/src/main.ts:42-45`                                                                                                                                        |
+| N29 | Slug guard, unknown/missing slug posture, `x-tenant-id` metadata      | `apps/gateway/src/tenant-context.middleware.ts:53-85`, `:98-144`                                                                                                                                                         |
+| N30 | Tenant slug / tenancy key context (opaque IDs, not slugs)             | [tenancy-data.md:17-35](./architecture/tenancy-data.md#L17-L35)                                                                                                                                                          |
+| N31 | Session cookies host-only; cross-subdomain `Domain` not documented    | `apps/web/src/lib/cookie-isolation.ts:19-24`, `:41-50`; `apps/web/src/app/api/auth/session/route.spec.ts:193`, `:222`, `:335` — `verify` for `Domain=.platform.example`                                                  |
+| N32 | Tenant slug immutability after wizard reservation                     | `apps/gateway/src/tenant-journey/dto.ts:266-282`                                                                                                                                                                         |
 
 ---
 
