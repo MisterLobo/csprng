@@ -40,6 +40,22 @@ type Config struct {
 	// The dial is LAZY, so an unreachable P is a DEGRADED search, never
 	// a startup failure.
 	AIGRPCURL string
+
+	// AccessTokenTTL is the Core access-JWT lifetime (ADR-017c D1).
+	// The production default is authz.DefaultAccessTTL; a dev-only
+	// override via CSPRNG_ACCESS_TOKEN_TTL is parsed once below and
+	// fails closed to the named default for unset/empty/invalid/
+	// zero/negative input. No literal lifetime lives here.
+	AccessTokenTTL time.Duration
+
+	// RefreshTokenTTL is the refresh-credential lifetime (ADR-017c
+	// D2). It is a separate value from the access lifetime: the
+	// refresh leg is the remembered session only. The production
+	// default is authz.DefaultRefreshTTL; a dev-only override via
+	// CSPRNG_REFRESH_TOKEN_TTL is parsed once below and fails
+	// closed to the named default.
+	RefreshTokenTTL time.Duration
+
 	// BootstrapSessionTTL is the bootstrap registration-session
 	// lifetime (TKT-088): prod default authz.BootstrapSessionTTL
 	// (30m); dev overrides via CSPRNG_BOOTSTRAP_SESSION_TTL
@@ -141,6 +157,13 @@ func LoadConfig() *Config {
 		// environment through the house helper; the default is P's
 		// loopback address.
 		AIGRPCURL: GetEnv("AI_GRPC_URL", "localhost:50053"),
+		// TKT-416f / ADR-017c: the ratified access and refresh
+		// lifetimes, parsed through the house helper. Empty/unset,
+		// unparsable, zero and negative values all fail closed to
+		// the named Core defaults; dev overrides live only in dev
+		// carriers (apps/core/scripts/dev.sh), never here.
+		AccessTokenTTL:  GetDurationEnv("CSPRNG_ACCESS_TOKEN_TTL", authz.DefaultAccessTTL),
+		RefreshTokenTTL: GetDurationEnv("CSPRNG_REFRESH_TOKEN_TTL", authz.DefaultRefreshTTL),
 		// Empty/unset → prod default; garbage/zero/negative fail
 		// closed to it (never to a longer lifetime, never panic).
 		BootstrapSessionTTL: GetDurationEnv("CSPRNG_BOOTSTRAP_SESSION_TTL", authz.BootstrapSessionTTL),

@@ -147,6 +147,24 @@ Commands run and their **actual** exits at draft (executed verbatim from the AC 
 No box is ticked and `Status` stays `draft`. A bare `bash -c 'true'`, a `--- FAIL` line, an absent file or a token merely mentioned in this ticket does not satisfy any bar.
   By addition (2026-11-29) — stale AC9 verification note corrected: the row above says the binding-section digit-plus-time-unit awk exits 1 with no match; after R10 it matches the three lawful exception lines, so the original bar `&& exit 1` fires on every tree. The operative AC9 bar is the F1 by-addition supersession (exception-filtered awk chain); the original bar and its verification row stay byte-identical as landed history.
 
+### Core delivery-time bars (2026-11-29)
+
+Recorded by `backend-auth` for the Core-only slice. Every bar below was executed verbatim from the AC lines above at the repo root unless the bar changes directory. No AC box is ticked here (close bars) and `Status` stays `open`; AC4–AC7 stay RED by design because their carriers belong to the Gateway/BFF lanes. No composed evidence is claimed.
+
+| AC | Exit | Pinned stdout / evidence |
+| -- | ---- | ------------------------ |
+| AC1 | 0 | `REFRESH_ISSUE_SEAM_OK` |
+| AC2 | 0 | `REFRESH_CREDENTIAL_SCOPED_OK` |
+| AC3 | 0 | `REFRESH_VALIDATION_OK` |
+| AC8 | 0 | `ROTATED_CREDENTIAL_EMITTED_OK` |
+| AC9 (operative F1 supersession) | 0 | `NO_NUMERIC_TTL` |
+| AC10 | 0 | `CLOSED_SURFACE_OK`; executed against the code slice before this verification append, whose `git diff --name-only HEAD -- …TKT-416*.md` guard is clean by construction, and re-verified clean after this slice commits. |
+| AC11 | 0 | `SCOPED_GATES_OK` (`go build ./...`, `go vet ./internal/authz/`, empty `gofmt -l`, scoped `staticcheck -checks SA1019`) |
+| AC12 | 0 | `total: (statements) 71.2%` (≥ 60%; `-skip "Live|Census"`; no venue or DSN) |
+| AC13 (operative F2 supersession) | 0 | `DEV_TTL_OVERRIDES_OK`; executed against a symlink overlay whose `apps/core/scripts/dev.sh` is the staged HEAD-derived blob. The shared-tree working copy of `dev.sh` intentionally retains the foreign unstaged hunk and therefore does not carry this slice's two export lines. |
+
+AC4 / AC5 / AC6 / AC7 exit 1 with empty stdout: the Gateway `refresh_token` emission, the proto field-7 plus `auth_grpc.go` carrier, the BFF distinct cookie plant and the client transient pass-through are other lanes' deliverables and are absent at this slice.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |

@@ -34,16 +34,26 @@ import (
 // an HS256 JWT (kid-dispatched, allowlisted) so the exchange path is
 // signature-checked end to end while staying hermetic.
 
-// InterimAccessTTL is the Phase 1 short access lifetime for
-// Core-minted JWTs (auth.md §1 "Short access lifetime").
-//
-// INTERIM pending ADR-017 measurement rule: the ticket mandates a
-// short lifetime now while ADR-017 owns final lifetimes, audience
-// values, and rotation windows (auth.md §6). The value lives in one
-// named constant — never inline literals — so the measurement rule
-// can replace it without touching call sites; MintConfig.TTL
-// overrides it per call (tests pin short windows through it).
-const InterimAccessTTL = time.Hour
+// DefaultAccessTTL is the ratified Core access-JWT lifetime
+// (ADR-017c D1, 15 minutes). It replaces the interim one-hour value
+// as the fail-closed fallback when a MintConfig leaves TTL
+// non-positive. The value lives in one named constant — never an
+// inline literal at a call site — and MintConfig.TTL still overrides
+// it per call (tests pin short windows through that seam).
+const DefaultAccessTTL = 15 * time.Minute
+
+// DefaultRefreshTTL is the ratified refresh-credential lifetime
+// (ADR-017c D2, 24 hours). It is deliberately a separate constant:
+// the refresh leg is the remembered session only and never lengthens
+// the access bearer window, which remains the propagation bound.
+const DefaultRefreshTTL = 24 * time.Hour
+
+// InterimAccessTTL is retained as a compatibility alias for callers
+// outside this ticket's scope (cmd/sync, sudo, the refresh-exchange
+// fallback and their tests) so the ADR-017c default lands without
+// rewriting those files. New code uses DefaultAccessTTL or
+// DefaultRefreshTTL by name; this alias is not a second lifetime.
+const InterimAccessTTL = DefaultAccessTTL
 
 // Profile v1 mint defaults (auth.md §2 claim names). The constants
 // are fallbacks only: production wiring reads every value from the
@@ -67,7 +77,7 @@ const (
 
 // MintConfig configures Core JWT minting. Issuer/Audience/Kid fall
 // back to the DefaultCore* constants when empty; TTL falls back to
-// InterimAccessTTL when non-positive; Now falls back to time.Now
+// DefaultAccessTTL when non-positive; Now falls back to time.Now
 // when nil.
 //
 // Secret and Keys are mutually exclusive key sources: when Keys is
@@ -176,7 +186,7 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 	}
 	ttl := cfg.TTL
 	if ttl <= 0 {
-		ttl = InterimAccessTTL
+		ttl = DefaultAccessTTL
 	}
 	now := cfg.Now
 	if now == nil {

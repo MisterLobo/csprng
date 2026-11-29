@@ -692,7 +692,19 @@ func bootMintTransitClient(env, openbaoAddr, valkeyAddr string) *openbao.Transit
 // fail-closed Transit ensure+read (boot aborts before this runs when
 // the trust root is unavailable). An empty key fails closed
 // behaviorally (every assertion denies), never open.
-func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthService {
+func newAuthService(repo authz.MembershipRepository, signalKey []byte, cfgs ...*config.Config) *AuthService {
+	// TKT-416f / ADR-017c D4: the access lifetime is a configured
+	// value, never an inline literal at the mint call site. The
+	// composition root passes the already-loaded config; hermetic
+	// callers keep the two-argument form and get the same fail-closed
+	// env-derived defaults through the house helper (no dotenv read).
+	cfg := &config.Config{
+		AccessTokenTTL:  config.GetDurationEnv("CSPRNG_ACCESS_TOKEN_TTL", authz.DefaultAccessTTL),
+		RefreshTokenTTL: config.GetDurationEnv("CSPRNG_REFRESH_TOKEN_TTL", authz.DefaultRefreshTTL),
+	}
+	if len(cfgs) > 0 && cfgs[0] != nil {
+		cfg = cfgs[0]
+	}
 	coreIssuer := config.GetEnv("CSPRNG_JWT_ISSUER", authz.DefaultCoreIssuer)
 	coreAudience := config.GetEnv("CSPRNG_JWT_AUDIENCE", authz.DefaultCoreAudience)
 	coreKid := config.GetEnv("CSPRNG_JWT_KID", authz.DefaultCoreKid)
@@ -785,7 +797,7 @@ func newAuthService(repo authz.MembershipRepository, signalKey []byte) *AuthServ
 			Audience: coreAudience,
 			Kid:      coreKid,
 			Secret:   mintSecret,
-			TTL:      authz.InterimAccessTTL,
+			TTL:      cfg.AccessTokenTTL,
 			Transit:  mintTransit,
 			VerificationKeyFunc: (func() func(kid string) (any, error) {
 				if mintTransit == nil {
@@ -1248,7 +1260,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 		}
 		signalKey = liveKey
 	}
-	authSvc := newAuthService(repo, signalKey)
+	authSvc := newAuthService(repo, signalKey, cfg)
 
 	// TKT-049b: Platform-level audit logger for cross-tenant lifecycle events.
 	// Uses the platform Transit signing key (transit/keys/platform-audit-signing).

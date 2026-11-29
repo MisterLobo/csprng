@@ -132,6 +132,13 @@ esac
 # sets the knob, and empty/garbage/zero/negative values fail
 # closed to 30m in config.GetDurationEnv.
 : "${CSPRNG_BOOTSTRAP_SESSION_TTL:=8760h}"
+# TKT-416f / ADR-017c: production defaults are the named Core constants
+# authz.DefaultAccessTTL and authz.DefaultRefreshTTL. These DEV-ONLY
+# overrides keep long development loops alive; config.GetDurationEnv
+# fails closed to those named defaults for unset/empty/invalid/zero/
+# negative values. No dev literal reaches prod config or a binding section.
+export CSPRNG_ACCESS_TOKEN_TTL=1h
+export CSPRNG_REFRESH_TOKEN_TTL=336h
 export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR VALKEY_URL VALKEY_TLS_CA
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PORT GRPC_PORT CSPRNG_BOOTSTRAP_SESSION_TTL
