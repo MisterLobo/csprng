@@ -1,127 +1,136 @@
-# Local k3d Cluster: Setup and Deploy
+# Deploying Staging to the Local k3d Cluster
 
-Contributor guide for the current, working path from a clean machine to a healthy local deployment. Scope is the **local k3d cluster only** (`k3d-csprng`, namespace `csprng`); production deployment is out of scope.
+Contributor guide for the current, working procedure that brings up a **staging-shaped deployment on the local k3d cluster**. The canonical path is `setup-local.sh --staging` → Tilt `staging` mode → `infrastructure/kustomize/overlays/staging`. Every command, flag, port, and overlay path below is sourced from the tree at this HEAD — see [Source notes](#source-notes). Production deployment is out of scope.
 
-**Tilt is the deploy path at this HEAD.** `setup-local.sh` provisions the cluster and data-plane infra, then hands off to Tilt. The older `docker buildx bake --load` + `kubectl apply -k infrastructure/kustomize/overlays/dev` flow in [developer-setup.md](./developer-setup.md) is historical — see [Source notes](#source-notes) N1.
+**What "staging" means here.** This is a staging-_shaped local mode_, not an isolated environment and not a remote staging cluster. It runs on the **same** local k3d cluster as the default dev workflow (default cluster `csprng`, namespace `csprng`): there is **no second cluster, no second registry, no new namespace, and no new PVCs**. Because the staging overlay is applied on top of the objects `setup-local.sh` already applied, **staging inherits the dev PVCs, certs, and data** — this is the user's explicit ruling captured in [TKT-386](./tickets/TKT-386-staging-mode-tilt-setup-local.md) R1 and Risks (N1, N2).
 
-> Every command below is for **the user to run**. Automation agents must not run cluster or service commands (`kubectl`, `k3d`, `tilt`, `helm`, `docker`, port-forwards) under house rule 5.
+The `fullstack` and `infra-only` dev modes appear below only as context — for example, to explain which flags are mutually exclusive or where the shared registry pin comes from. They are **not** the subject of this guide.
+
+> Every command below is for **the user to run**. Automation agents must not run cluster or service commands (`kubectl`, `k3d`, `tilt`, `helm`, `docker`, port-forwards) under house rule 5. Nothing here was executed by an agent; the steps are documented from source bytes.
+
+## The three staging entry points
+
+| Path                            | Command                                                      | When to use                                                                                   |
+| ------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------- |
+| Canonical (provision + Tilt UI) | `sudo ./infrastructure/scripts/setup-local.sh --staging`     | From a clean machine, or to reuse the existing cluster and hand off to Tilt staging mode (N3) |
+| Direct Tilt handoff             | `tilt up -- --mode=staging`                                  | Cluster already provisioned; you launch Tilt yourself as a non-root user (N15)                |
+| Manual overlay apply            | `kubectl apply -k infrastructure/kustomize/overlays/staging` | Re-apply the staging workloads on an already-provisioned cluster without Tilt (N16, N17)      |
+
+The manual `kubectl apply -k` path applies only the overlay's resources (base + infra); it does **not** provision the cluster, the `kustomize/data` PVCs, or the TLS certs. For a from-scratch setup use the canonical `setup-local.sh --staging` path first (N10, N11, N17).
+
+> **`--staging` and `--infra-only` are mutually exclusive.** Passing both prints the exact error `Error: --staging and --infra-only are mutually exclusive` to stderr and exits with code **2 before any cluster command runs**. The mode flags only select the Tilt handoff mode — cluster provisioning is identical in every mode (N4, N5).
 
 ## Prerequisites
 
-| Tool                 | Why it is needed                                                                                                                       |
-| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Docker (with Buildx) | Backing engine for k3d nodes and Tilt image builds                                                                                     |
-| `kubectl`            | Cluster inspection; used by the setup script for its applies                                                                           |
-| `helm`               | **Optional** — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the dev loop |
-| k3d                  | Local cluster plus the in-cluster registry                                                                                             |
-| Tilt                 | Deploy/watch path; `setup-local.sh` execs into it and refuses to run it as root                                                        |
-| Go 1.23+             | `core` runtime and native host dev                                                                                                     |
-| Rust 1.81+           | `signal` runtime                                                                                                                       |
-| Python 3.12+         | `ai` runtime                                                                                                                           |
-| .NET 10 SDK          | `ops` runtime                                                                                                                          |
+| Tool                 | Why it is needed                                                                                                                           |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Docker (with Buildx) | Backing engine for k3d nodes and Tilt image builds                                                                                         |
+| `kubectl`            | Cluster inspection; used by the setup script for its applies                                                                               |
+| `helm`               | **Optional** — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the staging loop |
+| k3d                  | Local cluster plus the in-cluster registry                                                                                                 |
+| Tilt                 | Deploy/watch path; `setup-local.sh` execs into it and refuses to run it as root                                                            |
+| Go 1.23+             | `core` runtime and native host dev                                                                                                         |
+| Rust 1.81+           | `signal` runtime                                                                                                                           |
+| Python 3.12+         | `ai` runtime                                                                                                                               |
+| .NET 10 SDK          | `ops` runtime                                                                                                                              |
 
 Optional GUI/terminal viewers: Lens (IDE), Kubernetes Dashboard (web UI) and k9s (terminal UI). The Dashboard is **not** provisioned by `setup-local.sh`; it is only a host-side access convenience (N2).
 
-## 1. Canonical setup (fullstack default)
+## 1. Canonical staging setup
 
 ```bash
-sudo ./infrastructure/scripts/setup-local.sh
+sudo ./infrastructure/scripts/setup-local.sh --staging
 ```
 
 Run it via `sudo` as a normal user: under sudo the script re-execs Tilt as `$SUDO_USER` and refuses to hand off if no non-root invoking user exists (N3). The script may be invoked from any CWD; it resolves the repo root itself.
 
-What it does, in the order it prints (`[1/9]` … `[6/9]`, then `[6b/9]`, `[8/9]`, `[9/9]` — there is no step 7 label):
+The `--staging` flag sets `STAGING="true"`, which derives `TILT_MODE="staging"`. Everything before the handoff is the same provisioning the dev modes use; the flag selects only how Tilt is launched (N5, N6). What it does, in the order it prints (`[1/9]` … `[6/9]`, then `[6b/9]`, `[8/9]`, `[9/9]` — there is no step 7 label):
 
-1. **Ensure the k3d cluster.** Creates `csprng` (override with `CLUSTER_NAME`) with `--registry-create localhost:5000`, `--registry-config infrastructure/scripts/k3d-registries.yaml`, load-balancer ports `80:80` and `443:443`, and `--k3s-arg` disables for `traefik` and `metrics-server`. A healthy existing cluster is reused; creation/deletion happens only with `--recreate` (N4).
-2. **Wait for the cluster, pin the context, share kubeconfig.** Runs `kubectl cluster-info`, pins current-context to `k3d-csprng`, and merges the kubeconfig into the invoking (non-root) user's `~/.kube/config` so plain, non-sudo `kubectl` and Tilt target the right cluster (N5).
-3. **Namespace.** Applies `infrastructure/kustomize/infra/namespace.yaml` (`csprng`) (N6).
-4. **Persistent data volumes.** Applies `infrastructure/kustomize/data` with a **plain** `kubectl apply -k` — never `--force`. These PVCs live **outside Tilt** so `tilt down` cannot delete them; re-applying an identical name/namespace/spec is a server-side no-op (N7).
-5. **TLS certs.** Calls `infrastructure/scripts/generate-certs.sh` (with `--mtls` when requested). All infra services use server TLS; `--mtls` additionally mints per-service client certs. Cert generation is guarded on the durable set in `infrastructure/certs` (N8).
-6. **Core infra overlay.** Applies `infrastructure/kustomize/overlays/infra` with `--force` — needed when migrating from Helm or when live objects were created by a prior kustomize run with different transforms. The overlay brings up the registry, Percona Postgres, the `pgtest` venue, Valkey, NATS/NUI, OpenBao, SeaweedFS, pgAdmin, Temporal and the observability stack (N9).
-   6b. **Non-blocking role/extension re-assert.** If `deploy/postgres` reports a ready replica, it pipes the same idempotent `role-init.sql` and `ext-init.sql` used by the ConfigMap init mounts into the live database. If postgres is **not** ready (for example `ImagePullBackOff` while the registry is still empty), both re-asserts are **deferred, never failed**, and setup continues to the Tilt handoff. Re-run setup after Tilt reports postgres Ready to complete them (N10).
-7. **OpenBao token handoff notice.** Echo-only: run `infrastructure/scripts/openbao-status.sh` and export the token as shown. No automation writes `.env` here, ever (N11).
-8. **Hand off to Tilt.** From the repo root, `exec tilt up -- --mode=<mode>` as the invoking non-root user (`runuser`/`sudo -u`, with the user's HOME and Docker socket). Tilt blocks by design and replaces the script (N3).
+1. **Ensure the k3d cluster.** Creates `csprng` (override with `CLUSTER_NAME`) with `--registry-create localhost:5000`, `--registry-config infrastructure/scripts/k3d-registries.yaml`, load-balancer ports `80:80` and `443:443`, and `--k3s-arg` disables for `traefik` and `metrics-server`. A healthy existing cluster is reused; creation/deletion happens only with `--recreate` (N7).
+2. **Wait for the cluster, pin the context, share kubeconfig.** Runs `kubectl cluster-info`, pins current-context to `k3d-csprng`, and merges the kubeconfig into the invoking (non-root) user's `~/.kube/config` so plain, non-sudo `kubectl` and Tilt target the right cluster (N8).
+3. **Namespace.** Applies `infrastructure/kustomize/infra/namespace.yaml` (`csprng`) (N9).
+4. **Persistent data volumes.** Applies `infrastructure/kustomize/data` with a **plain** `kubectl apply -k` — never `--force`. These PVCs live **outside Tilt** so `tilt down` cannot delete them; re-applying an identical name/namespace/spec is a server-side no-op (N10). **Staging uses these same PVCs — there are no staging-specific volumes** (N2, N27).
+5. **TLS certs.** Calls `infrastructure/scripts/generate-certs.sh` (with `--mtls` when requested). All infra services use server TLS; `--mtls` additionally mints per-service client certs. Cert generation is guarded on the durable set in `infrastructure/certs` (N11). **Staging reuses these certs** (N2).
+6. **Core infra overlay.** Applies `infrastructure/kustomize/overlays/infra` with `--force` — needed when migrating from Helm or when live objects were created by a prior kustomize run with different transforms. The overlay brings up the registry, Percona Postgres, the `pgtest` venue, Valkey, NATS/NUI, OpenBao, SeaweedFS, pgAdmin, Temporal and the observability stack (N12).
+   6b. **Non-blocking role/extension re-assert.** If `deploy/postgres` reports a ready replica, it pipes the same idempotent `role-init.sql` and `ext-init.sql` used by the ConfigMap init mounts into the live database. If postgres is **not** ready (for example `ImagePullBackOff` while the registry is still empty), both re-asserts are **deferred, never failed**, and setup continues to the Tilt handoff. Re-run setup after Tilt reports postgres Ready to complete them (N13).
+7. **OpenBao token handoff notice.** Echo-only: run `infrastructure/scripts/openbao-status.sh` and export the token as shown. No automation writes `.env` here, ever (N14, N25).
+8. **Hand off to Tilt in staging mode.** From the repo root, `exec tilt up -- --mode=staging` as the invoking non-root user (`runuser`/`sudo -u`, with the user's HOME and Docker socket). Tilt blocks by design and replaces the script (N3, N15).
 
-## 2. Modes and flags
+Other setup flags, for context (none is the subject of this guide):
 
-The mode flags select **only** the Tilt handoff mode; cluster provisioning is identical in every mode. Dev always runs through Tilt — there is no skip-Tilt path (N12).
+- `--recreate` is **destructive**: deletes the existing cluster first, then creates it fresh. Omitting it reuses a healthy cluster (N7, N28).
+- `--mtls` enables mutual TLS (services verify peers' certificates). TLS is always enabled; mTLS takes longer to start (N31).
+- `--observability` is **deprecated / a no-op** — Loki, Tempo, Mimir and Grafana are always on (N32).
+- `-h` / `--help` prints usage and exits; an unknown flag exits with code 2 (N33).
 
-| Mode                  | `setup-local.sh` flag | Equivalent direct Tilt invocation | Behavior                                                                                                                            |
-| --------------------- | --------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `fullstack` (default) | none                  | `tilt up -- --mode=fullstack`     | Tilt watch-builds runtime images into k8s and loads `overlays/infra` + `base`                                                       |
-| `infra-only`          | `--infra-only`        | `tilt up -- --mode=infra-only`    | Infra in k8s; apps run natively on the host through localhost port-forwards via `apps/*/scripts/dev.sh`. Tilt builds no app images. |
-| `staging`             | `--staging`           | `tilt up -- --mode=staging`       | Staging overlay on this **same** local cluster; five app resources in the Tilt UI                                                   |
+## 2. Tilt staging mode
 
-Recommended manual equivalents, if you provision separately and launch Tilt yourself:
+If the cluster is already provisioned and you launch Tilt yourself as a non-root user, the equivalent direct invocation is:
 
 ```bash
-tilt up -- --mode=fullstack
-tilt up -- --mode=infra-only
 tilt up -- --mode=staging
 ```
 
-Rules and other flags:
+Tilt accepts exactly three `--mode` values — `fullstack`, `infra-only`, `staging` — and rejects anything else at config parse time (N15). In staging mode:
 
-- `--staging` and `--infra-only` are **mutually exclusive** — combining them exits with code 2 before any cluster command runs (N13).
-- `fullstack` is the default when neither mode flag is given; Tilt itself rejects any other `--mode` value (N14).
-- `--recreate` is **destructive**: deletes the existing cluster first, then creates it fresh. Omitting it reuses a healthy cluster (N4).
-- `--mtls` enables mutual TLS (services verify peers' certificates). TLS is always enabled; mTLS takes longer to start (N15).
-- `--observability` is **deprecated / a no-op** — Loki, Tempo, Mimir and Grafana are always on (N16).
-- `-h` / `--help` prints usage and exits; an unknown flag exits with code 2 (N17).
+- **Overlay selection.** Tilt loads `k8s_yaml(kustomize('infrastructure/kustomize/overlays/staging'), allow_duplicates=True)` **instead of** `overlays/infra`. The staging overlay already contains `base + infra`, so the two overlays are **never loaded together** (N16, N17).
+- **Image builds.** The five `docker_build` declarations (`gateway`, `core`, `signal`, `ai`, `ops`) are shared with `fullstack` through `runtime_images()`. `default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')` rewrites each `localhost:5000/csprng/...` image ref to the pinned in-cluster ClusterIP for kubelet pulls (N18, N19).
+- **App resources.** Tilt registers **five** app resources for UI log visibility — `gateway`, `core`, `signal`, `ai`, `ops` — with **no `port_forwards`** (N21). See [Reaching the app workloads](#4-reaching-the-app-workloads).
 
-For `infra-only`, start each app you need from its own script in a separate shell, for example `apps/core/scripts/dev.sh` (HTTP 8080, gRPC 50051, health at `http://localhost:8080/healthz`) or `apps/gateway/scripts/dev.sh` (PORT 3001), `apps/signal/scripts/dev.sh` (8081), `apps/ai/scripts/dev.sh` (8082), `apps/ops/scripts/dev.sh` (8083). These scripts default to the localhost infra port-forwards listed below and are the documented host-side path for that mode (N18).
+### Registry pin and the pgtest image hook
 
-## 3. How deployment works (Tilt)
+The k3d node cannot resolve `*.svc.cluster.local` and defaults to HTTPS, so image refs use the pinned in-cluster `10.43.109.94:5000` ClusterIP; `k3d-registries.yaml` installs the matching insecure HTTP mirror on the node. `--registry-config` applies **only at `k3d cluster create` time** — an existing cluster does not pick up a changed mirror until the next `--recreate`, or until a user manually applies the same mirror stanza to the node and restarts k3s/containerd (root-owned path — user-run, not agent-run) (N19).
 
-- **Registry rewrite.** `default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')` rewrites each `localhost:5000/csprng/...` image ref declared by `docker_build` to the **pinned in-cluster ClusterIP** `10.43.109.94:5000` for kubelet pulls. The k3d node cannot resolve `*.svc.cluster.local` and defaults to HTTPS, so image refs use the IP directly; `k3d-registries.yaml` installs the matching insecure HTTP mirror on the node (N19).
-- **Image builds.** `docker_build` declarations cover `gateway`, `core`, `signal`, `ai` and `ops`, with `only:` path filters. `gateway` and `ai` use `live_update` (`sync(..., /app/src)`); the others rebuild the image on source change (N20).
-- **Manifests.** `fullstack` and `infra-only` load `overlays/infra`; `staging` loads `overlays/staging` **instead** (that overlay already contains base + infra — the two are never loaded together); `fullstack` additionally loads `base` (N21).
-- **pgtest image hook.** The `pgtest` database image is **not** built by Tilt. It is built in-cluster by a Kaniko Job pushing to `10.43.109.94:5000/csprng/pgtest:latest`. The `pgtest-image` local resource runs `ensure-pgtest-image.sh`: it probes `/v2/csprng/pgtest/manifests/latest`, does nothing on HTTP 200, and only on 404 creates/updates the ConfigMap and recreates the Job. `postgres` gates on `pgtest-image` through `resource_deps`, so it is not expected to pull until the image exists. The registry itself is PVC-backed: it survives pod/Tilt/node restarts but **not** cluster deletion — a fresh cluster binds an empty registry, hence the hook (N22).
-- **Supporting local resources.** `pgtest-kaniko-logs` is a read-only log watcher with no gate; `postgres-role-status` is a read-only role/owner drift check gated on postgres; `openbao-token` copies the token to `.env` and deliberately has **no** `resource_deps` because waiting on the seal-gated `openbao` workload would deadlock the handoff (N23).
+The `pgtest` database image is **not** built by Tilt. It is built in-cluster by a Kaniko Job pushing to `10.43.109.94:5000/csprng/pgtest:latest`. The `pgtest-image` local resource runs `ensure-pgtest-image.sh`: it probes `/v2/csprng/pgtest/manifests/latest`, does nothing on HTTP 200, and only on 404 creates/updates the ConfigMap and recreates the Job. `postgres` gates on `pgtest-image` through `resource_deps`, so it is not expected to pull until the image exists. The registry itself is PVC-backed: it survives pod/Tilt/node restarts but **not** cluster deletion — a fresh cluster binds an empty registry, hence the hook (N20).
 
-## 4. Port-forwards and endpoints
+### Supporting local resources
 
-Tilt supplies these host endpoints; all live in namespace `csprng`.
+`pgtest-kaniko-logs` is a read-only log watcher with no gate; `postgres-role-status` is a read-only role/owner drift check gated on postgres; `openbao-token` copies the token to gitignored `apps/core/.env` and deliberately has **no** `resource_deps` because waiting on the seal-gated `openbao` workload would deadlock the handoff (N25).
 
-| Component          | Host endpoint                                    | Mode / note                                    | Source |
-| ------------------ | ------------------------------------------------ | ---------------------------------------------- | ------ |
-| postgres (durable) | `localhost:5432`                                 | all Tilt modes                                 | N24    |
-| pgtest (RLS venue) | `localhost:15432`                                | all Tilt modes; disposable                     | N24    |
-| openbao            | `localhost:8200`                                 | all Tilt modes                                 | N25    |
-| valkey             | `localhost:6379`, `localhost:6380`               | all Tilt modes (6380 is TLS)                   | N26    |
-| nats               | `localhost:4222`                                 | all Tilt modes                                 | N27    |
-| nui                | `localhost:31311`                                | all Tilt modes                                 | N27    |
-| pgadmin            | `localhost:5050` → container `:80`               | all Tilt modes                                 | N28    |
-| coturn-proof       | `localhost:3479`                                 | proof pod                                      | N29    |
-| temporal           | `localhost:7233`                                 | all Tilt modes                                 | N30    |
-| temporal-web       | `localhost:8088`, `localhost:8443`               | all Tilt modes                                 | N30    |
-| seaweedfs          | `localhost:8333` (S3), `localhost:9333` (master) | all Tilt modes                                 | N31    |
-| otel-collector     | `localhost:4317`                                 | all Tilt modes (OTLP)                          | N32    |
-| grafana            | `localhost:3030` → container `:3000`             | all Tilt modes                                 | N33    |
-| coturn             | `localhost:3478`                                 | `infra-only` only                              | N34    |
-| gateway            | `localhost:3000`                                 | `fullstack` only                               | N35    |
-| core               | `localhost:8080`                                 | `fullstack` only (also native in `infra-only`) | N35    |
-| signal             | `localhost:8081`, `localhost:33001`              | `fullstack` only                               | N35    |
-| ai                 | `localhost:8082`                                 | `fullstack` only                               | N35    |
-| ops                | `localhost:8083`                                 | `fullstack` only                               | N35    |
+## 3. The staging overlay (manual alternative)
 
-In `staging`, the app resources are declared without Tilt port-forwards; use `kubectl port-forward` yourself if you need host access (N36).
+```bash
+kubectl apply -k infrastructure/kustomize/overlays/staging
+```
 
-> **RLS venue warning — 15432, never 5432.** `pgtest` is a throwaway Postgres on an `emptyDir`; recreating its pod is a full reset. Its `csprngtest_app` role is `NOSUPERUSER NOBYPASSRLS`, which is what makes it a real RLS venue — PostgreSQL does not evaluate RLS policies for superuser or `BYPASSRLS` roles. Point the suite at it with `CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:<dev-password>@localhost:15432/csprngtest?sslmode=disable`. A silent fallback to 5432 runs isolation tests against the durable cluster as a privileged role and asserts nothing (N37).
+This applies the staging workloads without Tilt, on a cluster that `setup-local.sh` has already provisioned. The overlay's contents:
+
+- **Namespace:** `csprng`.
+- **Resources:** `../../base` (the five runtime apps) **and** `../../infra` (the shared data plane) (N17).
+- **Labels:** `environment: staging` via `labels` with `includeSelectors: false` (the TKT-040 selector-safe pattern) — deliberately **not** `commonLabels`. This keeps the marker on pods/services but out of Deployment/StatefulSet selectors, so applying alongside `overlays/infra` (which labels `environment: dev`) does not trip `spec.selector field is immutable` (N17, N34).
+- **Images:** `newTag: staging` for all five apps — `csprng/gateway`, `csprng/core`, `csprng/signal`, `csprng/ai`, `csprng/ops` (N17).
+
+The overlay contains **no PVCs** — durable volumes are applied by `setup-local.sh` from `kustomize/data`, outside Tilt and outside this overlay (N10, N27).
+
+## 4. Reaching the app workloads
+
+**Staging declares no Tilt app port-forwards** — the five `k8s_resource(workload=...)` calls carry no `port_forwards` argument (N21). For host access, use `kubectl port-forward` against the real Services in `infrastructure/kustomize/base` (namespace `csprng`) (N22). The local ports below mirror the familiar `fullstack` Tilt numbers; any free local port works.
+
+| App     | Service       | Service port (target)             | Example host forward                                              |
+| ------- | ------------- | --------------------------------- | ----------------------------------------------------------------- |
+| gateway | `svc/gateway` | `80` → target `3000`              | `kubectl -n csprng port-forward svc/gateway 3000:80`              |
+| core    | `svc/core`    | `8080` → target `8080`            | `kubectl -n csprng port-forward svc/core 8080:8080`               |
+| signal  | `svc/signal`  | `8080` (http), `33001` (socketio) | `kubectl -n csprng port-forward svc/signal 8081:8080 33001:33001` |
+| ai      | `svc/ai`      | `8080` → target `8080`            | `kubectl -n csprng port-forward svc/ai 8082:8080`                 |
+| ops     | `svc/ops`     | `8080` → target `8080`            | `kubectl -n csprng port-forward svc/ops 8083:8080`                |
+
+These forwards are separate from Tilt's **infra** port-forwards, which are still registered in staging mode (`Tiltfile:87-258`, N23): postgres `localhost:5432`, pgtest `localhost:15432`, openbao `localhost:8200`, valkey `6379`/`6380`, nats `4222`, nui `31311`, pgadmin `5050`, Temporal `7233`/`8088`/`8443`, SeaweedFS `8333`/`9333`, OTLP `4317`, and Grafana `3030`. The app forwards are the only ones staging omits (N21).
+
+> **RLS venue warning — 15432, never 5432.** `pgtest` is a throwaway Postgres on an `emptyDir`; recreating its pod is a full reset. Its `csprngtest_app` role is `NOSUPERUSER NOBYPASSRLS`, which is what makes it a real RLS venue — PostgreSQL does not evaluate RLS policies for superuser or `BYPASSRLS` roles. Point the suite at it with `CSPRNG_RLS_TEST_DATABASE_URL=postgres://csprngtest_app:<dev-password>@localhost:15432/csprngtest?sslmode=disable`. A silent fallback to 5432 runs isolation tests against the durable cluster as a privileged role and asserts nothing (N24).
 
 ## 5. Verify
 
 ```bash
 kubectl config current-context        # expect: k3d-csprng
-kubectl get pods -n csprng            # all infra workloads Running/Ready
+kubectl get pods -n csprng            # all infra + staging app workloads Running/Ready
 kubectl get svc -n csprng
 
-# fullstack gateway (read-only health probes)
-curl -sS http://localhost:3000/healthz   # expect: ok
-curl -sS http://localhost:8080/healthz   # core; native host in infra-only: ok
+# app health, after a port-forward (read-only probes)
+curl -sS http://localhost:3000/healthz   # gateway; expect: ok
+curl -sS http://localhost:8080/healthz   # core; expect: ok
 ```
 
-The platform health paths are `/healthz` and `/readyz` (both return `ok`), mounted without the global `api` prefix; `/health` in the older doc is stale (N38).
+The platform health paths are `/healthz` and `/readyz` (both return `ok`), mounted without the global `api` prefix; `/health` in the older doc is stale (N26). The Tilt UI should show the five staging app resources (`gateway`, `core`, `signal`, `ai`, `ops`) streaming their container logs, alongside the infra resources (N21).
 
 **OpenBao token handoff.** The token is delivered manually, never written to a committed file:
 
@@ -129,30 +138,32 @@ The platform health paths are `/healthz` and `/readyz` (both return `ok`), mount
 infrastructure/scripts/openbao-status.sh
 ```
 
-That script is read-only: it prints `Initialized` / `Sealed` state and, once the key file exists, its final line is `export OPENBAO_TOKEN=<token>` — copy that export into your own shell. Separately, the Tilt `openbao-token` local resource runs `fetch-openbao-token.sh`, which overwrites a single `OPENBAO_TOKEN=<token>` entry in gitignored `apps/core/.env` (mode 600) once the key file appears; it never prints the token. `setup-local.sh` only prints a pointer. **Never commit `.env`** (N11, N39).
+That script is read-only: it prints `Initialized` / `Sealed` state and, once the key file exists, its final line is `export OPENBAO_TOKEN=<token>` — copy that export into your own shell. Separately, the Tilt `openbao-token` local resource runs `fetch-openbao-token.sh`, which overwrites a single `OPENBAO_TOKEN=<token>` entry in gitignored `apps/core/.env` (mode 600) once the key file appears; it never prints the token. `setup-local.sh` only prints a pointer. **Never commit `.env`** (N14, N25).
 
 ## 6. Idempotence vs destructive operations
 
-| Operation                                                               | Safe to repeat?                     | Effect / sanctioned recovery                                                                                                                                                                                                                                    |
-| ----------------------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `sudo ./infrastructure/scripts/setup-local.sh` (no `--recreate`)        | **Yes**                             | Reuses a healthy cluster; kubeconfig share re-merges; PVC apply is a no-op; cert generation skips when the durable cert set is complete; overlay `--force` apply is declarative/idempotent (N4, N7, N8).                                                        |
-| `tilt down` / `tilt up`                                                 | **Yes, for data**                   | Tilt deletes only what it applies. All PVCs live in `kustomize/data` outside Tilt, so databases/state survive. Observability uses `emptyDir` and is ephemeral by design (N40).                                                                                  |
-| `kubectl apply -k infrastructure/kustomize/overlays/infra` / `.../data` | **Yes**                             | Identical name/namespace/spec → server-side no-op; PVCs are applied plain, never `--force` (N7).                                                                                                                                                                |
-| `--recreate`                                                            | **NO — destructive**                | Deletes the cluster first. k3d local-path PVC data and the registry cache are gone; the fresh cluster binds an empty registry and the Kaniko hook repopulates the pgtest image. OpenBao re-inits with a **new** token — re-sync `OPENBAO_TOKEN` (N4, N22, N41). |
-| Deleting a PVC from `kustomize/data`                                    | **NO — destructive**                | Wipes the bound volume. If Postgres data is gone, re-run the DB migrations (`migrate up`) to re-apply schemas onto the empty database (N7, N42).                                                                                                                |
-| Deleting the `openbao-data` PVC                                         | **NO — destructive, rotates token** | Raft data and the key file share fate; the next start re-inits and generates a new token. Refresh the handoff by re-running the Tilt `openbao-token` resource or copying the `openbao-status.sh` export line (N41).                                             |
+| Operation                                                                  | Safe to repeat?                     | Effect / sanctioned recovery                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sudo ./infrastructure/scripts/setup-local.sh --staging` (no `--recreate`) | **Yes**                             | Reuses a healthy cluster; kubeconfig share re-merges; PVC apply is a no-op; cert generation skips when the durable cert set is complete; overlay `--force` apply is declarative/idempotent (N7, N10, N11)                                                     |
+| `tilt down` / `tilt up -- --mode=staging`                                  | **Yes, for data**                   | Tilt deletes only what it applies. The staging overlay contains no PVCs and all PVCs live in `kustomize/data` outside Tilt, so databases/state survive. Observability uses `emptyDir` and is ephemeral by design (N27)                                        |
+| `kubectl apply -k infrastructure/kustomize/overlays/staging` (re-apply)    | **Yes**                             | Identical resources/labels/images → server-side no-op; selector-safe labels avoid immutable-selector failures (N17, N34)                                                                                                                                      |
+| `--recreate`                                                               | **NO — destructive**                | Deletes the cluster first. k3d local-path PVC data and the registry cache are gone; the fresh cluster binds an empty registry and the Kaniko hook repopulates the pgtest image. OpenBao re-inits with a **new** token — re-sync the token (N7, N20, N28, N29) |
+| Deleting a PVC from `kustomize/data`                                       | **NO — destructive**                | Wipes the bound volume. If Postgres data is gone, re-run the DB migrations (`migrate up`) to re-apply schemas onto the empty database (N10)                                                                                                                   |
+| Deleting the `openbao-data` PVC                                            | **NO — destructive, rotates token** | Raft data and the key file share fate; the next start re-inits and generates a new token. Refresh the handoff by re-running the Tilt `openbao-token` resource or copying the `openbao-status.sh` export line (N29)                                            |
+
+The boundary to remember: **`--recreate` destroys the cluster and its data; `tilt down`/`tilt up -- --mode=staging` do not** (N27, N28).
 
 **OpenBao unrecoverable-key recovery** (`initialized but key file missing`): the keys are gone and the sidecar refuses to re-init over initialized raft data. Scale to zero **first** so the Deployment stops recreating a deleted pod and hanging the PVC delete on its protection finalizer, then re-run setup:
 
 ```bash
 kubectl -n csprng scale deploy/openbao --replicas=0
 kubectl -n csprng delete pvc openbao-data
-sudo ./infrastructure/scripts/setup-local.sh
+sudo ./infrastructure/scripts/setup-local.sh --staging
 ```
 
-The sidecar re-inits fresh and the host re-syncs `OPENBAO_TOKEN`; re-init rotates the token. `fetch-openbao-token.sh --reset` is the equivalent dev-only wipe-and-reinit escape hatch (N43).
+The sidecar re-inits fresh and the host re-syncs the token; re-init rotates it. `fetch-openbao-token.sh --reset` is the equivalent dev-only wipe-and-reinit escape hatch (N29).
 
-**Helm-to-Kustomize first apply.** If you see `spec.selector ... field is immutable` or `Forbidden: updates to statefulset spec ...`, that is the expected Helm-annotation gap — the first Kustomize apply needs `--force`. Step 6 already applies the infra overlay with `--force`; on a badly drifted cluster the documented first-run alternative is `sudo ./infrastructure/scripts/setup-local.sh --recreate`. After the first successful apply, subsequent runs need no special flag (N9, N44).
+**Helm-to-Kustomize first apply.** If you see `spec.selector ... field is immutable` or `Forbidden: updates to statefulset spec ...`, that is the expected Helm-annotation gap — the first Kustomize apply needs `--force`. Step 6 already applies the infra overlay with `--force`; on a badly drifted cluster the documented first-run alternative is `sudo ./infrastructure/scripts/setup-local.sh --recreate`. After the first successful apply, subsequent runs need no special flag (N12).
 
 ## 7. Cleanup
 
@@ -160,70 +171,61 @@ The sidecar re-inits fresh and the host re-syncs `OPENBAO_TOKEN`; re-init rotate
 # Delete the whole cluster (destructive: local-path PVC data goes with it)
 k3d cluster delete csprng
 
-# Remove infra but keep the cluster
-kubectl delete -k infrastructure/kustomize/overlays/infra
+# Remove infra + staging workloads but keep the cluster
+kubectl delete -k infrastructure/kustomize/overlays/staging
 ```
 
-Do **not** casually run `kubectl delete -k infrastructure/kustomize/data` — those are the durable PVCs and deleting them destroys the data (N7, N45).
+Do **not** casually run `kubectl delete -k infrastructure/kustomize/data` — those are the durable PVCs shared with dev, and deleting them destroys the data (N10, N30).
 
 ## 8. Troubleshooting
 
-- **Image pull failures / `ImagePullBackOff` with DNS or HTTPS errors.** The k3d node cannot resolve `*.svc.cluster.local` and defaults to HTTPS. Image refs must use the pinned `10.43.109.94:5000` ClusterIP, with the node-side insecure mirror from `k3d-registries.yaml`. `--registry-config` applies **only at `k3d cluster create` time**: an existing cluster does not pick up a changed mirror until the next `--recreate`, or until a user manually applies the same mirror stanza to the node and restarts k3s/containerd (root-owned path — user-run, not agent-run). Keep the mirror endpoint in sync with the pinned ClusterIP in `registry/registry.yaml` (N19, N46).
-- **`pgtest` pod in `ImagePullBackOff` on a fresh cluster.** Expected until the registry is repopulated: the registry PVC is durable across pod/Tilt/node restarts but not cluster deletion. Wait for the `pgtest-image` Tilt resource to probe the registry and let the Kaniko Job rebuild; `postgres` is deliberately gated behind it. Setup's step 6b defers the role/extension re-asserts during this window — re-run setup once postgres is Ready (N10, N22).
-- **OpenBao sealed / 403 on first bring-up.** Sealed errors right after a restart mean the sidecar is still unsealing from the key file — wait a few seconds and retry. A 403 **before** `openbao-token` goes green means the token has not been copied yet: wait or re-run that Tilt resource. A 403 **after** green means a stale token following a PVC-delete re-init: refresh `OPENBAO_TOKEN` from `openbao-status.sh` (or re-run `openbao-token`) and retry (N39, N43).
-- **`tls: unknown certificate` from `127.0.0.1`.** This is a _client_ rejecting the server cert (typically a host CLI without the dev CA), not server misconfiguration. Trust `infrastructure/certs/dev-ca.crt` via the client's CA setting — never change server TLS for this (N39).
-- **RLS tests "pass" but prove nothing.** They are pointed at 5432 (durable/superuser) instead of the 15432 `pgtest` venue. Re-point `CSPRNG_RLS_TEST_DATABASE_URL` at 15432 (N37).
-- **Tilt refuses to start under `sudo`.** Run setup via `sudo` as a normal user so an invoking `$SUDO_USER` exists, or launch Tilt yourself from the repo root as that user (N3).
+- **`--staging` plus `--infra-only` exits 2.** These modes are mutually exclusive; the exact error is `Error: --staging and --infra-only are mutually exclusive`. Pick one (N4).
+- **Image pull failures / `ImagePullBackOff` with DNS or HTTPS errors.** The k3d node cannot resolve `*.svc.cluster.local` and defaults to HTTPS. Image refs must use the pinned `10.43.109.94:5000` ClusterIP, with the node-side insecure mirror from `k3d-registries.yaml`. `--registry-config` applies **only at `k3d cluster create` time**: an existing cluster does not pick up a changed mirror until the next `--recreate`, or until a user manually applies the same mirror stanza to the node and restarts k3s/containerd (root-owned path — user-run). Keep the mirror endpoint in sync with the pinned ClusterIP (N19).
+- **`pgtest` pod in `ImagePullBackOff` on a fresh cluster.** Expected until the registry is repopulated: the registry PVC is durable across pod/Tilt/node restarts but not cluster deletion. Wait for the `pgtest-image` Tilt resource to probe the registry and let the Kaniko Job rebuild; `postgres` is deliberately gated behind it. Setup's step 6b defers the role/extension re-asserts during this window — re-run setup once postgres is Ready (N13, N20).
+- **Staging workload logs not appearing in Tilt.** Confirm you launched `tilt up -- --mode=staging` (or used `--staging`); the five app resources are registered only in that mode (N21). If you applied the overlay manually with `kubectl apply -k`, there is no Tilt UI — use `kubectl logs -n csprng deploy/<app>` instead (N16).
+- **Cannot reach an app from the host.** Staging has no Tilt app forwards; set up your own `kubectl -n csprng port-forward svc/<app> <local>:<port>` using the real service ports in the table above (N21, N22).
+- **OpenBao sealed / 403 on first bring-up.** Sealed errors right after a restart mean the sidecar is still unsealing from the key file — wait a few seconds and retry. A 403 **before** `openbao-token` goes green means the token has not been copied yet: wait or re-run that Tilt resource. A 403 **after** green means a stale token following a PVC-delete re-init: refresh the token from `openbao-status.sh` (or re-run `openbao-token`) and retry (N25, N29).
+- **`tls: unknown certificate` from `127.0.0.1`.** This is a _client_ rejecting the server cert (typically a host CLI without the dev CA), not server misconfiguration. Trust `infrastructure/certs/dev-ca.crt` via the client's CA setting — never change server TLS for this (N25).
+- **RLS tests "pass" but prove nothing.** They are pointed at 5432 (durable/superuser) instead of the 15432 `pgtest` venue. Re-point `CSPRNG_RLS_TEST_DATABASE_URL` at 15432 (N24).
+- **Tilt refuses to start under `sudo`.** Run setup via `sudo` as a normal user so an invoking `$SUDO_USER` exists, or launch Tilt yourself from the repo root as that user (N3, N15).
 
 ## Source notes
 
-Material claims above map to these files at HEAD. Path-only anchors are relative to the repo root.
+Material claims above map to these files at HEAD. Path-only anchors are relative to the repo root. `file:line` anchors were read directly while writing this guide.
 
-| Note | Claim                                                                 | Source                                                                                                                                                                             |
-| ---- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| N1   | Tilt is the deploy path; older buildx/overlay flow is stale           | `Tiltfile:1-13`; `docs/developer-setup.md:41-65`; ticket `TKT-420` §Goal/Background                                                                                                |
-| N2   | Prerequisites and optional GUI tools                                  | `docs/developer-setup.md:5-23`                                                                                                                                                     |
-| N3   | Canonical sudo command; Tilt handoff as non-root; refuses root        | `infrastructure/scripts/setup-local.sh:1-16`, `308-357`                                                                                                                            |
-| N4   | Cluster create flags; reuse vs `--recreate` delete-first              | `setup-local.sh:11-12`, `51-52`, `172-200`                                                                                                                                         |
-| N5   | Wait, context pin, kubeconfig sharing with `$SUDO_USER`               | `setup-local.sh:202-228`                                                                                                                                                           |
-| N6   | Namespace apply                                                       | `setup-local.sh:230-232`                                                                                                                                                           |
-| N7   | `kustomize/data` PVCs outside Tilt; plain apply; no-op reruns         | `setup-local.sh:234-240`; `infrastructure/kustomize/data/kustomization.yaml:1-21`; `infrastructure/kustomize/infra/README.md:63-85`                                                |
-| N8   | Cert generation via `generate-certs.sh`, `--mtls`, guarded rerun      | `setup-local.sh:242-245`; `infrastructure/scripts/generate-certs.sh:1-13`, `55-83`                                                                                                 |
-| N9   | Infra overlay applied with `--force`; Helm migration rationale        | `setup-local.sh:24-32`, `247-251`; `docs/developer-setup.md:265-280`                                                                                                               |
-| N10  | Non-blocking role/extension re-assert; deferral on postgres not Ready | `setup-local.sh:253-299`                                                                                                                                                           |
-| N11  | Echo-only OpenBao handoff notice; no `.env` automation                | `setup-local.sh:301-306`                                                                                                                                                           |
-| N12  | Mode flags only select Tilt handoff; no skip-Tilt path                | `setup-local.sh:18-22`, `54-63`, `156-163`                                                                                                                                         |
-| N13  | `--staging` / `--infra-only` mutual exclusion (exit 2)                | `setup-local.sh:149-154`                                                                                                                                                           |
-| N14  | Default mode; invalid mode rejected by Tilt config                    | `setup-local.sh:156-163`; `Tiltfile:22-26`                                                                                                                                         |
-| N15  | `--mtls` semantics                                                    | `setup-local.sh:14-15`, `91-93`, `124-126`, `242-245`                                                                                                                              |
-| N16  | `--observability` deprecated/no-op                                    | `setup-local.sh:13`, `61-62`, `88-90`, `120-122`                                                                                                                                   |
-| N17  | Help and unknown-flag handling                                        | `setup-local.sh:66-104`, `106-147`                                                                                                                                                 |
-| N18  | Native host dev scripts and their ports                               | `apps/core/scripts/dev.sh:3-9`, `33-49`; `apps/gateway/scripts/dev.sh:3-6`, `29-30`; `apps/signal/scripts/dev.sh:39-40`; `apps/ai/scripts/dev.sh:42`; `apps/ops/scripts/dev.sh:39` |
-| N19  | Registry pin, node mirror, create-time-only caveat                    | `Tiltfile:13`; `infrastructure/scripts/k3d-registries.yaml:4-45`; `infrastructure/kustomize/infra/registry/registry.yaml:31`, `100`                                                |
-| N20  | Runtime image builds and live_update                                  | `Tiltfile:260-330`                                                                                                                                                                 |
-| N21  | Overlay loading per mode                                              | `Tiltfile:28-34`, `63-68`, `336-342`, `374-384`                                                                                                                                    |
-| N22  | pgtest Kaniko path, hook probe, gate, registry durability             | `Tiltfile:36-56`, `89-93`, `128-133`                                                                                                                                               |
-| N23  | Supporting local resources and openbao-token deadlock rationale       | `Tiltfile:95-126`, `161-182`                                                                                                                                                       |
-| N24  | Postgres 5432; pgtest 15432 port-forwards                             | `Tiltfile:128-154`                                                                                                                                                                 |
-| N25  | OpenBao 8200 forward                                                  | `Tiltfile:156-160`                                                                                                                                                                 |
-| N26  | Valkey 6379/6380 forward                                              | `Tiltfile:184-188`                                                                                                                                                                 |
-| N27  | NATS 4222; NUI 31311                                                  | `Tiltfile:190-200`                                                                                                                                                                 |
-| N28  | pgAdmin `5050:80`                                                     | `Tiltfile:202-206`                                                                                                                                                                 |
-| N29  | coturn-proof 3479                                                     | `Tiltfile:208-213`                                                                                                                                                                 |
-| N30  | Temporal 7233; temporal-web 8088/8443                                 | `Tiltfile:215-226`                                                                                                                                                                 |
-| N31  | SeaweedFS 8333/9333                                                   | `Tiltfile:228-233`; `infrastructure/kustomize/infra/README.md:35-40`                                                                                                               |
-| N32  | OTLP collector 4317                                                   | `Tiltfile:241-247`                                                                                                                                                                 |
-| N33  | Grafana `3030:3000`                                                   | `Tiltfile:254-258`                                                                                                                                                                 |
-| N34  | coturn 3478 in `infra-only`                                           | `Tiltfile:386-402`                                                                                                                                                                 |
-| N35  | App port-forwards in `fullstack`                                      | `Tiltfile:344-368`                                                                                                                                                                 |
-| N36  | Staging app resources have no forwards                                | `Tiltfile:379-384`                                                                                                                                                                 |
-| N37  | RLS venue role, 15432 rule, `CSPRNG_RLS_TEST_DATABASE_URL`            | `Tiltfile:135-150`; `docs/house-rules.md:137-141`                                                                                                                                  |
-| N38  | `/healthz` and `/readyz` health contract                              | `apps/gateway/src/health/health.controller.ts:3-18`; `apps/core/scripts/dev.sh:6`, `48`; `docs/developer-setup.md:86-87` (stale `/health`)                                         |
-| N39  | OpenBao status script, token delivery, 403/sealed/TLS error triage    | `infrastructure/scripts/openbao-status.sh:2-7`, `32-57`; `docs/developer-setup.md:122-178`                                                                                         |
-| N40  | `tilt down` data survival; PVC rule; observability ephemeral          | `Tiltfile:58-62`; `infrastructure/kustomize/infra/README.md:63-85`, `129-137`                                                                                                      |
-| N41  | PVC delete consequences; OpenBao re-init rotates token                | `infrastructure/kustomize/infra/README.md:87-125`; `setup-local.sh:187-200`                                                                                                        |
-| N42  | Re-run migrations after DB wipe                                       | `docs/developer-setup.md:292-310`                                                                                                                                                  |
-| N43  | OpenBao unrecoverable-key recovery; `--reset` escape hatch            | `docs/developer-setup.md:179-197`; `infrastructure/scripts/fetch-openbao-token.sh:27-39`, `104-110`                                                                                |
-| N44  | Helm migration remedy recorded                                        | `docs/developer-setup.md:265-280`                                                                                                                                                  |
-| N45  | Cleanup commands                                                      | `docs/developer-setup.md:312-320`                                                                                                                                                  |
-| N46  | Existing-cluster node mirror application; IP sync rule                | `infrastructure/scripts/k3d-registries.yaml:25-35`; `setup-local.sh:40-49`                                                                                                         |
+| Note | Claim                                                                                                                                 | Source                                                                                                                                             |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| N1   | Staging is the subject; `fullstack`/`infra-only` are context only                                                                     | ticket `TKT-420` §Goal/Scope; `setup-local.sh:8-10`, `81-84`, `101`, `112`; `Tiltfile:2-5`, `19`, `22-26`, `371-384`                               |
+| N2   | Same local cluster; no second cluster/registry/namespace/PVCs; inherits dev data; staging-_shaped_, not isolated                      | `TKT-386:20` (R1), `TKT-386:208-211` (Risks); `setup-local.sh:51-52`, `172-200`                                                                    |
+| N3   | Canonical `sudo ... setup-local.sh --staging`; Tilt handoff as non-root; refuses root                                                 | `setup-local.sh:8-10`, `81-84`, `101`, `112`, `156-163`, `308-357`                                                                                 |
+| N4   | `--staging` / `--infra-only` mutual exclusion, exact error, exit 2 before cluster commands                                            | `setup-local.sh:149-154`                                                                                                                           |
+| N5   | Mode switches select only the Tilt handoff; `TILT_MODE="staging"` derivation                                                          | `setup-local.sh:18-22`, `54-63`, `156-163`                                                                                                         |
+| N6   | Nine provisioning steps before the staging Tilt handoff                                                                               | `setup-local.sh:172-357`                                                                                                                           |
+| N7   | Cluster create flags; reuse vs `--recreate` delete-first                                                                              | `setup-local.sh:11-12`, `58-60`, `172-200`                                                                                                         |
+| N8   | Wait, context pin, kubeconfig sharing with `$SUDO_USER`                                                                               | `setup-local.sh:202-228`                                                                                                                           |
+| N9   | Namespace apply                                                                                                                       | `setup-local.sh:230-232`                                                                                                                           |
+| N10  | `kustomize/data` PVCs outside Tilt; plain apply; no-op reruns                                                                         | `setup-local.sh:234-240`; `infrastructure/kustomize/data/kustomization.yaml:1-21`; `infrastructure/kustomize/infra/README.md:63-85`                |
+| N11  | Cert generation via `generate-certs.sh`, `--mtls`, guarded rerun                                                                      | `setup-local.sh:14-15`, `242-245`; `infrastructure/scripts/generate-certs.sh`                                                                      |
+| N12  | Infra overlay applied with `--force`; Helm migration rationale                                                                        | `setup-local.sh:24-32`, `247-251`; `infrastructure/kustomize/infra/kustomization.yaml:68-71`                                                       |
+| N13  | Non-blocking role/extension re-assert; deferral on postgres not Ready                                                                 | `setup-local.sh:253-299`                                                                                                                           |
+| N14  | Echo-only OpenBao handoff notice; no `.env` automation                                                                                | `setup-local.sh:301-306`                                                                                                                           |
+| N15  | Tilt accepts exactly three modes; invalid mode rejected                                                                               | `Tiltfile:2-5`, `19`, `22-26`                                                                                                                      |
+| N16  | Staging loads `overlays/staging` instead of `overlays/infra`, `allow_duplicates`; manual apply path                                   | `Tiltfile:28-34`, `63-68`; `infrastructure/kustomize/overlays/staging/kustomization.yaml:5-8`                                                      |
+| N17  | Staging overlay = `../../base` + `../../infra`; `environment: staging` with `includeSelectors: false`; `newTag: staging` for all five | `infrastructure/kustomize/overlays/staging/kustomization.yaml:12-37`                                                                               |
+| N18  | Runtime images shared by fullstack and staging via `runtime_images()`                                                                 | `Tiltfile:260-330`, `336-342`, `374-377`                                                                                                           |
+| N19  | Registry pin, node mirror, create-time-only caveat                                                                                    | `Tiltfile:13`; `infrastructure/scripts/k3d-registries.yaml:1-45`; `infrastructure/kustomize/infra/registry/registry.yaml:31`, `100`                |
+| N20  | pgtest Kaniko path, hook probe, gate, registry durability                                                                             | `Tiltfile:36-56`, `89-93`, `128-133`                                                                                                               |
+| N21  | Staging registers five app resources with **no** port-forwards                                                                        | `Tiltfile:371-384`                                                                                                                                 |
+| N22  | Real Service names/ports for the five apps                                                                                            | `infrastructure/kustomize/base/gateway.yaml:59-70`; `core.yaml:56-66`; `signal.yaml:65-83`; `ai.yaml:54-64`; `ops.yaml:54-64`                      |
+| N23  | Infra port-forwards still present in staging                                                                                          | `Tiltfile:87-258`                                                                                                                                  |
+| N24  | pgtest 15432; durable 5432; RLS venue role                                                                                            | `Tiltfile:128-154`; `docs/house-rules.md:137-141`                                                                                                  |
+| N25  | OpenBao 8200 forward; token delivery; 403/sealed/TLS triage                                                                           | `Tiltfile:156-174`; `infrastructure/scripts/openbao-status.sh:2-7`, `33-57`; `infrastructure/scripts/fetch-openbao-token.sh:72-89`                 |
+| N26  | `/healthz` and `/readyz` health contract; `/health` stale                                                                             | `apps/gateway/src/health/health.controller.ts:3-18`; `apps/gateway/src/main.ts:39`; `docs/developer-setup.md:86-87`                                |
+| N27  | `tilt down` data survival; staging overlay has no PVCs; observability ephemeral                                                       | `TKT-386:209`; `Tiltfile:58-62`; `infrastructure/kustomize/infra/README.md:63-85`, `129-137`                                                       |
+| N28  | `--recreate` destructive                                                                                                              | `setup-local.sh:11`, `58-60`, `187-200`                                                                                                            |
+| N29  | PVC delete consequences; OpenBao re-init rotates token; `--reset` escape hatch                                                        | `infrastructure/kustomize/infra/README.md:87-125`; `infrastructure/scripts/fetch-openbao-token.sh:29-39`, `104-110`                                |
+| N30  | Cleanup commands                                                                                                                      | `docs/developer-setup.md:312-320`                                                                                                                  |
+| N31  | `--mtls` semantics                                                                                                                    | `setup-local.sh:14-15`, `91-93`, `124-126`, `242-245`                                                                                              |
+| N32  | `--observability` deprecated/no-op                                                                                                    | `setup-local.sh:13`, `61-62`, `120-122`                                                                                                            |
+| N33  | Help and unknown-flag handling                                                                                                        | `setup-local.sh:66-104`, `106-147`                                                                                                                 |
+| N34  | TKT-040 selector-safe label pattern                                                                                                   | `infrastructure/kustomize/overlays/staging/kustomization.yaml:18-25`; `infrastructure/kustomize/infra/kustomization.yaml:68-71`; `TKT-386:22` (R3) |
