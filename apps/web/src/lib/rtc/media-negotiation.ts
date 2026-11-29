@@ -33,6 +33,10 @@ import {
   type TransportConnectHandler,
   type TransportDirection,
 } from './transport';
+import {
+  createDevRtpStatsProbe,
+  type StatsProbeTransport,
+} from './rtp-stats-probe';
 
 /**
  * TKT-207ap diagnostic: Next.js inlines NODE_ENV at build time, so in a
@@ -535,6 +539,24 @@ export async function createMediaPlane(
     void handleNativeEvent('consume', info, callback, errback);
   });
 
+  // TKT-207ap dev-only RTP measurement seam. The probe is created only in a
+  // non-production build when BOTH native transports really expose getStats;
+  // it is silent unless explicitly enabled, so no production console call is
+  // reachable. The classifier lives in rtp-stats-probe.ts — this byte-frozen
+  // module gains no new `export` line.
+  let devRtpProbe: { sample(): Promise<void> } | null = null;
+  if (
+    process.env.NODE_ENV !== 'production' &&
+    typeof (sendNative as StatsProbeTransport).getStats === 'function' &&
+    typeof (recvNative as StatsProbeTransport).getStats === 'function'
+  ) {
+    devRtpProbe = createDevRtpStatsProbe(
+      sendNative as StatsProbeTransport,
+      recvNative as StatsProbeTransport,
+      true,
+    );
+  }
+
   const emitEvent = (event: string, payload: Record<string, unknown>): void => {
     options.socket.emit(event, payload);
   };
@@ -590,6 +612,7 @@ export async function createMediaPlane(
       if (typeof produced.id !== 'string' || produced.id.length === 0)
         throw new Error(MEDIA_ACK_REFUSED);
       publishedProducers.set(produced.id, { kind, handle: produced });
+      if (devRtpProbe !== null) void devRtpProbe.sample();
       return { producer_id: produced.id, kind };
     },
     async closeProducer(kind) {
@@ -688,6 +711,7 @@ export async function createMediaPlane(
             track.muted,
           );
         }
+        if (devRtpProbe !== null) void devRtpProbe.sample();
         return stream;
       } catch (error) {
         if (RTC_DEBUG) {
