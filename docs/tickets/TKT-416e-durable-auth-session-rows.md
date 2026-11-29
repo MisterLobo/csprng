@@ -138,6 +138,26 @@ Supporting gates at the cut HEAD (executed, not inferred): `node scripts/gate-do
 
 Post-rename re-run (2026-11-29, by addition): after the user's conversion ruling the AC8 ticket-path literal and the `## Files touched` row name `docs/tickets/TKT-416e-durable-auth-session-rows.md`, and all 11 AC bars were executed verbatim again — AC1–AC11 each exit 1 with empty stdout (0 ticks, `Status: draft`). Gates at the renamed tree: `node scripts/gate-doc-integrity.mjs --quiet` exit 0 (`REGRESSION=0`); `node scripts/gate-ticket-uniqueness.mjs` exit 0 (726 ticket files, 407 unique numeric IDs, 0 duplicates — no TKT-417 file for this work); `node scripts/gate-ticket-required-sections.mjs` exit 0; `node scripts/gate-session-stamp-order.mjs` exit 0 (0 violations); `node scripts/gate-session-stamp-future.mjs` exit 0 (`AHEAD=0`); `node scripts/gate-ticket-index-order.mjs` exit 0 (`VIOLATIONS=0`). The cut-time "one TKT-417 file on disk" note above is preserved as landed history and superseded by this line.
 
+### Delivery-time bars (2026-11-29)
+
+Executed verbatim from the 11 AC pass bars above at delivery HEAD `30b1e187947e79812953745c9d70f9ac9e4b71c1` with the implementation slice applied. No box is ticked and `Status` stays `open`; these are delivery evidence for QA, not a close verdict.
+
+| AC | Exit | stdout / evidence |
+| -- | ---- | ----------------- |
+| AC1 | 0 | `CORE_WRITER_SEAM_OK` |
+| AC2 | 0 | `MINT_ROW_INSERTED` |
+| AC3 | 0 | `ROTATION_ROW_UPSERTED` |
+| AC4 | 0 | `FAMILY_REVOKE_DURABLE` |
+| AC5 | 0 | `CREDENTIAL_FIELDS_OK` |
+| AC6 | 0 | `TENANT_ERROR_DENY_OK` |
+| AC7 | 0 | `NO_SECOND_SURFACE` |
+| AC8 | 0 | `NO_NUMERIC_TTL` |
+| AC9 | 0 | `FAMILY_GO_FIRST_OK` |
+| AC10 | 0 | `SCOPED_GATES_OK` (`go build ./...`, `go vet ./...`, scoped `gofmt -l` empty, scoped `go tool staticcheck -checks SA1019` all exit 0) |
+| AC11 | 0 | `total: (statements) 71.2%` (≥ 60%; unit-scoped `-skip "Live|Census"`, profile `tmp/tkt-416e-cover.out`) |
+
+Supporting evidence and disclosures: the owed `- Evidence: COMPOSED_416E_OK <sha>` placeholder above is untouched — the parent's AC6 still exits 1 with `MISSING EVIDENCE: COMPOSED_416E_OK in docs/tickets/TKT-416e-durable-auth-session-rows.md` until the lead pastes the real close-commit SHA at close. `go vet ./...` is green here only because the foreign `internal/server/auth_test.go:351` `MintClaims` arity fix is present as uncommitted work in the shared tree; at the pristine HEAD it exits 1 on that defect, which is outside this ticket's scope. Two pre-existing diagnostics remain red and are NOT gates of this ticket: `go test ./internal/models/` reports registry counts of 39 and 38 against a stale `want 34` assertion (`registry_models_test.go:46`, and the live tenant-schema table-count assertions in `tenant_integration_test.go`), and `go test ./internal/provision/` reports the disclosed TKT-316o-owned `TestTenantModelsParityWithTenantTemplate` differences — the new `auth_refresh_family` model/migration pair itself produces no difference in either gate. The ticket-owned tests are hermetic (unreachable DSNs, fake adapters, no venue); the pre-existing `internal/models` diagnostic bundle does include tenant-schema integration tests that create scratch tenant schemas when that package is run wholesale — no service was started by this lane.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |

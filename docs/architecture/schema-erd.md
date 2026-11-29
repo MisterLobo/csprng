@@ -1194,6 +1194,21 @@ DEFAULT 15` is the §7 literal pending the timeout ruling — no other seeds.
   `SET LOCAL search_path` first, verifies `current_schema()` against the
   F3-resolved channel, and only then inserts the key.
 
+- `tenant.auth_refresh_family` (TKT-416e, 000072): the durable
+  `jti → family/sid` rotation-state ledger behind `authz.RefreshFamilyStore`
+  (ADR-017b D2/D4). One row per consumed refresh `jti`: `jti TEXT NN` is the
+  primary key, `family_id TEXT NN` and `session_id TEXT NN` are opaque
+  rotation identifiers, `expires_at TIMESTAMPTZ NN` is the validated
+  credential's own expiry (no lifetime literal), and
+  `recorded_at TIMESTAMPTZ NN DEFAULT now()`. There is no `sub`, no
+  `tenant_id`, no IP and no user-agent column — the tenant schema is the
+  isolation boundary and `auth_sessions` remains the only durable home for
+  `(sub, session_id)`. Indexes on `(family_id)` and `(expires_at)` come from
+  `models.AuthRefreshFamilyIndexes`, transcribed into 000072 and applied at
+  runtime by `tenantExtraIndexes()` for schemas that already exist. A fresh
+  Core process after a restart reads family membership from this table plus
+  live `auth_sessions` rows, never from a per-process tracker.
+
 ## Footnotes (ERD-relevant discrepancies)
 
 - **F1/F2 resolved by TKT-154:** the effective template now includes all

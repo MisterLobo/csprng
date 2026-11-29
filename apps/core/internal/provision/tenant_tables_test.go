@@ -261,6 +261,11 @@ func TestTenantModelsParityWithTenantTemplate(t *testing.T) {
 		// tenant model; omitting its carrier would leave its model≡SQL
 		// drift unchecked and report a false missing-table difference.
 		"000071_auth_session_dedup.up.sql",
+		// TKT-416e: the durable jti → family/sid rotation-state table
+		// must ride the model≡SQL gate; omitting its carrier would leave
+		// its model drift unchecked and report a false missing-table
+		// difference for the registered model.
+		"000072_auth_refresh_family.up.sql",
 	} {
 		contents, err := os.ReadFile(filepath.Join(migrationsDir, name))
 		if err != nil {

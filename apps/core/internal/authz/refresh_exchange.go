@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -147,8 +148,21 @@ type RefreshExchangeConfig struct {
 	Seen *SeenJTIs
 
 	// Families tracks the rotation family; reuse revokes every sid it
-	// holds. The durable adapter is TKT-416b's seam.
+	// holds. The committed-state adapter is TKT-416e's durable seam.
 	Families RefreshFamilyStore
+
+	// Writer is the Core-only durable session-row writer (TKT-416e). It
+	// is invoked after the remembered session's successful mint/rotation.
+	// A nil interface is the hermetic 416a test mode; the production
+	// constructor always supplies one, and a nil production writer denies
+	// inside Upsert. No proxy ever holds this capability.
+	Writer AuthSessionWriter
+
+	// UserAgent and LastIP are nullable informational hints copied into
+	// the row's columns only. No validation, denylist key, subject lookup
+	// or family decision in this package reads them (ADR-017b D5).
+	UserAgent *string
+	LastIP    *string
 
 	// Result receives the rotated pair. Set by ExchangeAssertionRefresh
 	// before the exchange runs; the branch never mints outside it.
@@ -251,6 +265,28 @@ func exchangeAssertionRefresh(ctx context.Context, rawRefresh string, cfg Refres
 		return "", nil, ErrRefreshExchangeDenied
 	}
 	cfg.Families.Record(newJTI, presented.RefreshFamilyID, presented.SessionID, rotatedClaims.Expiry)
+
+	// TKT-416e / ADR-017b D4: the remembered-session mint above succeeded,
+	// so commit exactly ONE durable row for (sub, session_id). Every
+	// provenance field comes from the validated credential — the expiry is
+	// converted once here — and both hints are nullable informational
+	// columns only. The tenant channel is resolved server-side inside the
+	// writer; a writer error, a nil production writer or an unconfirmed
+	// channel denies the whole exchange with no mint result.
+	authSessionWriter := cfg.Writer
+	if authSessionWriter != nil {
+		row := AuthSessionRow{
+			SessionID:       rotatedClaims.SessionID,
+			Sub:             rotatedClaims.Subject,
+			RefreshFamilyID: rotatedClaims.RefreshFamilyID,
+			ExpiresAt:       time.Unix(rotatedClaims.Expiry, 0).UTC(),
+			UserAgent:       cfg.UserAgent,
+			LastIP:          cfg.LastIP,
+		}
+		if err := authSessionWriter.Upsert(ctx, AuthSessionScope{TenantID: rotatedClaims.TenantID}, row); err != nil {
+			return "", nil, ErrRefreshExchangeDenied
+		}
+	}
 
 	cfg.Result.RefreshToken = rotated
 	cfg.Result.Claims = claims

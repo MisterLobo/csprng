@@ -477,6 +477,11 @@ func TenantModels() []any {
 		// store. Like auth_sessions it is tenant-only and carries no
 		// row-level discriminator; it holds opaque keys only.
 		(*AuthSessionDedup)(nil),
+		// TKT-416e / ADR-017b D2/D4: the durable jti → family/sid rotation
+		// state (tenant.auth_refresh_family). It holds opaque identifiers
+		// only — no sub, no tenant_id and no device hint — and is
+		// tenant-only like the two auth session tables above.
+		(*AuthRefreshFamily)(nil),
 		// TKT-404c: the non-blocking capability carrier (000068) and the
 		// per-device wrapped-rootKEK registry (000069). Both are tenant-only
 		// and carry no tenant_id and no SQL FK to public.* (ADR-050 D4-D6).
@@ -826,10 +831,11 @@ func insertTenantSentinelOrgsRow(ctx context.Context, tx bun.Tx, quotedSchema st
 // live_session_trigger_job (same reason: 000066's CREATE TABLE cannot add
 // the constraint to an existing tenant schema), plus the TKT-207z UNIQUE
 // (booking_id) carrier for sessions (same reason: 000067's ALTER only
-// reaches the template). All six sets are consumed by their migration SQL
-// too, so the template shape and the runtime shape cannot drift.
+// reaches the template), plus the TKT-416e auth_refresh_family lookup
+// indexes. All seven sets are consumed by their migration SQL too, so the
+// template shape and the runtime shape cannot drift.
 func tenantExtraIndexes() []TableIndex {
-	return append(append(append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...), AuthSessionIndexes...), SessionIndexes...)
+	return append(append(append(append(append(append(append(append([]TableIndex{}, AvailabilityIndexes...), RecordingConsentIndexes...), PaymentEventIndexes...), BookingConfirmedOutboxIndexes...), LiveSessionTriggerJobIndexes...), AuthSessionIndexes...), AuthRefreshFamilyIndexes...), SessionIndexes...)
 }
 
 // tenantExtraExclusions returns every EXCLUDE constraint applied at
