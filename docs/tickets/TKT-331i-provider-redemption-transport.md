@@ -118,7 +118,7 @@ Verified at cut: TKT-331f is `done` — Core `RedeemProviderSubmission(ctx, toke
 - [x] AC15 — Touched suites + static gates: `npx jest src/app/provider/join src/app/provider/profile src/app/auth/provider-invite-accept` (run from `apps/web`) → exit 0, 5 suites / 33 tests PASS; `npx tsc --noEmit` (apps/web) → exit 0; `npx eslint src/app/provider/join/ src/app/provider/profile/ src/app/auth/provider-invite-accept/` → 0 errors (only pre-existing `any` warnings in specs).
 - [x] AC16 — Availability gating: `npx jest src/app/provider/join/page.wizard.spec.tsx -t 'availability stage never renders'` (run from `apps/web`) → exit 0 with exactly 1 PASS line; with a token present but the profile not saved, the availability stage never renders (no `listAvailability` call).
 - [x] AC17 — Availability shared form: `npx jest src/app/provider/join/page.wizard.spec.tsx -t 'continue to availability renders the shared availability form'` (run from `apps/web`) → exit 0 with exactly 1 PASS line; after a successful profile save the wizard's continue affordance renders the shared availability form (same heading/empty states as `/provider/availability`).
-- [ ] AC18 — Signal preserves the already-ruled duplicate-email conflict: `cargo test --manifest-path apps/signal/Cargo.toml --lib core_status_ -- --nocapture` (run from the repo root) → exit 0 with `test result: ok. 3 passed; 0 failed` and each of `core_status_already_exists_surfaces_from_put_record`, `core_status_other_code_collapses_to_unavailable`, `core_status_already_exists_surfaces_from_finish_registration` reported `ok`; hermetic fake Core only, no venue or service started.
+- [x] AC18 — Signal preserves the already-ruled duplicate-email conflict: `cargo test --manifest-path apps/signal/Cargo.toml --lib core_status_ -- --nocapture` (run from the repo root) → exit 0 with `test result: ok. 3 passed; 0 failed` and each of `core_status_already_exists_surfaces_from_put_record`, `core_status_other_code_collapses_to_unavailable`, `core_status_already_exists_surfaces_from_finish_registration` reported `ok`; hermetic fake Core only, no venue or service started.
 
 ## Verification
 
@@ -138,6 +138,33 @@ AC15 jest src/app/provider/join src/app/provider/profile src/app/auth/provider-i
 AC16 jest page.wizard.spec.tsx -t 'availability stage never renders' (apps/web)  → exit 0, exactly 1 PASS line
 AC17 jest page.wizard.spec.tsx -t 'continue to availability renders the shared availability form' (apps/web)  → exit 0, exactly 1 PASS line
 ```
+
+### Close-bar execution (2026-11-29)
+
+**AC18 pass bar, verbatim, from the repo root:**
+`cargo test --manifest-path apps/signal/Cargo.toml --lib core_status_ -- --nocapture`
+
+**Exit:** 0.
+**Expected:** `test result: ok. 3 passed; 0 failed`, with all three named tests reported `ok`.
+**Actual (verbatim stdout):**
+
+```
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1.79s
+     Running unittests src/lib.rs (target/debug/deps/signal-1e1ccd9d2850b685)
+
+    running 3 tests
+    test auth::records::tests::core_status_already_exists_surfaces_from_put_record ... ok
+    test auth::records::tests::core_status_other_code_collapses_to_unavailable ... ok
+    test auth::service::tests::core_status_already_exists_surfaces_from_finish_registration ... ok
+
+    test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 77 filtered out; finished in 2.80s
+```
+
+**Verdict:** green — exit 0, `3 passed; 0 failed`, all three named tests `ok`. Hermetic in-crate fakes only; no venue or service started.
+
+**Tick state:** only AC18's `- [ ]` changed to `- [x]`. AC1–AC4 struck-through `WAIVED` boxes, all other AC boxes, and every other byte of the ticket are untouched. Status stays `qa`; no `## Audit` row filed and no close.
+
+**Waived-AC gate finding (`scripts/gate-done-ac-ticked.mjs`):** the gate checks only tickets whose `- **Status:**` is `done` (`checkTicket` returns early otherwise, line 429), so TKT-331i at `qa` is not scanned. A hermetic dry-run on copies of this ticket with Status flipped to `done` exits 0 — `REGRESSION=0`, `VERDICT: PASS`, four unticked boxes counted (AC1–AC4) — because each struck-through box carries BOTH waiver halves: the inline uppercase `WAIVED` token (still detected through the `~~` strikethrough) and a 4-column `## AC waivers` row with reason, approver `user` and date `2026-11-09`. That is the gate's two-half rule: `u.inline && hasRow` increments `counters.waived` and emits no F1–F8 finding (lines 463–468). Negative controls confirm it: deleting the inline token produces F3 REGRESSION; deleting the AC1 waiver row produces F2 REGRESSION. Built-in self-test 14/14 PASS; current corpus gate exits 0 (`REGRESSION=0`, `HISTORICAL-DISCLOSED=59` pinned). Mechanical note: `sectionLines` takes only the first `## Acceptance criteria` heading, so AC10–AC18 in the second such section are outside this gate's scan.
 
 ## AC waivers
 
