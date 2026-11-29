@@ -86,6 +86,14 @@ else:
 # pgtest-image so it is not expected to pull until the image is present.
 k8s_resource(workload='registry')
 
+# Host bridge for Tilt image pushes (TKT-423): default_registry pushes to
+# localhost:5000, but the registry lives in-cluster (10.43.109.94:5000);
+# registry.yaml documents host access only via kubectl port-forward. This
+# serve_cmd keeps that forward open; app resources gate on it below.
+# infra-only builds no images, so it creates no host bridge.
+if mode != 'infra-only':
+    local_resource('registry-port-forward', serve_cmd='kubectl -n csprng port-forward svc/registry 5000:5000', labels=['infra'], resource_deps=['registry'])
+
 # pgtest image repopulation: no-op when csprng/pgtest:latest is already in
 # the registry (probe 200); Kaniko rebuild only when absent (404). If a
 # manual rebuild Job is already Running, the script waits for it instead
@@ -342,27 +350,32 @@ if mode == 'fullstack':
     # Runtime port-forwards
     k8s_resource(
         workload='gateway',
-        port_forwards='3000',
+        port_forwards=['3000', '55005:55005'],
+        resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='core',
-        port_forwards='8080',
+        port_forwards=['8080', '50051:50051'],
+        resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='signal',
         port_forwards=['8081', '33001'],
+        resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='ai',
-        port_forwards='8082',
+        port_forwards=['8082', '50053:50053'],
+        resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='ops',
-        port_forwards='8083',
+        port_forwards=['8083', '50054:50054'],
+        resource_deps=['registry-port-forward'],
     )
 
 # =============================================================================
@@ -375,11 +388,11 @@ if mode == 'staging':
     runtime_images(staging=True)
 
     # STAGING MODE RESOURCES
-    k8s_resource(workload='gateway')
-    k8s_resource(workload='core')
-    k8s_resource(workload='signal')
-    k8s_resource(workload='ai')
-    k8s_resource(workload='ops')
+    k8s_resource(workload='gateway', port_forwards=['55005:55005'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='core', port_forwards=['50051:50051'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='signal', resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ai', port_forwards=['50053:50053'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ops', port_forwards=['50054:50054'], resource_deps=['registry-port-forward'])
 
 # =============================================================================
 # Mode: infra-only — Tilt-managed infra in k8s + native apps on host
