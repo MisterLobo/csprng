@@ -107,6 +107,8 @@ Handoff (2026-11-29, TKT-416b close): wave-2 first close — no new ticket fired
 
 Handoff (2026-11-29, TKT-416d close): last child closed — all four composed-evidence lines now exist (416a/416b/416c/416d). Close evidence: `- Evidence: COMPOSED_416D_OK 3c51c7e1` pasted in TKT-416d `## Verification`, implementation `3c51c7e13a56bdf881bfd132bd1c8284d302d496`, close commit: this commit; 11/11 ACs ticked, grade-A code review in `## Audit`. Parent AC6 (section-scoped four-line loop) and AC7 (four-status loop) are now checkable; the parent's own end-to-end verdict and status flip remain a separate user ruling under parent R7, and children-closed never auto-closes it.
 
+Handoff (2026-11-29, TKT-416e close): fifth and final child of the reopened family closes — all FIVE composed-evidence lines now exist (416a/416b/416c/416d/416e). Close evidence: `- Evidence: COMPOSED_416E_OK dc04dbd9` pasted in TKT-416e `## Verification`, implementation `dc04dbd9fbd268f7391d15f9b9f4a94761df5de4`, fold `8df9f4d6ad31d726d95471253820cbc59b3d8f62`, close commit: this commit; 12/12 ACs ticked, grade-A code review in `## Audit`. Parent AC6 (five-line loop) and AC7 (five-status loop) are now checkable; parent re-close is owned by the lead under the user's conversion ruling (children-closed never auto-closes).
+
 ## R1–R9 ↔ D1–D9 traceability
 
 | Requirement | ADR decision | Owning child | Child surface / AC |
