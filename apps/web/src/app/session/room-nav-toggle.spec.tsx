@@ -12,7 +12,7 @@
  */
 
 import { fireEvent, render, screen } from '@testing-library/react';
-import CallTopBar from './CallTopBar';
+import CallTopBar from '@/components/call/CallTopBar';
 
 describe('room navbar toggle (TKT-207al)', () => {
   const baseProps = {
