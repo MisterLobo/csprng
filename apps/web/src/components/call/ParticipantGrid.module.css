@@ -1,9 +1,10 @@
 /*
- * The count-aware tile layout (TKT-207n).
+ * The count-aware tile layout (TKT-207n; equal split at all widths per
+ * TKT-207al).
  *
  * The rule lives HERE, in the grid's own module, and not in per-page CSS:
- * exactly ONE participant owns the full stage; TWO OR MORE put the first
- * participant on the stage and the rest in fixed-width tiles.
+ * exactly ONE participant owns the full stage; TWO OR MORE split one row
+ * into equal, gap-aware tiles at EVERY viewport width — no fixed rail.
  */
 
 .grid,
@@ -18,9 +19,9 @@
   padding: 0;
 }
 
-/* TWO OR MORE: the stage takes the free space, the rest are fixed width. */
+/* TWO OR MORE: one row of equal shares of the width left after the gap. */
 .grid {
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
 }
 
 /* ONE participant: it owns the full stage — no PiP, no empty stage. */
@@ -35,14 +36,15 @@
   min-width: 0;
 }
 
+/* Stage and side share the row equally at every width — no fixed rail. */
 .stage {
   flex: 1 1 0;
   min-width: 0;
 }
 
 .side {
-  flex: 0 0 280px;
-  width: 280px;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 @media (max-width: 768px) {

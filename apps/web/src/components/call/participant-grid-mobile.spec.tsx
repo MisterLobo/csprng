@@ -115,6 +115,22 @@ describe('participant grid mobile split (TKT-207al)', () => {
     expect(manyTile).toContain('min-width: 0');
     expect(cssSource).not.toContain('33.333%');
 
+    // All-width equal-flex contract (TKT-207al by-addition): OUTSIDE the
+    // media query, one row of equal, gap-aware tiles with no fixed rail.
+    // Same zero-basis mechanism as the mobile block, asserted on the bytes
+    // that apply at >768px (including 1440p). jsdom has no layout engine —
+    // this is a CSS-source contract, never a pixel claim.
+    const wideCss = cssSource.slice(0, mediaStart);
+    expect(wideCss).not.toContain('280px');
+    expect(wideCss).toContain('gap: 16px');
+    expect(ruleBlock(wideCss, '.grid {')).toContain('flex-wrap: nowrap');
+    const wideStage = ruleBlock(wideCss, '.stage {');
+    expect(wideStage).toContain('flex: 1 1 0');
+    expect(wideStage).toContain('min-width: 0');
+    const wideSide = ruleBlock(wideCss, '.side {');
+    expect(wideSide).toContain('flex: 1 1 0');
+    expect(wideSide).toContain('min-width: 0');
+
     console.log('MOBILE_GRID_EQUAL_SPLIT=1');
   });
 });
