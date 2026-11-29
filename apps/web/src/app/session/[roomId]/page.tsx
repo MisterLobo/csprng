@@ -294,6 +294,8 @@ class JoinError extends Error {
 /* Responsive + motion rules live here so no extra file leaves this dir. */
 
 const ROOM_CSS = `
+html:has(.cs-room), body:has(.cs-room) { height: 100%; overflow: hidden; }
+body:has(.cs-room) header[role="banner"] { display: none; }
 .cs-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .cs-room { display: flex; flex-direction: column; position: relative; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
 .cs-tiles { position: relative; flex: 1; display: flex; gap: 8px; padding: 0 12px; min-height: 0; overflow: hidden; }
