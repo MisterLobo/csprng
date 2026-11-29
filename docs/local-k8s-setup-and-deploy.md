@@ -22,17 +22,17 @@ The manual `kubectl apply -k` path applies only the overlay's resources (base + 
 
 ## Prerequisites
 
-| Tool                 | Why it is needed                                                                                                                           |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Docker (with Buildx) | Backing engine for k3d nodes and Tilt image builds                                                                                         |
-| `kubectl`            | Cluster inspection; used by the setup script for its applies                                                                               |
-| `helm`               | **Optional** — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the staging loop |
-| k3d                  | Local cluster plus the in-cluster registry                                                                                                 |
-| Tilt                 | Deploy/watch path; `setup-local.sh` execs into it and refuses to run it as root                                                            |
-| Go 1.26+             | `core` runtime and native host dev                                                                                                         |
-| Rust 1.81+           | `signal` runtime                                                                                                                           |
-| Python 3.12+         | `ai` runtime                                                                                                                               |
-| .NET 10 SDK          | `ops` runtime                                                                                                                              |
+| Tool                 | Why it is needed                                                                                                                                                              |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Docker (with Buildx) | Backing engine for k3d nodes and Tilt image builds                                                                                                                            |
+| `kubectl`            | Cluster inspection; used by the setup script for its applies                                                                                                                  |
+| `helm`               | **Optional** — only to refresh vendored upstream renders per `infrastructure/kustomize/infra/README.md`; never invoked in the staging loop                                    |
+| k3d                  | Local cluster plus the in-cluster registry                                                                                                                                    |
+| Tilt                 | Builds runtime images and deploys them in staging, and streams deployed workloads' container logs in the web UI; `setup-local.sh` execs into it and refuses to run it as root |
+| Go 1.26+             | `core` runtime and native host dev                                                                                                                                            |
+| Rust 1.81+           | `signal` runtime                                                                                                                                                              |
+| Python 3.12+         | `ai` runtime                                                                                                                                                                  |
+| .NET 10 SDK          | `ops` runtime                                                                                                                                                                 |
 
 Optional GUI/terminal viewers: Lens (IDE), Kubernetes Dashboard (web UI) and k9s (terminal UI). The Dashboard is **not** provisioned by `setup-local.sh`; it is only a host-side access convenience (N2).
 
@@ -75,6 +75,9 @@ Tilt accepts exactly three `--mode` values — `fullstack`, `infra-only`, `stagi
 
 - **Overlay selection.** Tilt loads `k8s_yaml(kustomize('infrastructure/kustomize/overlays/staging'), allow_duplicates=True)` **instead of** `overlays/infra`. The staging overlay already contains `base + infra`, so the two overlays are **never loaded together** (N16, N17).
 - **Image builds.** The five `docker_build` declarations (`gateway`, `core`, `signal`, `ai`, `ops`) are shared with `fullstack` through `runtime_images()`. `default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')` rewrites each `localhost:5000/csprng/...` image ref to the pinned in-cluster ClusterIP for kubelet pulls (N18, N19).
+
+**Staging is an image-build deploy path, with Tilt web-UI log watching — not a local dev watch loop.** `docker_build` builds each runtime image from `infrastructure/dockerfiles/*.Dockerfile` and the image is deployed into the staging workload (`Tiltfile:267-330`, `Tiltfile:374-377`). **No local dev services and no live-reload/watch mode from them:** `apps/*/scripts/dev.sh` (the native host, hot-reloading dev path) belongs exclusively to `infra-only` (`setup-local.sh:5-7`; `Tiltfile:386-402`), and staging starts none of them. **Tilt web-UI log watching still applies:** the five `k8s_resource(workload=...)` calls at `Tiltfile:374-384` put `gateway`, `core`, `signal`, `ai`, `ops` in the Tilt UI and stream their container logs. This log watch is the only "watch" in staging — it is not source hot-reload (N36).
+
 - **App resources.** Tilt registers **five** app resources for UI log visibility — `gateway`, `core`, `signal`, `ai`, `ops` — with **no `port_forwards`** (N21). See [Reaching the app workloads](#4-reaching-the-app-workloads).
 
 ### Registry pin and the pgtest image hook
@@ -230,3 +233,4 @@ Material claims above map to these files at HEAD. Path-only anchors are relative
 | N33  | Help and unknown-flag handling                                                                                                        | `setup-local.sh:66-104`, `106-147`                                                                                                                                    |
 | N34  | TKT-040 selector-safe label pattern                                                                                                   | `infrastructure/kustomize/overlays/staging/kustomization.yaml:18-25`; `infrastructure/kustomize/infra/kustomization.yaml:68-71`; `TKT-386:22` (R3)                    |
 | N35  | Go 1.26+ prerequisite for the `core` runtime                                                                                          | `apps/core/go.mod:3` (binding `go 1.26.0`); `apps/core/scripts/dev.sh:166-172` (best-effort version check warns below 1.25)                                           |
+| N36  | Staging = Docker image build + deploy; no local dev services/live reload; Tilt UI streams logs of deployed workloads                  | `Tiltfile:267-330`; `Tiltfile:374-384`; `setup-local.sh:5-7`; `Tiltfile:386-402`                                                                                      |
