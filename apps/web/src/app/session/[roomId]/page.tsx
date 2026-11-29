@@ -425,6 +425,8 @@ type EarlyProducer = {
 };
 type EarlyCarrierState = {
   roomId: string;
+  /** Distinguishes "no peer snapshot yet" from an authoritative empty set. */
+  hasPeers: boolean;
   members: Set<string>;
   producers: EarlyProducer[] | null;
 };
@@ -479,6 +481,7 @@ function joinAckChannel(socket: SignalingSocket): {
   const channel = signalJoinAckChannel(socket);
   const state: EarlyCarrierState = {
     roomId: '',
+    hasPeers: false,
     members: new Set<string>(),
     producers: null,
   };
@@ -491,6 +494,9 @@ function joinAckChannel(socket: SignalingSocket): {
     const aliases = parseRoomPeers(payload, room, '');
     if (aliases === null) return;
     state.roomId = room;
+    state.hasPeers = true;
+    // A full snapshot REPLACES membership; a departed alias must disappear
+    // from the authoritative set so the drain can remove its tile.
     state.members = new Set(aliases);
   });
   channel.socket.on('room:producers', (payload: unknown) => {
@@ -752,6 +758,8 @@ export function CallScreen({
   const previewStreamRef = useRef<MediaStream | null>(null);
   // TKT-207ap: one-shot guard owned solely by the shared handleJoin seam.
   const devicesCheckedRef = useRef(false);
+  // TKT-207ap AC13: hard-unload disconnect must be idempotent.
+  const pageHideClosedRef = useRef(false);
   const phaseRef = useRef<Phase>('lobby');
   const cancelJoinRef = useRef(false);
   const connectRefusedRef = useRef(false);
@@ -894,6 +902,28 @@ export function CallScreen({
     },
     [],
   );
+
+  // TKT-207ap AC13: a tab close / hard unload never reaches React's unmount
+  // cleanup, so disconnect deterministically on pagehide. Idempotent: the
+  // first handler nulls the ref, so a second pagehide or the later unmount
+  // teardown cannot close the same socket twice. The explicit leave path
+  // still emits with ack first (TKT-207am R11) and tears down as before.
+  useEffect(() => {
+    const onPageHide = () => {
+      if (pageHideClosedRef.current) return;
+      pageHideClosedRef.current = true;
+      const socket = socketRef.current;
+      if (socket === null) return;
+      socketRef.current = null;
+      try {
+        socket.close();
+      } catch {
+        // Best-effort disconnect during unload.
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, []);
 
   /* Duration + recording clocks. */
   useEffect(() => {
@@ -1305,6 +1335,10 @@ export function CallScreen({
         >();
         let pendingProducers: ProducerEntry[] = [];
         let carrierApplying = false;
+        // A carrier arriving mid-drain is queued for one more pass instead of
+        // being dropped, so a rejoin's fresh member tile is never lost.
+        let drainQueued = false;
+        let membershipKnown = false;
 
         // Merge every attached producer track into ONE stream. A real browser
         // needs a MediaStream for <video>.srcObject; the hermetic fixture has
@@ -1334,148 +1368,188 @@ export function CallScreen({
           // in-flight drain owns the queue; each batch is detached (and the
           // queue cleared) before any await, so a second event cannot re-apply
           // the same producer.
-          if (carrierApplying) return;
+          if (carrierApplying) {
+            drainQueued = true;
+            return;
+          }
           carrierApplying = true;
+          let authoritativeMembers: Set<string> = new Set<string>();
           try {
-            // TKT-207ap R10: tile EXISTENCE is room membership for BOTH roles.
-            // The frozen alias-only Provider rule above stays byte-identical
-            // as landed history; this membership path bypasses its operative
-            // effect and gives the Consumer a tile too. A no-camera peer has
-            // no producer, so its tile is created here with no stream and
-            // renders the existing role="img" avatar, never a blank <video>.
-            const early = earlyCarrierBySocket.get(socket);
-            if (
-              early !== undefined &&
-              early.roomId === roomId &&
-              early.members.size > 0
-            ) {
-              const members = [...early.members].filter(
-                (member) => member !== alias,
-              );
-              setRemoteParticipants((prev) => {
-                const byId = new Map(
-                  prev.map((participant) => [participant.id, participant]),
+            do {
+              drainQueued = false;
+              // TKT-207ap R10 + leave fold: tile EXISTENCE is the authoritative
+              // room:peers membership for BOTH roles. The frozen alias-only
+              // Provider rule stays byte-identical as landed history; this
+              // path bypasses its operative effect and REMOVES tiles, aliases
+              // and streams for peers no longer in the room. A no-camera peer
+              // is still a member, so its tile stays on the role="img" avatar.
+              const early = earlyCarrierBySocket.get(socket);
+              if (
+                early !== undefined &&
+                early.roomId === roomId &&
+                early.hasPeers
+              ) {
+                membershipKnown = true;
+                authoritativeMembers = new Set(
+                  [...early.members].filter((member) => member !== alias),
                 );
-                for (const member of members) {
-                  if (!byId.has(member)) {
-                    byId.set(member, {
-                      id: member,
-                      name: REMOTE_TILE_NAME,
-                    });
-                  }
+                // The frozen listener only ADDS aliases; prune it here so an
+                // absent alias can never pass the producer cross-check again.
+                for (const known of [...peerAliases]) {
+                  if (!authoritativeMembers.has(known))
+                    peerAliases.delete(known);
                 }
-                return [...byId.values()];
-              });
-            }
-            while (pendingProducers.length > 0) {
-              const batch = pendingProducers;
-              pendingProducers = [];
-              let attempted: ProducerEntry | null = null;
-              try {
-                // Idempotent by construction: the post-ack publish above and
-                // every carrier event share the same one-shot helper.
-                await publishLocalTracksOnce();
-                // The event is a FULL snapshot. Group accepted producers by
-                // alias so ONE tile carries all of that peer's tracks.
-                const desiredByAlias = new Map<string, ProducerEntry[]>();
-                for (const producer of batch) {
-                  if (
-                    producer.alias === alias ||
-                    !peerAliases.has(producer.alias)
-                  ) {
-                    continue;
-                  }
-                  const entries = desiredByAlias.get(producer.alias) ?? [];
-                  entries.push(producer);
-                  desiredByAlias.set(producer.alias, entries);
-                }
-                for (const [remoteAlias, producers] of desiredByAlias) {
-                  const held =
-                    remoteProducerStreams.get(remoteAlias) ??
-                    new Map<string, MediaStream>();
-                  for (const producer of producers) {
-                    if (held.has(producer.producer_id)) continue;
-                    // TEMPORARY diagnostic: only opaque media handles are
-                    // printed; the returned MediaStream/track is never logged.
-                    attempted = producer;
-                    if (RTC_DEBUG) {
-                      console.debug(
-                        '[rtc-diag] stage=consume',
-                        producer.producer_id,
-                        producer.kind,
-                        producer.alias,
-                      );
-                    }
-                    const stream = await media.attachRemote(
-                      producer.producer_id,
-                      producer.kind,
-                    );
-                    if (RTC_DEBUG) {
-                      console.debug(
-                        '[rtc-diag] stage=track',
-                        producer.producer_id,
-                        typeof stream?.getTracks === 'function' &&
-                          stream.getTracks().length > 0,
-                      );
-                    }
-                    held.set(producer.producer_id, stream);
-                    attempted = null;
-                  }
-                  // A full snapshot may drop a producer: stop its track and
-                  // rebuild the alias stream from what is still advertised.
-                  const desiredIds = new Set(
-                    producers.map((producer) => producer.producer_id),
-                  );
-                  for (const [producerId, stream] of held) {
-                    if (!desiredIds.has(producerId)) {
-                      stopStreamTracks(stream);
-                      held.delete(producerId);
-                    }
-                  }
-                  remoteProducerStreams.set(remoteAlias, held);
-                  remoteStreams.set(
-                    remoteAlias,
-                    mergeRemoteStream([...held.values()]),
-                  );
-                }
-                // An alias absent from the full snapshot loses its stream.
-                for (const [remoteAlias] of remoteStreams) {
-                  if (desiredByAlias.has(remoteAlias)) continue;
-                  const dropped =
-                    remoteProducerStreams.get(remoteAlias)?.values() ?? [];
+                for (const [id] of [...remoteStreams]) {
+                  if (authoritativeMembers.has(id)) continue;
+                  const dropped = remoteProducerStreams.get(id)?.values() ?? [];
                   for (const stream of dropped) stopStreamTracks(stream);
-                  remoteProducerStreams.delete(remoteAlias);
-                  remoteStreams.delete(remoteAlias);
+                  remoteProducerStreams.delete(id);
+                  remoteStreams.delete(id);
                 }
                 setRemoteParticipants((prev) => {
                   const byId = new Map(
                     prev.map((participant) => [participant.id, participant]),
                   );
-                  for (const [remoteAlias, stream] of remoteStreams) {
-                    const existing = byId.get(remoteAlias);
-                    byId.set(
-                      remoteAlias,
-                      existing === undefined
-                        ? {
-                            id: remoteAlias,
-                            name: REMOTE_TILE_NAME,
-                            stream,
-                          }
-                        : { ...existing, stream },
-                    );
+                  for (const [id] of byId) {
+                    if (id !== 'local' && !authoritativeMembers.has(id))
+                      byId.delete(id);
+                  }
+                  for (const member of authoritativeMembers) {
+                    if (!byId.has(member)) {
+                      byId.set(member, {
+                        id: member,
+                        name: REMOTE_TILE_NAME,
+                      });
+                    }
                   }
                   return [...byId.values()];
                 });
-              } catch (error) {
-                // Fail closed: an unavailable native track leaves the existing
-                // tile untouched. No placeholder or guessed stream is emitted.
-                console.error(
-                  '[session media] remote track unavailable',
-                  error instanceof Error ? error.message : '',
-                  `producerId=${attempted?.producer_id ?? ''} alias=${attempted?.alias ?? ''}`,
-                );
               }
-            }
+              while (pendingProducers.length > 0) {
+                const batch = pendingProducers;
+                pendingProducers = [];
+                let attempted: ProducerEntry | null = null;
+                try {
+                  // Idempotent by construction: the post-ack publish above and
+                  // every carrier event share the same one-shot helper.
+                  await publishLocalTracksOnce();
+                  // The event is a FULL snapshot. Group accepted producers by
+                  // alias so ONE tile carries all of that peer's tracks.
+                  const desiredByAlias = new Map<string, ProducerEntry[]>();
+                  for (const producer of batch) {
+                    if (
+                      producer.alias === alias ||
+                      !peerAliases.has(producer.alias)
+                    ) {
+                      continue;
+                    }
+                    const entries = desiredByAlias.get(producer.alias) ?? [];
+                    entries.push(producer);
+                    desiredByAlias.set(producer.alias, entries);
+                  }
+                  for (const [remoteAlias, producers] of desiredByAlias) {
+                    const held =
+                      remoteProducerStreams.get(remoteAlias) ??
+                      new Map<string, MediaStream>();
+                    for (const producer of producers) {
+                      if (held.has(producer.producer_id)) continue;
+                      // TEMPORARY diagnostic: only opaque media handles are
+                      // printed; the returned MediaStream/track is never logged.
+                      attempted = producer;
+                      if (RTC_DEBUG) {
+                        console.debug(
+                          '[rtc-diag] stage=consume',
+                          producer.producer_id,
+                          producer.kind,
+                          producer.alias,
+                        );
+                      }
+                      const stream = await media.attachRemote(
+                        producer.producer_id,
+                        producer.kind,
+                      );
+                      if (RTC_DEBUG) {
+                        console.debug(
+                          '[rtc-diag] stage=track',
+                          producer.producer_id,
+                          typeof stream?.getTracks === 'function' &&
+                            stream.getTracks().length > 0,
+                        );
+                      }
+                      held.set(producer.producer_id, stream);
+                      attempted = null;
+                    }
+                    // A full snapshot may drop a producer: stop its track and
+                    // rebuild the alias stream from what is still advertised.
+                    const desiredIds = new Set(
+                      producers.map((producer) => producer.producer_id),
+                    );
+                    for (const [producerId, stream] of held) {
+                      if (!desiredIds.has(producerId)) {
+                        stopStreamTracks(stream);
+                        held.delete(producerId);
+                      }
+                    }
+                    remoteProducerStreams.set(remoteAlias, held);
+                    remoteStreams.set(
+                      remoteAlias,
+                      mergeRemoteStream([...held.values()]),
+                    );
+                  }
+                  // An alias absent from the full snapshot loses its stream —
+                  // and its tile too once it is also absent from membership.
+                  // A member with no camera stays on the avatar, never a ghost.
+                  const tombstoned: string[] = [];
+                  for (const [remoteAlias] of remoteStreams) {
+                    if (desiredByAlias.has(remoteAlias)) continue;
+                    const dropped =
+                      remoteProducerStreams.get(remoteAlias)?.values() ?? [];
+                    for (const stream of dropped) stopStreamTracks(stream);
+                    remoteProducerStreams.delete(remoteAlias);
+                    remoteStreams.delete(remoteAlias);
+                    if (
+                      membershipKnown &&
+                      !authoritativeMembers.has(remoteAlias)
+                    )
+                      tombstoned.push(remoteAlias);
+                  }
+                  if (tombstoned.length > 0) {
+                    setRemoteParticipants((prev) =>
+                      prev.filter(
+                        (participant) => !tombstoned.includes(participant.id),
+                      ),
+                    );
+                  }
+                  setRemoteParticipants((prev) => {
+                    const byId = new Map(
+                      prev.map((participant) => [participant.id, participant]),
+                    );
+                    for (const [remoteAlias, stream] of remoteStreams) {
+                      const existing = byId.get(remoteAlias);
+                      byId.set(
+                        remoteAlias,
+                        existing === undefined
+                          ? {
+                              id: remoteAlias,
+                              name: REMOTE_TILE_NAME,
+                              stream,
+                            }
+                          : { ...existing, stream },
+                      );
+                    }
+                    return [...byId.values()];
+                  });
+                } catch (error) {
+                  // Fail closed: an unavailable native track leaves the existing
+                  // tile untouched. No placeholder or guessed stream is emitted.
+                  console.error(
+                    '[session media] remote track unavailable',
+                    error instanceof Error ? error.message : '',
+                    `producerId=${attempted?.producer_id ?? ''} alias=${attempted?.alias ?? ''}`,
+                  );
+                }
+              }
+            } while (drainQueued);
           } finally {
             carrierApplying = false;
           }
