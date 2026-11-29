@@ -16,6 +16,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 
 import { TenantPicker } from './tenant-picker';
+import { fetchProtectedSession } from '@/lib/auth/api';
 
 interface SessionState {
   authenticated: boolean;
@@ -66,20 +67,14 @@ export default function StartPage() {
 
     async function loadSession() {
       try {
-        const res = await fetch('/api/auth/session', { method: 'GET' });
-        if (!res.ok) return;
-        const body = (await res.json()) as {
-          authenticated?: unknown;
-          subject?: unknown;
-          roles?: unknown;
-        };
-        if (cancelled || body?.authenticated !== true) return;
+        // TKT-416d: the shared session read triggers the expiry-only,
+        // single-flight rotation through the BFF and rehydrates the header.
+        const session = await fetchProtectedSession();
+        if (cancelled || session === null) return;
         setSession({
           authenticated: true,
-          subject: typeof body.subject === 'string' ? body.subject : null,
-          roles: Array.isArray(body.roles)
-            ? body.roles.filter((r): r is string => typeof r === 'string')
-            : [],
+          subject: session.subject,
+          roles: session.roles,
         });
       } catch {
         // Best-effort: stay on the signed-out header variant.

@@ -157,6 +157,28 @@ Executed verbatim from all 12 pass bars by the `frontend-dev` implementer at del
 
 Supporting gates at the same state: `npx jest --config jest.config.cts src/lib/auth/refresh.spec.ts --silent` → 13 passed / 13 total, 0 failed (nine landed labels plus four AC12 cases); scoped `npx eslint` over `src/lib/auth/api.ts`, `src/lib/auth/refresh.spec.ts`, `src/lib/auth/refresh-single-flight.ts` and `src/app/dashboard/page.tsx` → exit 0; `npx tsc --noEmit -p apps/web/tsconfig.json` reports only the foreign `TS6133`, no diagnostic in any file touched by this slice; `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`; `gate-session-stamp-order`, `gate-session-stamp-future`, `gate-session-filename` → exit 0. QA, an independent grade-`A` lead re-review, AC12 ticking, composed-evidence re-filing, 416d re-close and the parent TKT-416 re-close remain owed; the parent is correctly not closeable while this child is `in-progress`.
 
+### Caller wiring delivery bars (2026-11-29)
+
+Executed verbatim from all 15 pass bars by the `frontend-dev` implementer at delivery HEAD `c6a6170f4` (before this commit). AC1–AC12 remain green with their pinned stdout; AC15 is green with `CALLERS_WIRED_OK`. No AC box is ticked, no status flipped, no composed-evidence line pasted, and no landed `## Audit` byte changed.
+
+| Bar | Exit | Stdout |
+| --- | ---- | ------ |
+| AC1 — expiry-only trigger | 0 | `EXPIRY_ONLY_OK` |
+| AC2 — single-flight | 0 | `SINGLE_FLIGHT_OK` |
+| AC3 — no replay / no token echo | 0 | `NO_REPLAY_OK` |
+| AC4 — failure clears both | 0 | `FAILURE_CLEAR_OK` |
+| AC5 — sign-out + narrow copy | 0 | `SIGNOUT_OK` |
+| AC6 — CRK memory-only citation | 0 | `PASS` |
+| AC7 — two named Core tests | 0 | *(empty — both `--- PASS:` lines present)* |
+| AC8 — no bypass / no device authz input | 0 | `NO_BYPASS_OK` |
+| AC9 — composed evidence line | 0 | `TOKEN_416D_PRESENT` (landed line, unchanged) |
+| AC10 — scoped tsc + eslint + go vet | 0 | `GATES_OK` |
+| AC11 — revoke via BFF, gateway never initiates | 0 | `REVOKE_VIA_BFF_OK` |
+| AC12 — production client trigger | 0 | `CLIENT_TRIGGER_WIRED_OK` |
+| AC15 — four session callers wired | 0 | `CALLERS_WIRED_OK` |
+
+Supporting gates at the same state: `npx jest --config jest.config.cts src/lib/auth/caller-session-expiry.spec.tsx --silent` → 12 passed / 12 total, 0 failed (four pinned caller labels plus eight 403 / non-expiry-401 negatives, all fetch fakes); `npx tsc --noEmit -p apps/web/tsconfig.json` → exit 0 with no diagnostic; scoped `npx eslint` over the four callers plus the new spec → exit 0; `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, `VERDICT: PASS`; stamp-order, stamp-future, stamp-filename and ticket-uniqueness gates → exit 0. All four callers now import and call `fetchProtectedSession()`; no raw session GET, numeric TTL, cookie/sign-out or BFF route byte changed. QA, an independent grade-`A` lead re-review, AC15 ticking, composed-evidence re-filing, 416d re-close and the parent TKT-416 re-close remain owed; TKT-416g's live proof remains owed.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |

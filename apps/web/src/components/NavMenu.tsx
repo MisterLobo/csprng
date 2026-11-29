@@ -7,7 +7,7 @@ import { resetBrowserQueryClient } from './QueryProvider';
 import { Menu, X, LogOut } from 'lucide-react';
 import { ThemeToggle } from './ThemeToggle';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
-import { authApi } from '@/lib/auth/api';
+import { authApi, fetchProtectedSession } from '@/lib/auth/api';
 
 interface NavLink {
   href: string;
@@ -53,13 +53,12 @@ export function NavMenu() {
       }
 
       // Memory cache empty (e.g. hard refresh) — rehydrate server-side.
+      // TKT-416d: the shared helper routes an expiry 401 through the
+      // single-flight refresh and rehydrates; a generic failure stays logged out.
       try {
-        const res = await fetch('/api/auth/session', { method: 'GET' });
-        if (res.ok) {
-          const session = (await res.json()) as { authenticated?: unknown };
-          if (!cancelled && session?.authenticated === true) {
-            setAuthenticated(true);
-          }
+        const session = await fetchProtectedSession();
+        if (!cancelled && session !== null) {
+          setAuthenticated(true);
         }
       } catch {
         // Best-effort: stay unauthenticated
