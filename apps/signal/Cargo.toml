@@ -243,6 +243,12 @@ harness = false
 name = "rtc_midcall_producer_removal"
 path = "tests/rtc_midcall_producer_removal.rs"
 
+# TKT-207ao AC22: hermetic announced-address config/wiring proof. Named target
+# so the exact verbatim AC bar can run only this case.
+[[test]]
+name = "rtc_signal_announced_address"
+path = "tests/rtc_signal_announced_address.rs"
+
 [build-dependencies]
 tonic-prost-build = "0.14"
 

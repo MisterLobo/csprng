@@ -116,7 +116,7 @@ impl std::error::Error for TransportError {}
 /// carried into ICE candidates can be asserted without spawning a worker or
 /// opening a socket. This is the same struct the production create path uses.
 #[must_use]
-pub(crate) fn listen_info_from_config(config: &RtcConfig) -> ListenInfo {
+pub fn listen_info_from_config(config: &RtcConfig) -> ListenInfo {
     ListenInfo {
         protocol: Protocol::Udp,
         ip: config.listen_ip,
