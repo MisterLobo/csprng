@@ -5,7 +5,7 @@
 - **Type:** bugfix
 - **Priority:** P1
 - **Tags:** frontend, dx
-- **Status:** draft
+- **Status:** open
 - **Responsible agent:** frontend-lead
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-testing (testing, pending); frontend-qa (QA, pending); frontend-lead (QA review and closer, pending); devops-qa (doc integrity, pending)
 - **Created:** 2026-11-29
@@ -188,6 +188,16 @@ Gates re-run with this ticket staged: gate-doc-integrity --quiet exit 0 (REGRESS
 ```
 
 No new ticket file, no new ADR file and no README row was created by this pass; no ADR was edited. No foreign TKT-353 finding surfaced in the gate runs; none was touched or repaired.
+
+**By addition — 2026-11-29 promotion record (PASS 2 of 10, DUAL ACCEPT; append-only — no prior row rewritten):**
+
+- **Promotion verdict:** both pre-flight halves returned **ACCEPT** with **zero blockers** at reviewed HEAD `8474f233553f6d45fb09fa683f9ad1faf65883ac` — the same commit that fixed the pass-1 HOLD (61 additions, 0 deletions) and folded the user's camera-independent-tile ruling into R10 + AC9 by addition. Pass count **2 of 10** (cap not approached).
+- **Technical half — `frontend-lead`: ACCEPT**, zero blockers, **implementation-detail grade A−** (clears the B− floor). All AC1–AC9 pass bars executed. Independent byte proof: inserting the buffer at the content anchor `:849` preserves the frozen window hash `5efd5674cbe1247e9099ee8d7f080224a09e7452`, while the cut insertion point `:943` breaks it. AC5 (byte/scope guards) green; AC6 (scoped TS toolchain) green; scope is web-only with no wire change; no unaccepted ADR dependency (ADR-022f and ADR-022d both `accepted`).
+- **Lifecycle half — `frontend-qa`: ACCEPT**, zero blockers, **ticket-quality grade B+**. All AC1–AC9 pass bars executed. The fold created no new ticket file, no new ADR file and no README row; the AC1–AC9 close set is coherent; the user's "no new tickets" ruling was honored. Gates green for this ticket's staged scope; a foreign TKT-353 scope-clarity finding was reported, not fixed.
+- **Pass-1 disposition (superseded, not rewritten):** HOLD — technical `frontend-lead` **C+**, lifecycle `frontend-qa` **B−**, with blockers B1 (AC5 frozen window vs R1 insertion point) and B2 (phase gate conflicting with AC4), plus the role/topology inversion and Goal narrowing. All were fixed by addition in `8474f233553f6d45fb09fa683f9ad1faf65883ac`; the earlier rows stay byte-identical.
+- **Promotion effect (this change):** `- **Status:** draft` → `open` at the header, mirrored in the `docs/tickets/README.md` index row. Both halves ACCEPT at one reviewed HEAD, so the flip rides this commit under the draft→open auto-promotion rule.
+- **Disclosed residuals — non-blocking, for the implementer and later reviewer:** (a) **AC3 vs R10 fixture ambiguity** — AC3's "alias-only avatar tile" assertion must be read together with R10's camera-independent tile existence and media-derived content (avatar when no video track); revisit if a fixture reads the avatar tile as a blank/black `<video>`. (b) **AC8 literal-count fragility** — its bar counts exact literal occurrences (`TKT207AP_ACQUIRE_ONCE_OWNER` exactly 1, `ensureDevicesOnce()` exactly 1, `if (phase !== 'lobby') return;` exactly 0, `ACQUIRE_ONCE_OWNER=1` exactly 1); a formatting or comment edit can break the guard without a behavior change; revisit if an otherwise green implementation fails only on a literal count. (c) **Plan tail order** — the QA-gate step and the lead close-out step remain the final two Plan steps, in that order, with no work appended after them. (d) **Foreign findings** — the TKT-353 scope-clarity finding and the ADR findings surfaced by the lanes were reported, not fixed; HEAD has since advanced past the reviewed HEAD via two foreign TKT-207an commits: `c963c919bb8a4a9cb53461c0943a66ade8801ab1` (ADR-022f parent pointer corrected to `accepted`, reinforcing the ADR-acceptance finding) and `af2b9a7491e0976cdf768f3666beed5cb49e0317` (stale ADR status notes). Neither touches this ticket, the README index row, web code or any AC bar. No foreign file was touched or repaired by this promotion.
+- **Explicit disclaimer:** **no AC box is ticked** — AC1–AC9 all remain `- [ ]`; **no implementation lane is dispatched** by this promotion; **no code-review grade is issued**. The `A−` and `B+` above are TICKET / documentation grades from the two pre-flight halves only, never the QA-stage code-review grade. AC7 still requires a `frontend-lead` `grade A`/`A+` row in the Audit section from the later code review; **no Audit row is filed by this promotion**, and no `backend-lead` grade row belongs to this ticket.
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
 
