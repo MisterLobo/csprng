@@ -116,6 +116,11 @@ export interface NativeTrackHandle {
   readonly id: string;
   readonly kind?: string;
   readonly track?: MediaStreamTrack;
+  /**
+   * Close THIS producer only (TKT-207an). Real mediasoup Producers carry
+   * `.close()`; it is distinct from the transport-wide `RtcTransport.close()`.
+   */
+  close?: () => void | Promise<void>;
 }
 
 /** Real local track publication and remote attachment operands. */
@@ -148,6 +153,12 @@ export interface MediaTransportLike {
   produce?: (params: NativeProduceParams) => Promise<NativeTrackHandle>;
   /** Attach a remote producer; the handle carries the real remote track. */
   consume?: (params: NativeConsumeParams) => Promise<NativeTrackHandle>;
+  /**
+   * Close ONE producer by its opaque id (TKT-207an). Optional native fallback
+   * for transports whose handle does not expose a per-producer `close`; it is
+   * NOT the terminal transport `close()` above.
+   */
+  closeProducer?: (producerId: string) => Promise<void>;
 }
 
 /** Send side produces; recv side consumes. Fixed at construction. */

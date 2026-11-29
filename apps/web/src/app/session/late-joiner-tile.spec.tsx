@@ -45,6 +45,7 @@ const BOB_ALIAS = '00000000-0000-4000-8000-000000000002';
 const PRODUCER_ALICE = 'producer-alice-video';
 const PRODUCER_ALICE_AUDIO = 'producer-alice-audio';
 const PRODUCER_BOB = 'producer-bob-video';
+const PRODUCER_BOB_AUDIO = 'producer-bob-audio';
 
 /**
  * The exact object the signalling `consume` ack grants. Identity is asserted:
@@ -77,11 +78,12 @@ const CAPS = {
 interface Track {
   readonly id: string;
   readonly kind: 'audio' | 'video';
+  enabled: boolean;
   stop(): void;
 }
 
 function makeTrack(id: string, kind: 'audio' | 'video'): Track {
-  return { id, kind, stop: () => undefined };
+  return { id, kind, enabled: true, stop: () => undefined };
 }
 
 /** The exact objects the consume seam hands back — identity is asserted. */
@@ -116,7 +118,9 @@ class FakeNativeTransport implements MediaTransportLike {
   constructor(
     readonly id: string,
     private readonly owner: Owner,
-  ) {}
+  ) {
+    nativeTransports.push(this);
+  }
 
   on(event: 'connect', handler: TransportConnectHandler): void {
     // RtcTransport wires DTLS connect here; the fake acks it on the socket.
@@ -137,11 +141,27 @@ class FakeNativeTransport implements MediaTransportLike {
   }: NativeProduceParams): Promise<NativeTrackHandle> {
     const handler = this.handlers.get('produce');
     if (handler === undefined) throw new Error('no native produce listener');
-    const id = this.owner === 'alice' ? PRODUCER_ALICE : PRODUCER_BOB;
+    // Distinct opaque ids per kind: the retained-handle map is keyed by id,
+    // so audio and video must not collide in the mic toggle case.
+    const id =
+      this.owner === 'alice'
+        ? kind === 'audio'
+          ? PRODUCER_ALICE_AUDIO
+          : PRODUCER_ALICE
+        : kind === 'audio'
+          ? PRODUCER_BOB_AUDIO
+          : PRODUCER_BOB;
     await new Promise<void>((resolve, reject) => {
       handler({ kind, rtpParameters: { track } }, () => resolve(), reject);
     });
-    return { id, kind, track: track as unknown as MediaStreamTrack };
+    return {
+      id,
+      kind,
+      track: track as unknown as MediaStreamTrack,
+      close: () => {
+        producerCloses.push({ owner: this.owner, id });
+      },
+    };
   }
 
   async consume(params: NativeConsumeParams): Promise<NativeTrackHandle> {
@@ -250,7 +270,14 @@ class FakeSocket implements SignalingSocket {
       case 'produce':
         return {
           type: 'produce',
-          producer_id: this.owner === 'alice' ? PRODUCER_ALICE : PRODUCER_BOB,
+          producer_id:
+            this.owner === 'alice'
+              ? payload.kind === 'audio'
+                ? PRODUCER_ALICE_AUDIO
+                : PRODUCER_ALICE
+              : payload.kind === 'audio'
+                ? PRODUCER_BOB_AUDIO
+                : PRODUCER_BOB,
           kind: payload.kind,
         } as unknown as SignalingAck;
       case 'consume':
@@ -356,12 +383,21 @@ function makeBackend(): CryptoBackend {
 
 const originalFetch = globalThis.fetch;
 let uuidCounter = 0;
-let localTrackQueue: Track[] = [];
+/** The world most recently mounted; getUserMedia grants ITS real track. */
+let acquirerOwner: Owner = 'alice';
+const LOCAL_TRACK_BY_OWNER: Record<Owner, Track> = {
+  alice: ALICE_LOCAL_TRACK,
+  bob: BOB_LOCAL_TRACK,
+};
 let seenLogs: unknown[][] = [];
 let logSpy: jest.SpyInstance | null = null;
 /** Ordered seam log: proves signaling consume precedes native consume. */
 let operationLog: string[] = [];
 let nativeConsumeCalls: { owner: Owner; params: NativeConsumeParams }[] = [];
+/** TKT-207an: transport-wide close must never occur on a mid-call toggle. */
+let nativeTransports: FakeNativeTransport[] = [];
+/** TKT-207an: per-producer close calls recorded by the retained handle. */
+let producerCloses: { owner: Owner; id: string }[] = [];
 let malformedConsumeAck = false;
 /** Per-producer remote tracks injected by the reopen fixtures. */
 let remoteTrackByProducer = new Map<string, Track>();
@@ -369,6 +405,10 @@ let remoteTrackByProducer = new Map<string, Track>();
 let previewStreamFactory: (() => MediaStream) | null = null;
 
 function makeWorld(owner: Owner, socket: FakeSocket): CallScreenDeps {
+  // A page may acquire more than once (lobby preview + join guard); every
+  // acquisition for that world must grant the SAME real track, never a
+  // shifted queue that races the two paths against each other.
+  acquirerOwner = owner;
   const connector: SignalingConnector = () => socket;
   return {
     signalingConnector: connector,
@@ -387,6 +427,11 @@ function makeWorld(owner: Owner, socket: FakeSocket): CallScreenDeps {
         : async () => ({ consumer_id: 'consumer-bob' }),
     sessionRole: owner === 'alice' ? 'provider' : 'consumer',
   } as unknown as CallScreenDeps;
+}
+
+/** The existing VideoTile mute cue — no new component on the wire path. */
+function hasMutedDot(element: Element | null): boolean {
+  return element?.querySelector('[title="Muted"]') !== null;
 }
 
 function tileStream(
@@ -410,6 +455,8 @@ beforeEach(() => {
   seenLogs = [];
   operationLog = [];
   nativeConsumeCalls = [];
+  nativeTransports = [];
+  producerCloses = [];
   malformedConsumeAck = false;
   remoteTrackByProducer = new Map();
   previewStreamFactory = null;
@@ -429,7 +476,10 @@ beforeEach(() => {
       return `00000000-0000-4000-8000-${String(uuidCounter).padStart(12, '0')}`;
     },
   });
-  localTrackQueue = [ALICE_LOCAL_TRACK, BOB_LOCAL_TRACK];
+  ALICE_LOCAL_TRACK.enabled = true;
+  ALICE_LOCAL_AUDIO_TRACK.enabled = true;
+  BOB_LOCAL_TRACK.enabled = true;
+  acquirerOwner = 'alice';
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
     writable: true,
@@ -438,12 +488,10 @@ beforeEach(() => {
         { kind: 'videoinput', deviceId: 'cam-1', label: 'Cam', groupId: 'g' },
       ],
       getUserMedia: async () => {
+        // The override is sticky: the lobby preview and the join guard may
+        // both acquire, and both must see the SAME real audio+video tracks.
         const override = previewStreamFactory;
-        previewStreamFactory = null;
-        return (
-          override?.() ??
-          fakeStream(localTrackQueue.shift() ?? ALICE_LOCAL_TRACK)
-        );
+        return override?.() ?? fakeStream(LOCAL_TRACK_BY_OWNER[acquirerOwner]);
       },
     },
   });
@@ -868,3 +916,332 @@ function actReceive(socket: FakeSocket, event: string, payload: unknown): void {
     socket.receive(event, payload);
   });
 }
+
+it('the in-call camera toggle closes and republishes the real video producer while keeping the local track bit (CAMERA_TOGGLE_CLOSES_AND_REPUBLISHES_PRODUCER)', async () => {
+  const aliceSocket = new FakeSocket('alice');
+  const alice = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview
+      deps={makeWorld('alice', aliceSocket)}
+    />,
+  );
+  fireEvent.click(
+    within(alice.container).getByRole('button', { name: 'Join' }),
+  );
+  await waitFor(() => {
+    expect(
+      within(alice.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').length).toBeGreaterThan(0);
+  });
+  const controls = within(alice.container).getByRole('toolbar', {
+    name: 'Call controls',
+  });
+  const camera = within(controls).getByRole('button', { name: 'Camera' });
+  expect(ALICE_LOCAL_TRACK.enabled).toBe(true);
+  expect(camera.getAttribute('aria-pressed')).toBe('true');
+
+  fireEvent.click(camera);
+  await waitFor(() => {
+    expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  });
+  const closing = aliceSocket.actions('close_producer')[0];
+  // The closed action carries an opaque id and NOTHING else — no kind, alias,
+  // mute boolean, peer or tenant field.
+  expect(Object.keys(closing).sort()).toEqual(['action', 'producer_id']);
+  expect(closing.action).toBe('close_producer');
+  expect(closing.producer_id).toBe(PRODUCER_ALICE);
+  expect(producerCloses).toEqual([{ owner: 'alice', id: PRODUCER_ALICE }]);
+  // TKT-207am R8 local half stays green: real bit flipped, local avatar shown.
+  expect(ALICE_LOCAL_TRACK.enabled).toBe(false);
+  expect(camera.getAttribute('aria-pressed')).toBe('false');
+  const localTile = alice.container.querySelector(
+    '[data-participant-id="local"]',
+  );
+  expect(localTile?.querySelector('[role="img"]')).not.toBeNull();
+  // A per-producer close is never a transport-wide close.
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+
+  const before = aliceSocket.actions('produce').length;
+  fireEvent.click(camera);
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').length).toBe(before + 1);
+  });
+  const republished = aliceSocket.actions('produce').at(-1);
+  expect(republished?.kind).toBe('video');
+  expect(
+    (republished?.rtp_parameters as { track?: unknown } | undefined)?.track,
+  ).toBe(ALICE_LOCAL_TRACK);
+  // Camera-on does not emit a second removal.
+  expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  expect(ALICE_LOCAL_TRACK.enabled).toBe(true);
+  expect(camera.getAttribute('aria-pressed')).toBe('true');
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+
+  process.stdout.write('    CAMERA_TOGGLE_CARRIER=1\n');
+});
+
+it('the same remote tile switches to the avatar on video-descriptor removal and regains a real video track on re-add (CAMERA_TOGGLE_REMOVES_AND_RESTORES_REMOTE_VIDEO)', async () => {
+  uuidCounter = 1;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+  remoteTrackByProducer.set(PRODUCER_ALICE, ALICE_REMOTE_TRACK);
+  const bobSocket = new FakeSocket('bob');
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED'),
+    ).toHaveLength(1);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  const audioDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE_AUDIO,
+    kind: 'audio',
+  };
+  const videoDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE,
+    kind: 'video',
+  };
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor, videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = tileStream(bob.container, ALICE_ALIAS);
+    expect(tile.video).not.toBeNull();
+    expect(
+      (tile.srcObject as { getTracks(): Track[] } | undefined)?.getTracks(),
+    ).toContain(ALICE_REMOTE_TRACK);
+  });
+  const originalTile = bob.container.querySelector(
+    `[data-participant-id="${ALICE_ALIAS}"]`,
+  );
+  expect(originalTile).not.toBeNull();
+
+  // Authoritative FULL snapshot with only that alias's video descriptor gone.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(tile?.querySelector('video')).toBeNull();
+    expect(tile?.querySelector('[role="img"]')).not.toBeNull();
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  // A later FULL snapshot re-adds the real video descriptor to the SAME tile.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor, videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = tileStream(bob.container, ALICE_ALIAS);
+    expect(tile.video).not.toBeNull();
+    expect(
+      (tile.srcObject as { getTracks(): Track[] } | undefined)?.getTracks(),
+    ).toContain(ALICE_REMOTE_TRACK);
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  process.stdout.write('    CAMERA_TOGGLE_ECHO=1\n');
+});
+
+it('the in-call mic toggle closes and republishes the real audio producer while keeping the local track bit (MIC_TOGGLE_CLOSES_AND_REPUBLISHES_AUDIO_PRODUCER)', async () => {
+  previewStreamFactory = () =>
+    ({
+      getTracks: () => [ALICE_LOCAL_AUDIO_TRACK, ALICE_LOCAL_TRACK],
+    }) as unknown as MediaStream;
+  const aliceSocket = new FakeSocket('alice');
+  const alice = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview
+      deps={makeWorld('alice', aliceSocket)}
+    />,
+  );
+  fireEvent.click(
+    within(alice.container).getByRole('button', { name: 'Join' }),
+  );
+  await waitFor(() => {
+    expect(
+      within(alice.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').map((entry) => entry.kind)).toEqual(
+      expect.arrayContaining(['audio', 'video']),
+    );
+  });
+  const controls = within(alice.container).getByRole('toolbar', {
+    name: 'Call controls',
+  });
+  const mute = within(controls).getByRole('button', { name: 'Mute' });
+  expect(ALICE_LOCAL_AUDIO_TRACK.enabled).toBe(true);
+
+  fireEvent.click(mute);
+  await waitFor(() => {
+    expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  });
+  const closing = aliceSocket.actions('close_producer')[0];
+  expect(Object.keys(closing).sort()).toEqual(['action', 'producer_id']);
+  expect(closing.action).toBe('close_producer');
+  expect(closing.producer_id).toBe(PRODUCER_ALICE_AUDIO);
+  expect(producerCloses).toEqual([
+    { owner: 'alice', id: PRODUCER_ALICE_AUDIO },
+  ]);
+  expect(ALICE_LOCAL_AUDIO_TRACK.enabled).toBe(false);
+  expect(mute.getAttribute('aria-pressed')).toBe('true');
+  const localTile = alice.container.querySelector(
+    '[data-participant-id="local"]',
+  );
+  expect(localTile?.querySelector('[title="Muted"]')).not.toBeNull();
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+
+  const before = aliceSocket.actions('produce').length;
+  fireEvent.click(mute);
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').length).toBe(before + 1);
+  });
+  const republished = aliceSocket.actions('produce').at(-1);
+  expect(republished?.kind).toBe('audio');
+  expect(
+    (republished?.rtp_parameters as { track?: unknown } | undefined)?.track,
+  ).toBe(ALICE_LOCAL_AUDIO_TRACK);
+  expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  expect(ALICE_LOCAL_AUDIO_TRACK.enabled).toBe(true);
+  expect(mute.getAttribute('aria-pressed')).toBe('false');
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+
+  process.stdout.write('    MIC_TOGGLE_CARRIER=1\n');
+});
+
+it('the same remote tile shows the mute dot on audio-descriptor absence and regains a real audio track on re-add (MIC_TOGGLE_SHOWS_REMOTE_MUTE_INDICATOR)', async () => {
+  uuidCounter = 1;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+  remoteTrackByProducer.set(PRODUCER_ALICE, ALICE_REMOTE_TRACK);
+  const bobSocket = new FakeSocket('bob');
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED'),
+    ).toHaveLength(1);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  const audioDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE_AUDIO,
+    kind: 'audio',
+  };
+  const videoDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE,
+    kind: 'video',
+  };
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor, videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(hasMutedDot(tile)).toBe(false);
+    expect(
+      (
+        tileStream(bob.container, ALICE_ALIAS).srcObject as
+          | { getTracks(): Track[] }
+          | undefined
+      )?.getTracks(),
+    ).toContain(ALICE_REMOTE_AUDIO_TRACK);
+  });
+  const originalTile = bob.container.querySelector(
+    `[data-participant-id="${ALICE_ALIAS}"]`,
+  );
+
+  // The authoritative snapshot drops ONLY the audio descriptor.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(hasMutedDot(tile)).toBe(true);
+    expect(
+      (
+        tileStream(bob.container, ALICE_ALIAS).srcObject as
+          | { getTracks(): Track[] }
+          | undefined
+      )?.getTracks(),
+    ).not.toContain(ALICE_REMOTE_AUDIO_TRACK);
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+
+  // Re-adding the audio descriptor clears the SAME tile's mute dot.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor, videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(hasMutedDot(tile)).toBe(false);
+    expect(
+      (
+        tileStream(bob.container, ALICE_ALIAS).srcObject as
+          | { getTracks(): Track[] }
+          | undefined
+      )?.getTracks(),
+    ).toContain(ALICE_REMOTE_AUDIO_TRACK);
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+
+  process.stdout.write('    MIC_TOGGLE_MUTE_ECHO=1\n');
+});

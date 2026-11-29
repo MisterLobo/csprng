@@ -25,6 +25,7 @@ import {
   type MediaTransportLike,
   type NativeMediaCallback,
   type NativeMediaErrback,
+  type NativeTrackHandle,
   type NativeMediaHandler,
   type NativeMediaInfo,
   type SignalingAck,
@@ -349,6 +350,13 @@ export interface MediaPlane {
     kind: 'audio' | 'video',
     track: MediaStreamTrack,
   ): Promise<ProduceResult>;
+  /** Close ONE retained local producer and emit the closed removal action. */
+  closeProducer(kind: 'audio' | 'video'): Promise<void>;
+  /** Republish a REAL local track when a toggle re-enables its kind. */
+  republishTrack(
+    kind: 'audio' | 'video',
+    track: MediaStreamTrack,
+  ): Promise<ProduceResult>;
   /** Consume a remote producer through the native recv transport. */
   attachRemote(
     producerId: string,
@@ -401,6 +409,13 @@ export async function createMediaPlane(
   // `consume` event is only a callback handshake for mediasoup; it must never
   // invent an id or re-issue signaling once a server grant already exists.
   const grantedConsumers = new Map<string, ConsumeResult>();
+  // TKT-207an: retain each accepted native producer handle by its opaque id,
+  // so a mid-call toggle can close exactly one producer without touching the
+  // send transport or fabricating media.
+  const publishedProducers = new Map<
+    string,
+    { kind: 'audio' | 'video'; handle: NativeTrackHandle }
+  >();
 
   let sendNative: MediaTransportLike;
   let recvNative: MediaTransportLike;
@@ -567,7 +582,30 @@ export async function createMediaPlane(
       const produced = await sendNative.produce({ kind, track });
       if (typeof produced.id !== 'string' || produced.id.length === 0)
         throw new Error(MEDIA_ACK_REFUSED);
+      publishedProducers.set(produced.id, { kind, handle: produced });
       return { producer_id: produced.id, kind };
+    },
+    async closeProducer(kind) {
+      const retained = [...publishedProducers].find(
+        ([, value]) => value.kind === kind,
+      );
+      // No acknowledged producer of that kind: emit nothing rather than
+      // guessing an id. The closed action carries an opaque id only.
+      if (retained === undefined) return;
+      const [producerId, { handle }] = retained;
+      if (typeof handle.close === 'function') {
+        await handle.close();
+      } else if (typeof sendNative.closeProducer === 'function') {
+        await sendNative.closeProducer(producerId);
+      }
+      publishedProducers.delete(producerId);
+      options.socket.emit('clientmessage', {
+        action: 'close_producer',
+        producer_id: producerId,
+      });
+    },
+    async republishTrack(kind, track) {
+      return plane.publishTrack(kind, track);
     },
     async attachRemote(producerId, kind) {
       if (

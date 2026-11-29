@@ -40,6 +40,7 @@ import {
   awaitJoinAck,
   createMediaPlane,
   joinAckChannel as signalJoinAckChannel,
+  type MediaPlane,
 } from '@/lib/rtc/media-negotiation';
 import {
   connectSignaling,
@@ -743,6 +744,9 @@ export function CallScreen({
 
   const socketRef = useRef<SignalingSocket | null>(null);
   const deviceRef = useRef<RtcDevice | null>(null);
+  // TKT-207an: the in-call toggles close/republish through this real plane;
+  // the transport-wide close stays owned by teardown only.
+  const mediaRef = useRef<MediaPlane | null>(null);
   const transportsRef = useRef<RtcTransport[]>([]);
   const sessionRef = useRef<EphemeralSession | null>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
@@ -852,6 +856,7 @@ export function CallScreen({
         // Best-effort teardown.
       }
     }
+    mediaRef.current = null;
     const session = sessionRef.current;
     sessionRef.current = null;
     if (session !== null && !session.disposed) {
@@ -1151,6 +1156,7 @@ export function CallScreen({
           mediaStreamFactory: makeStream,
         });
         deviceRef.current = media.device;
+        mediaRef.current = media;
         // TKT-207aj: publish the lobby's REAL tracks as soon as the verified
         // Join ack has built the media plane. A first joiner cannot wait for
         // a carrier Signal never emits for an empty producer set, so this
@@ -1654,7 +1660,27 @@ export function CallScreen({
    * tracks; the tile/control state mirrors the track, never the reverse.
    * No track (or a lobby surface) is an intentional no-op — a camera that
    * was never granted cannot be switched on by a click.
+   *
+   * TKT-207an D2a/D2b: the SAME toggle also broadcasts producer presence —
+   * close the real producer on off, republish it on on. The local bit is kept
+   * for immediate local responsiveness; the carrier is the only remote cue.
    */
+  const broadcastProducer = useCallback(
+    (kind: 'audio' | 'video', enabled: boolean, track: MediaStreamTrack) => {
+      const media = mediaRef.current;
+      if (media === null) return;
+      if (enabled) {
+        void media.republishTrack(kind, track).catch(() => {
+          console.error('[session media] republish unavailable');
+        });
+      } else {
+        void media.closeProducer(kind).catch(() => {
+          console.error('[session media] producer close unavailable');
+        });
+      }
+    },
+    [],
+  );
   const toggleMute = useCallback((): void => {
     if (phaseRef.current !== 'in-call' && phaseRef.current !== 'reconnecting')
       return;
@@ -1665,7 +1691,8 @@ export function CallScreen({
     const enabled = !audio.enabled;
     audio.enabled = enabled;
     setMuted(!enabled);
-  }, []);
+    broadcastProducer('audio', enabled, audio);
+  }, [broadcastProducer]);
   const toggleCamera = useCallback((): void => {
     if (phaseRef.current !== 'in-call' && phaseRef.current !== 'reconnecting')
       return;
@@ -1676,7 +1703,8 @@ export function CallScreen({
     const enabled = !video.enabled;
     video.enabled = enabled;
     setCameraOff(!enabled);
-  }, []);
+    broadcastProducer('video', enabled, video);
+  }, [broadcastProducer]);
 
   /* Keyboard shortcuts (M/V/S/C/L/?) — inert inside editable fields. */
   const actionsRef = useRef({
