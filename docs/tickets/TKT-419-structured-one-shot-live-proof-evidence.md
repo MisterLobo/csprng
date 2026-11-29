@@ -116,6 +116,7 @@ Interface boundaries: the run consumes the web UI and the DevTools MCP (`take_sc
 | 2026-11-29 | Pass-2 fix B1: re-key AC7 from the generic `one-shot` literal to the future-run execution marker `TKT-419 one-shot run executed` | At HEAD `$(date +%F)` is `2026-11-29`; executing the pass-1 bar found `one-shot` 7 times and zero `mid-run correction` matches in `docs/sessions/2026-11-29.md`, so it returned exit 0 / `OK` before any run, and its prose claim ("contains the literal twice", "excluded by design") was false of the tree. The marker is absent from every session file (`grep -Frq 'TKT-419 one-shot run executed' docs/sessions/` exit 1), so the re-keyed bar exits 1 at cut time and can only go green when the run writes that marker into its own dated session file; the negative mid-run-correction probe stays scoped to that same file. | Leaving the pass-1 bar — rejected, it is vacuous-green; deleting or reordering landed decision rows — rejected, append-only; adding a parallel AC while leaving AC7 green by construction — rejected, AC7 is the R6 close bar; changing the date source — rejected, the run's own dated session file is the record the Goal names. |
 | 2026-11-29 | Pass-2 fixes B2/B3: waive superseded AC13/AC14 inline and by `## AC waivers` rows; clarify WebM supersession and the `--chrome-arg=` spelling | AC13/AC14 are retained landed history superseded by AC16/AC17 under R8, but unticked boxes on a future `done` ticket trip `gate-done-ac-ticked.mjs` F1; that gate requires BOTH an inline uppercase token and a 4-column waiver row, so both halves were added without ticking either box. The per-stage file list still named `recording.mp4` and the no-media bullet cited upstream `--chromeArg`, reading as live pins after R8 and against the working `opencode.json` entry; additive notes resolve both without rewriting landed bytes. | Ticking AC13/AC14 — rejected, their MP4 bars are superseded and must not be claimed met; rewriting their lines — rejected, append-only; a waiver row without the inline token or vice versa — rejected, the gate refuses a half-waiver; rewriting the landed R2b or `--chromeArg` text — rejected, append-only. |
 | 2026-11-29 | Pass-2 landing record: the fix set was swept into `debde47c3` under `Refs: TKT-420` by a concurrent lane; re-anchored here without rewriting history | The fix lane staged this file by explicit pathspec, but its own commit was aborted by a lint-staged backup failure; before a retry, a concurrent TKT-420 commit swept the staged ticket into a two-root commit (`docs/local-k8s-setup-and-deploy.md` plus this ticket). Rewriting, amending or reverting that commit is forbidden, so its landed bytes stand and this append-only row records the misattribution: the code-review footer precondition reads every file in scope as committed under this ticket's own `Refs:`. Both required gates were re-run green on the final content; `Status` stays `draft` and no AC is ticked. | Amending or resetting `debde47c3` — rejected, no history rewrite and the commit is not ours; `git revert` — rejected, it would delete the landed pass-2 fixes; leaving the sweep unrecorded — rejected, the footer is the attribution record; pushing — forbidden. |
+| 2026-11-29 | Pass-3 lifecycle fix: align the `## Risks / open questions` heading with TEMPLATE.md:472 | Lifecycle pass 3 found the heading at line 285 read `## Risks / follow-ups`, diverging from the canonical `docs/tickets/TEMPLATE.md:472` heading `## Risks / open questions`; the single heading line was changed and the three bullets beneath it left byte-identical. No other heading in this ticket was renamed, and TKT-418's variant is untouched history. | Leaving the non-canonical heading — rejected, it fails the template's exact-heading requirement; renaming the bullets or any other heading — rejected, the fix is the heading line only; touching TKT-418's heading — rejected, it is another ticket's landed history; rewriting existing decision rows — rejected, append-only. |
 
 ## Acceptance criteria
 
@@ -263,6 +264,26 @@ node scripts/gate-doc-integrity.mjs --quiet    -> exit 0; REGRESSION=0, HISTORIC
 R-id trace over AC lines -> R1 R2 R2a R2b R2c R3 R4 R5 R6 R7 R7a R8 all COVERED
 ```
 
+### Pass-3 fix (2026-11-29)
+
+Lifecycle pass 3 found one blocker: the heading at original line 285 read `## Risks / follow-ups`, while `docs/tickets/TEMPLATE.md:472` requires exactly `## Risks / open questions`. Exact change, heading line only:
+
+```
+before: ## Risks / follow-ups
+after:  ## Risks / open questions
+```
+
+The three bullets beneath stayed byte-identical; no other heading in this ticket was renamed and TKT-418's variant was not touched. The appended decision row and this note shifted the heading from line 285 to line 306. `Status` stays `draft`, all 17 ACs stay unticked, and no Audit grade was filed.
+
+```
+grep -n '^## Risks' docs/tickets/TKT-419-structured-one-shot-live-proof-evidence.md
+  -> 306:## Risks / open questions   (only match)
+node scripts/gate-ticket-required-sections.mjs
+  -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=0; VERDICT: PASS
+node scripts/gate-doc-integrity.mjs --quiet
+  -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS
+```
+
 ## Audit
 
 Protocol ticket at `draft`; no code review or close verdict filed yet. The owner lane will file an `## Audit` row with the QA-stage grade and SHAs at close.
@@ -282,7 +303,7 @@ Protocol ticket at `draft`; no code review or close verdict filed yet. The owner
 | opencode.json | <YYYY-MM-DD> | <short SHA> |
 | docs/sessions/<run-date>.md | <YYYY-MM-DD> | <short SHA> |
 
-## Risks / follow-ups
+## Risks / open questions
 
 - The binary-evidence exception is narrow; any other use of `screenshots/evidence/` for non-proof binaries needs a new ruling.
 - Large PNGs increase repo size; stage bundles should stay limited to decision-bearing frames (before/after per stage, not video dumps).
