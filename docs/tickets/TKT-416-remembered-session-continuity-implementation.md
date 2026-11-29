@@ -114,6 +114,8 @@ Handoff (2026-11-29, TKT-416d close): last child closed — all four composed-ev
 
 Handoff (2026-11-29, TKT-416e close): fifth and final child of the reopened family closes — all FIVE composed-evidence lines now exist (416a/416b/416c/416d/416e). Close evidence: `- Evidence: COMPOSED_416E_OK dc04dbd9` pasted in TKT-416e `## Verification`, implementation `dc04dbd9fbd268f7391d15f9b9f4a94761df5de4`, fold `8df9f4d6ad31d726d95471253820cbc59b3d8f62`, close commit: this commit; 12/12 ACs ticked, grade-A code review in `## Audit`. Parent AC6 (five-line loop) and AC7 (five-status loop) are now checkable; parent re-close is owned by the lead under the user's conversion ruling (children-closed never auto-closes).
 
+Handoff (2026-11-29, TKT-416f close): sixth and final child of the reopened family closes — all SIX composed-evidence lines now exist (416a/416b/416c/416d/416e/416f). Close evidence: `- Evidence: COMPOSED_416F_OK c1211620` pasted in TKT-416f `## Verification`, Core implementation `c12116202f8981e9aa66eaa173e14ba4ad650588`, this close commit; 13/13 ACs ticked, grade-A code review in `## Audit`. Parent AC6 (six-line loop) and AC7 (six-status loop) are now checkable; parent re-close is owned by the lead under the user's conversion ruling (children-closed never auto-closes).
+
 ## R1–R9 ↔ D1–D9 traceability
 
 | Requirement | ADR decision | Owning child | Child surface / AC |
