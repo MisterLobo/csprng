@@ -101,6 +101,7 @@ Interface boundaries consumed by this report (no implementation here):
 | 2026-11-29 | Disprove the "same-UTC-date window yields zero slots" claim | `schedule.ParseTimeWindow` uses `time.Parse(RFC3339)` which preserves the `+08:00` offset; `calendarDateUTC` (`availability/validation.go:371`) takes the date in the value's own zone, so start→`2026-11-29`, end→`2026-11-30`, and the `!endDay.After(startDay)` guard at `slots.go:33-36` does not fire | Subagent's UTC-collapse hypothesis — rejected by the actual parse path and the captured request body |
 | 2026-11-29 | Correct the "live provider has no graph vertex" reading | The first Cypher probe matched AGE's internal `v.id`, not the `provider_id` property; a corrected probe returns exactly one vertex for the live provider. Its edge count is zero | "No graph node" — rejected as a query mistake, not a data defect; recorded the zero-edge observation instead |
 | 2026-11-29 | Use a direct conference room as the discovery workaround | Both `/conference/[roomId]` and `/session/[roomId]` mint join tickets from the durable cookie, so discovery need not be involved | Re-running discovery — already proven empty three times; modifying the DB to force a result — forbidden by R4 and venue discipline |
+| 2026-11-29 | Record the wizard's verbatim user-visible error by addition | The report pinned the HTTP cause (`400 invalid_request` from `{token,maxAge}`) and the skipped `acceptInvite`, but did not quote the literal symptom the user saw: `Session could not be established.` That string is thrown by `establishServerSession` in the wizard and is the finding's user-facing half; a cause-only record lets the symptom disappear from triage. AC14 pins it now. | Adding it to AC9's text — rejected, append-only evidence history is preserved by a new bar; calling it a separate finding — rejected, it is the same defect's visible half, not a second cause. |
 
 ## Acceptance criteria
 
@@ -117,12 +118,14 @@ Interface boundaries consumed by this report (no implementation here):
 - [ ] **AC11 — booking read fails in the live venue (R1).** Pass bar: `curl -sS -o /dev/null -w '%{http_code}' http://localhost:3000/api/booking/bookings/q4-planning` → `401` without cookie; browser request with cookie → `502`. Observed 2026-11-29.
 - [ ] **AC12 — Next.js dynamic params warning (R1).** Pass bar: console on both conference tabs contains verbatim `A param property was accessed directly with \`params.roomId\`. \`params\` is a Promise and must be unwrapped with \`React.use()\`...`. Observed 2026-11-29.
 - [ ] **AC13 — report-only posture (R4).** Pass bar: this ticket's `Status` is `draft`, no child ticket was dispatched, and no production file is committed under its `Refs:` footer.
+- [ ] **AC14 — verbatim wizard error symptom (R1).** Pass bar: `grep -Fn "throw new Error('Session could not be established.')" apps/web/src/app/provider/join/provider-join-wizard-component.tsx` → exactly one match in the pre-fix source; the live run observed that exact text in the wizard after SubmitEvidence on 2026-11-29. This is the user-visible half of AC9's contract mismatch, not a separate cause.
 
 ## Risks / follow-ups
 
 - The eliminating pipeline stage (Stage 5 availability vs a later stage) is not pinned by a live per-stage survivor log; `buildSearchResponse` sets `candidates_out` from `len(result.Ranking.Ranked)` (`pipeline_wiring.go:517`), and Stage 7 `ranking.Rank` appends every survivor, which points to Stage 5 — but a live stage-count log does not exist. Recommend adding one in the search owner lane.
 - The live provider is one of only 5 providers with active blocks and 15 embeddings; a top-10 ANN result can contain none of those 5. Whether that is intended behavior or a ranking defect needs the search owner's ruling.
 - No ticket may close until the user confirms the two-peer live behavior; `TKT-207ao`, `TKT-207an`, and `TKT-207ap` remain open regardless of the code-level ACs already green.
+- The wizard error's fix is owned by `TKT-416c` (reopened by addition on the user's 2026-11-29 directive), not by this report-only ticket; AC9/AC14 stay as the evidence record of the symptom and cause.
 
 ## Verification
 
