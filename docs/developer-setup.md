@@ -2,6 +2,8 @@
 
 Guide for setting up a local development environment using k3d + Tilt.
 
+> For the current, canonical cluster setup and deploy procedure (Tilt modes, registry pin, PVC durability, OpenBao token handoff), see [Local k3d cluster setup and deploy](./local-k8s-setup-and-deploy.md).
+
 ## Prerequisites
 
 - Docker (with Buildx)
