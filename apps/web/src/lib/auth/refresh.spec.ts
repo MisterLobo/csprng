@@ -8,6 +8,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
+import { fetchProtectedSession } from './api';
 import {
   isExpiryUnauthorized,
   onProtectedResponse,
@@ -222,5 +223,102 @@ describe('expiry-only protected-request handling (TKT-416d)', () => {
     expect(JSON.stringify(refreshCalls())).not.toMatch(
       /step.?up|bypass|remember|fingerprint/i,
     );
+  });
+});
+
+/**
+ * AC12 — the PRODUCTION trigger, not just the seam. These cases drive the
+ * real `fetchProtectedSession` client over a fetch fake: the first
+ * `GET /api/auth/session` answers with the status/body under test, and the
+ * rotation's rehydration GET answers with a token-free session. No Gateway,
+ * Core, timer or browser storage is touched.
+ */
+describe('production expiry-401 trigger (TKT-416d AC12)', () => {
+  let seen: FetchCall[];
+  let firstSessionStatus: number;
+  let firstSessionBody: unknown;
+
+  beforeEach(() => {
+    seen = [];
+    firstSessionStatus = 401;
+    firstSessionBody = { code: 'access_token_expired' };
+    holder.fetch = jest.fn(
+      async (
+        input: RequestInfo | URL,
+        init?: RequestInit,
+      ): Promise<Response> => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        seen.push({ url, method });
+        if (url === '/api/auth/session' && method === 'GET') {
+          const reads = seen.filter(
+            (call) => call.url === '/api/auth/session' && call.method === 'GET',
+          ).length;
+          if (reads === 1) {
+            return jsonResponse(firstSessionBody, firstSessionStatus);
+          }
+          return jsonResponse(
+            { authenticated: true, subject: 'sub-1', roles: ['member'] },
+            200,
+          );
+        }
+        if (url === '/api/auth/refresh' && method === 'POST') {
+          return jsonResponse({ rotated: true }, 200);
+        }
+        if (url === '/api/auth/session' && method === 'DELETE') {
+          return jsonResponse({ cleared: true }, 200);
+        }
+        throw new Error(`unexpected fetch: ${method} ${url}`);
+      },
+    ) as unknown as typeof fetch;
+  });
+
+  function productionRefreshCalls(): FetchCall[] {
+    return seen.filter(
+      (call) => call.url === '/api/auth/refresh' && call.method === 'POST',
+    );
+  }
+
+  it('expiry_401_triggers_single_flight', async () => {
+    const session = await fetchProtectedSession();
+
+    // Exactly one BFF rotation for the expiry-caused 401; the retried
+    // session read is the rotation's rehydration GET, not a replay.
+    expect(productionRefreshCalls()).toHaveLength(1);
+    expect(session?.authenticated).toBe(true);
+    expect(session?.subject).toBe('sub-1');
+    expect(session?.roles).toEqual(['member']);
+    expect(JSON.stringify(session)).not.toContain('token');
+    expect(seen.filter((call) => call.url.includes('/api/v1/'))).toHaveLength(
+      0,
+    );
+  });
+
+  it('production_403_no_refresh', async () => {
+    firstSessionStatus = 403;
+
+    expect(await fetchProtectedSession()).toBeNull();
+    expect(productionRefreshCalls()).toHaveLength(0);
+  });
+
+  it('production_non_expiry_401_no_refresh', async () => {
+    firstSessionStatus = 401;
+    firstSessionBody = { code: 'validation_failed' };
+
+    expect(await fetchProtectedSession()).toBeNull();
+    expect(productionRefreshCalls()).toHaveLength(0);
+  });
+
+  it('no_direct_gateway_refresh_from_trigger', async () => {
+    await fetchProtectedSession();
+
+    // The rotation stayed on the same-origin BFF path: no Gateway origin,
+    // no `/api/v1/auth/refresh`, no direct credential call from the client.
+    expect(
+      seen.filter(
+        (call) => call.url.includes('/api/v1/') || call.url.includes('gateway'),
+      ),
+    ).toHaveLength(0);
+    expect(productionRefreshCalls()).toHaveLength(1);
   });
 });

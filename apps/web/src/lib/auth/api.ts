@@ -378,10 +378,68 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 }
 
 import { getCachedToken } from '@/lib/token-store';
+import {
+  onProtectedResponse,
+  type SessionView,
+} from '@/lib/auth/refresh-single-flight';
 
 /** Reusable bearer token accessor for authenticated calls. */
 function getBearerToken(): string | null {
   return getCachedToken();
+}
+
+/**
+ * TKT-416d / ADR-017b D9 — the production trigger for a protected 401.
+ *
+ * `GET /api/auth/session` is the ONLY carrier of the BFF's
+ * `code: 'access_token_expired'` discriminator; the Gateway collapses
+ * expiry into a generic 401. This read hands the status and body to
+ * `onProtectedResponse` ONLY when the BFF answered with a failing status,
+ * so a 403, a validation denial and any non-expiry 401 keep their original
+ * outcome and start no rotation.
+ *
+ * The rotation itself stays on the BFF path (`/api/auth/refresh` → Gateway
+ * → Core) and rehydrates through one idempotent session GET — that read is
+ * the retry of the failed session read. No non-idempotent request is
+ * replayed, no token is read or stored here, and no lifetime is pinned.
+ */
+export async function fetchProtectedSession(): Promise<SessionView | null> {
+  let res: Response;
+  let body: unknown = null;
+  try {
+    res = await fetch('/api/auth/session', { method: 'GET' });
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) {
+    const outcome = await onProtectedResponse(res.status, body);
+    if (outcome === null || !outcome.rotated) return null;
+    // Rehydration already retried the session read and echoed only
+    // authenticated/subject/roles — no token and no expiry field.
+    return outcome.session;
+  }
+
+  const data = body as {
+    authenticated?: unknown;
+    subject?: unknown;
+    roles?: unknown;
+  } | null;
+  if (data?.authenticated !== true) return null;
+  return {
+    authenticated: true,
+    subject: typeof data.subject === 'string' ? data.subject : '',
+    roles: Array.isArray(data.roles)
+      ? (data.roles as unknown[]).filter(
+          (role): role is string => typeof role === 'string',
+        )
+      : [],
+  };
 }
 
 export const authApi = {

@@ -2,7 +2,11 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
-import { authApi } from '@/lib/auth/api';
+import {
+  authApi,
+  fetchProtectedSession,
+  JourneyApiError,
+} from '@/lib/auth/api';
 import { getCachedToken, setCachedToken } from '@/lib/token-store';
 import { runPostJoinCeremonyAndStore } from '@/lib/auth/post-join-ceremony';
 import WorkspaceSwitcher from '../../components/WorkspaceSwitcher';
@@ -46,44 +50,46 @@ export default function DashboardPage() {
     try {
       const token = getCachedToken();
       if (token) {
-        const result = await authApi.authValidate(token);
+        try {
+          const result = await authApi.authValidate(token);
 
-        setUsername(result.subject);
-        setRoles(result.roles);
-        // The tenant id echoed by login (the JWT's tenant claim) — the
-        // ceremony's AAD/kid HINT only (authority is the claim itself,
-        // enforced server-side).
-        setTenantId(result.tenant_id);
-        setAuthenticated(true);
-        return;
+          setUsername(result.subject);
+          setRoles(result.roles);
+          // The tenant id echoed by login (the JWT's tenant claim) — the
+          // ceremony's AAD/kid HINT only (authority is the claim itself,
+          // enforced server-side).
+          setTenantId(result.tenant_id);
+          setAuthenticated(true);
+          return;
+        } catch (err) {
+          // TKT-416d: an access JWT can expire while its token is still
+          // cached. On a protected 401, rehydrate through the BFF session
+          // read — it triggers the single-flight rotation ONLY when the
+          // BFF's expiry discriminator is present. The failed validation
+          // is never replayed and no new token is written to the cache.
+          if (!(err instanceof JourneyApiError) || err.status !== 401)
+            throw err;
+          const session = await fetchProtectedSession();
+          if (session === null) throw err;
+          setUsername(session.subject);
+          setRoles(session.roles);
+          setAuthenticated(true);
+          return;
+        }
       }
 
       // Memory cache is empty (e.g. hard refresh wipes the TKT-070
       // in-memory token, and JS cannot read the HttpOnly cookie). Rehydrate
-      // server-side via GET /api/auth/session, which reads the cookie and
-      // returns session state WITHOUT exposing the token (TKT-115).
-      const res = await fetch('/api/auth/session', { method: 'GET' });
-      if (!res.ok) {
+      // through the BFF session read, which triggers the expiry-only
+      // rotation and echoes no token (TKT-115 / TKT-416d).
+      const session = await fetchProtectedSession();
+      if (session === null) {
         setAuthenticated(false);
         setError('Session expired or invalid. Please sign in again.');
         return;
       }
-      const session = (await res.json()) as {
-        authenticated?: unknown;
-        subject?: unknown;
-        roles?: unknown;
-      };
-      if (session?.authenticated !== true) {
-        setAuthenticated(false);
-        setError('Session expired or invalid. Please sign in again.');
-        return;
-      }
-      setUsername(typeof session.subject === 'string' ? session.subject : null);
-      setRoles(
-        Array.isArray(session.roles)
-          ? session.roles.filter((r): r is string => typeof r === 'string')
-          : [],
-      );
+      setUsername(session.subject);
+      setRoles(session.roles);
       setAuthenticated(true);
     } catch {
       setAuthenticated(false);
