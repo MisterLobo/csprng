@@ -79,20 +79,36 @@ interface Track {
   readonly id: string;
   readonly kind: 'audio' | 'video';
   enabled: boolean;
+  readyState: 'live' | 'ended';
   stop(): void;
 }
 
-function makeTrack(id: string, kind: 'audio' | 'video'): Track {
-  return { id, kind, enabled: true, stop: () => undefined };
+function makeTrack(
+  id: string,
+  kind: 'audio' | 'video',
+  // Only the LOCAL tracks model the shared track a producer close can end.
+  // Remote tracks are stopped by the tile's drop path (AC4/AC9 restore them).
+  endsOnStop = false,
+): Track {
+  const track: Track = {
+    id,
+    kind,
+    enabled: true,
+    readyState: 'live',
+    stop: () => {
+      if (endsOnStop) track.readyState = 'ended';
+    },
+  };
+  return track;
 }
 
 /** The exact objects the consume seam hands back — identity is asserted. */
 const ALICE_REMOTE_TRACK = makeTrack('alice-remote-video', 'video');
 const ALICE_REMOTE_AUDIO_TRACK = makeTrack('alice-remote-audio', 'audio');
 const BOB_REMOTE_TRACK = makeTrack('bob-remote-video', 'video');
-const ALICE_LOCAL_TRACK = makeTrack('alice-local-video', 'video');
-const ALICE_LOCAL_AUDIO_TRACK = makeTrack('alice-local-audio', 'audio');
-const BOB_LOCAL_TRACK = makeTrack('bob-local-video', 'video');
+const ALICE_LOCAL_TRACK = makeTrack('alice-local-video', 'video', true);
+const ALICE_LOCAL_AUDIO_TRACK = makeTrack('alice-local-audio', 'audio', true);
+const BOB_LOCAL_TRACK = makeTrack('bob-local-video', 'video', true);
 
 function fakeStream(track: Track): MediaStream {
   return { getTracks: () => [track] } as unknown as MediaStream;
@@ -114,6 +130,7 @@ type Owner = 'alice' | 'bob';
 class FakeNativeTransport implements MediaTransportLike {
   closed = false;
   private readonly handlers = new Map<string, NativeMediaHandler>();
+  private readonly producedCounts = new Map<string, number>();
 
   constructor(
     readonly id: string,
@@ -138,12 +155,19 @@ class FakeNativeTransport implements MediaTransportLike {
   async produce({
     kind,
     track,
+    stopTracks,
   }: NativeProduceParams): Promise<NativeTrackHandle> {
     const handler = this.handlers.get('produce');
     if (handler === undefined) throw new Error('no native produce listener');
+    const real = track as unknown as Track;
+    // Faithful mediasoup-client 3.x: a Producer cannot be created from an
+    // ended track — the real library rejects with InvalidStateError.
+    if (real.readyState === 'ended')
+      throw new Error('InvalidStateError: track ended');
     // Distinct opaque ids per kind: the retained-handle map is keyed by id,
-    // so audio and video must not collide in the mic toggle case.
-    const id =
+    // so audio and video must not collide in the mic toggle case. A republish
+    // gets a NEW id, as a fresh server grant would.
+    const base =
       this.owner === 'alice'
         ? kind === 'audio'
           ? PRODUCER_ALICE_AUDIO
@@ -151,15 +175,22 @@ class FakeNativeTransport implements MediaTransportLike {
         : kind === 'audio'
           ? PRODUCER_BOB_AUDIO
           : PRODUCER_BOB;
+    const count = (this.producedCounts.get(kind) ?? 0) + 1;
+    this.producedCounts.set(kind, count);
+    const id = count === 1 ? base : `${base}-r${count}`;
     await new Promise<void>((resolve, reject) => {
       handler({ kind, rtpParameters: { track } }, () => resolve(), reject);
     });
+    nativeProduced.push({ owner: this.owner, kind, id, stopTracks });
     return {
       id,
       kind,
       track: track as unknown as MediaStreamTrack,
       close: () => {
         producerCloses.push({ owner: this.owner, id });
+        // Faithful mediasoup-client: Producer.close() stops the shared track
+        // unless it was published with stopTracks:false.
+        if (stopTracks !== false) real.stop();
       },
     };
   }
@@ -398,6 +429,13 @@ let nativeConsumeCalls: { owner: Owner; params: NativeConsumeParams }[] = [];
 let nativeTransports: FakeNativeTransport[] = [];
 /** TKT-207an: per-producer close calls recorded by the retained handle. */
 let producerCloses: { owner: Owner; id: string }[] = [];
+/** TKT-207an AC11: native produce calls, ids and stopTracks flags, in order. */
+let nativeProduced: {
+  owner: Owner;
+  kind: string;
+  id: string;
+  stopTracks?: boolean;
+}[] = [];
 let malformedConsumeAck = false;
 /** Per-producer remote tracks injected by the reopen fixtures. */
 let remoteTrackByProducer = new Map<string, Track>();
@@ -457,6 +495,7 @@ beforeEach(() => {
   nativeConsumeCalls = [];
   nativeTransports = [];
   producerCloses = [];
+  nativeProduced = [];
   malformedConsumeAck = false;
   remoteTrackByProducer = new Map();
   previewStreamFactory = null;
@@ -479,6 +518,10 @@ beforeEach(() => {
   ALICE_LOCAL_TRACK.enabled = true;
   ALICE_LOCAL_AUDIO_TRACK.enabled = true;
   BOB_LOCAL_TRACK.enabled = true;
+  // Teardown stops the shared tracks; every case starts with live ones.
+  ALICE_LOCAL_TRACK.readyState = 'live';
+  ALICE_LOCAL_AUDIO_TRACK.readyState = 'live';
+  BOB_LOCAL_TRACK.readyState = 'live';
   acquirerOwner = 'alice';
   Object.defineProperty(navigator, 'mediaDevices', {
     configurable: true,
@@ -1244,4 +1287,181 @@ it('the same remote tile shows the mute dot on audio-descriptor absence and rega
   ).toBe(originalTile);
 
   process.stdout.write('    MIC_TOGGLE_MUTE_ECHO=1\n');
+});
+
+it('a camera toggle keeps the shared real track alive across producer close and republishes it with a new id (CAMERA_TOGGLE_SHARED_TRACK_SURVIVES_CLOSE)', async () => {
+  uuidCounter = 1;
+  remoteTrackByProducer.set(PRODUCER_ALICE_AUDIO, ALICE_REMOTE_AUDIO_TRACK);
+  remoteTrackByProducer.set(PRODUCER_ALICE, ALICE_REMOTE_TRACK);
+  const aliceSocket = new FakeSocket('alice');
+  const bobSocket = new FakeSocket('bob');
+  const alice = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview
+      deps={makeWorld('alice', aliceSocket)}
+    />,
+  );
+  fireEvent.click(
+    within(alice.container).getByRole('button', { name: 'Join' }),
+  );
+  await waitFor(() => {
+    expect(
+      within(alice.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').length).toBeGreaterThan(0);
+  });
+  const bob = render(
+    <CallScreen roomId={ROOM_ID} preview deps={makeWorld('bob', bobSocket)} />,
+  );
+  fireEvent.click(within(bob.container).getByRole('button', { name: 'Join' }));
+  await waitFor(() => {
+    expect(
+      within(bob.container).getByText(`router_id: ${ROUTER_ID}`),
+    ).toBeTruthy();
+  });
+  await waitFor(() => {
+    // Both CallScreens join: Alice (camera toggler) and Bob (observer).
+    expect(
+      seenLogs.filter((args) => args[0] === 'CALLSCREEN_JOIN_WIRED').length,
+    ).toBeGreaterThanOrEqual(2);
+  });
+
+  actReceive(bobSocket, 'room:peers', {
+    room_id: ROOM_ID,
+    peers: [{ alias: ALICE_ALIAS }],
+  });
+  const audioDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE_AUDIO,
+    kind: 'audio',
+  };
+  const videoDescriptor = {
+    alias: ALICE_ALIAS,
+    producer_id: PRODUCER_ALICE,
+    kind: 'video',
+  };
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor, videoDescriptor],
+  });
+  await waitFor(() => {
+    const tile = tileStream(bob.container, ALICE_ALIAS);
+    expect(tile.video).not.toBeNull();
+    expect(
+      (tile.srcObject as { getTracks(): Track[] } | undefined)?.getTracks(),
+    ).toContain(ALICE_REMOTE_TRACK);
+  });
+  const originalTile = bob.container.querySelector(
+    `[data-participant-id="${ALICE_ALIAS}"]`,
+  );
+  expect(originalTile).not.toBeNull();
+
+  const controls = within(alice.container).getByRole('toolbar', {
+    name: 'Call controls',
+  });
+  const camera = within(controls).getByRole('button', { name: 'Camera' });
+  expect(camera.getAttribute('aria-pressed')).toBe('true');
+
+  // Camera-off: the real track is disabled locally but NOT ended by the
+  // producer close — a faithful mediasoup fake would end it by default.
+  fireEvent.click(camera);
+  await waitFor(() => {
+    expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  });
+  expect(aliceSocket.actions('close_producer')[0]?.producer_id).toBe(
+    PRODUCER_ALICE,
+  );
+  expect(producerCloses).toEqual([{ owner: 'alice', id: PRODUCER_ALICE }]);
+  expect(ALICE_LOCAL_TRACK.enabled).toBe(false);
+  expect(ALICE_LOCAL_TRACK.readyState).toBe('live');
+  const localOff = alice.container.querySelector(
+    '[data-participant-id="local"]',
+  );
+  expect(localOff?.querySelector('[role="img"]')).not.toBeNull();
+  expect(localOff?.querySelector('video')).toBeNull();
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+
+  // The authoritative removal snapshot drops that alias's video descriptor.
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [audioDescriptor],
+  });
+  await waitFor(() => {
+    const tile = bob.container.querySelector(
+      `[data-participant-id="${ALICE_ALIAS}"]`,
+    );
+    expect(tile?.querySelector('video')).toBeNull();
+    expect(tile?.querySelector('[role="img"]')).not.toBeNull();
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  // Camera-on: republish the SAME live track under a NEW producer id.
+  const before = aliceSocket.actions('produce').length;
+  fireEvent.click(camera);
+  await waitFor(() => {
+    expect(aliceSocket.actions('produce').length).toBe(before + 1);
+  });
+  const aliceVideoProduces = nativeProduced.filter(
+    (entry) => entry.owner === 'alice' && entry.kind === 'video',
+  );
+  expect(aliceVideoProduces).toHaveLength(2);
+  expect(aliceVideoProduces.every((entry) => entry.stopTracks === false)).toBe(
+    true,
+  );
+  expect(aliceVideoProduces[0]?.id).toBe(PRODUCER_ALICE);
+  const republishedId = aliceVideoProduces[1]?.id;
+  expect(republishedId).toBeDefined();
+  expect(republishedId).not.toBe(PRODUCER_ALICE);
+  const republished = aliceSocket.actions('produce').at(-1);
+  expect(republished?.kind).toBe('video');
+  expect(
+    (republished?.rtp_parameters as { track?: unknown } | undefined)?.track,
+  ).toBe(ALICE_LOCAL_TRACK);
+  // No second close: only the off toggle removed a producer.
+  expect(aliceSocket.actions('close_producer')).toHaveLength(1);
+  expect(producerCloses).toHaveLength(1);
+  expect(ALICE_LOCAL_TRACK.enabled).toBe(true);
+  expect(ALICE_LOCAL_TRACK.readyState).toBe('live');
+  expect(camera.getAttribute('aria-pressed')).toBe('true');
+  expect(nativeTransports.some((transport) => transport.closed)).toBe(false);
+  await waitFor(() => {
+    const local = tileStream(alice.container, 'local');
+    expect(local.video).not.toBeNull();
+    expect(
+      (local.srcObject as { getTracks(): Track[] } | undefined)?.getTracks(),
+    ).toContain(ALICE_LOCAL_TRACK);
+  });
+
+  // A later FULL snapshot re-adds the republished video to the SAME tile.
+  remoteTrackByProducer.set(republishedId as string, ALICE_REMOTE_TRACK);
+  actReceive(bobSocket, 'room:producers', {
+    room_id: ROOM_ID,
+    producers: [
+      audioDescriptor,
+      { ...videoDescriptor, producer_id: republishedId },
+    ],
+  });
+  await waitFor(() => {
+    const tile = tileStream(bob.container, ALICE_ALIAS);
+    expect(tile.video).not.toBeNull();
+    expect(
+      (tile.srcObject as { getTracks(): Track[] } | undefined)?.getTracks(),
+    ).toContain(ALICE_REMOTE_TRACK);
+  });
+  expect(
+    bob.container.querySelector(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toBe(originalTile);
+  expect(
+    bob.container.querySelectorAll(`[data-participant-id="${ALICE_ALIAS}"]`),
+  ).toHaveLength(1);
+
+  process.stdout.write('    CAMERA_TOGGLE_TRACK_SURVIVES=1\n');
 });

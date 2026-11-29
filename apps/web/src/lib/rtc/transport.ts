@@ -127,6 +127,12 @@ export interface NativeTrackHandle {
 export interface NativeProduceParams {
   readonly kind: string;
   readonly track: MediaStreamTrack;
+  /**
+   * mediasoup-client's `stopTracks` (default `true`). `false` keeps the real
+   * acquired track alive across `Producer.close()` so a toggle can republish
+   * the very same track instead of an ended one.
+   */
+  readonly stopTracks?: boolean;
 }
 export interface NativeConsumeParams {
   readonly id: string;

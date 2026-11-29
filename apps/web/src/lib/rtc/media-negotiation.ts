@@ -608,7 +608,11 @@ export async function createMediaPlane(
         (kind !== 'audio' && kind !== 'video')
       )
         throw new Error('rtc: native produce unavailable');
-      const produced = await sendNative.produce({ kind, track });
+      const produced = await sendNative.produce({
+        kind,
+        track,
+        stopTracks: false,
+      });
       if (typeof produced.id !== 'string' || produced.id.length === 0)
         throw new Error(MEDIA_ACK_REFUSED);
       publishedProducers.set(produced.id, { kind, handle: produced });
