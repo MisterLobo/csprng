@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import styles from './VideoTile.module.css';
 
 /**
@@ -113,8 +113,14 @@ export default function VideoTile({
   // A live, enabled video track always wins — a stale `videoOff` must never
   // hide a real remote camera. `videoOff` is only a secondary override for
   // the LOCAL tile, and only when no live video track exists.
-  const localCameraOff = variant === 'local' && videoOff && !hasLiveVideo;
-  const showVideo = stream !== null && hasLiveVideo && !localCameraOff;
+  const localCameraOff = useMemo(
+    () => variant === 'local' && videoOff && !hasLiveVideo,
+    [variant, videoOff, hasLiveVideo],
+  );
+  const showVideo = useMemo(
+    () => stream !== null && hasLiveVideo && !localCameraOff,
+    [stream, hasLiveVideo, localCameraOff],
+  );
 
   // One line per render decision, keyed on the decision inputs so a single
   // rejoin does not repeat identical lines on unrelated rerenders.
