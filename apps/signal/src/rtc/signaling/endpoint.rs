@@ -265,7 +265,15 @@ pub enum ClientMessage {
         producer_id: ProducerId,
         rtp_capabilities: RtpCapabilities,
     },
+    /// Remove one previously published producer mid-call. The id is opaque
+    /// and server-issued; ownership and the `(tenant, room)` scope are checked
+    /// against the registry, never taken from this payload.
+    CloseProducer { producer_id: ProducerId },
 }
+
+/// The class-name-only refusal for a `close_producer` request. No producer id,
+/// peer id, tenant, room or payload is carried in this text or its log line.
+const PRODUCER_REMOVAL_REFUSED: &str = "producer-removal-refused";
 
 /// A transport's peer-visible parameters, as returned on `join`.
 ///
@@ -1084,6 +1092,20 @@ pub async fn handle_client_message(
     handle_client_message_for_peer(state, tenant_id, room_id, None, None, message).await
 }
 
+/// The single refusal shape for `close_producer`: a class name only, under a
+/// class-token log site with no id, peer, tenant or room value at any level.
+fn producer_removal_refused(debug_enabled: bool) -> ServerMessage {
+    live_session_stage("WS_CLIENTMESSAGE_CLOSE_PRODUCER_FAILED", debug_enabled);
+    debug_cause(
+        "ws_clientmessage_close_producer",
+        &PRODUCER_REMOVAL_REFUSED,
+        debug_enabled,
+    );
+    ServerMessage::Error {
+        error: PRODUCER_REMOVAL_REFUSED.to_owned(),
+    }
+}
+
 /// The socket path of the same dispatcher. The owner peer id comes from the
 /// validated socket extension, and a successful Produce emits the full
 /// snapshot through the production discovery port.
@@ -1290,6 +1312,62 @@ pub async fn handle_client_message_for_peer(
                     error: e.to_string(),
                 },
             }
+        }
+        ClientMessage::CloseProducer { producer_id } => {
+            // Fail closed: a direct media-plane caller has no validated socket
+            // identity, so it cannot remove a producer it cannot be shown to
+            // own. The client supplies only the opaque id.
+            let Some(peer) = peer_id else {
+                return producer_removal_refused(debug_enabled);
+            };
+
+            // The registry triple is the only authority. Both lookups are
+            // server-side: tenant and room come from the socket's validated
+            // context, and the owner is the peer recorded at Produce time.
+            let in_scope = state
+                .producers
+                .tenant_room_of(&producer_id)
+                .is_some_and(|(tenant, room)| tenant == tenant_id && room == room_id);
+            let owned = state
+                .producers
+                .production_of(&producer_id)
+                .is_some_and(|(owner, _kind)| owner.as_deref() == Some(peer));
+            if !in_scope || !owned {
+                return producer_removal_refused(debug_enabled);
+            }
+
+            // `release_handle` is best effort: a metadata-only fixture record
+            // has no live worker handle to drop. `forget` is the atomic gate —
+            // a second removal of the same id finds no record and is refused
+            // (idempotency), with no mutation left behind and no emit.
+            state.producers.release_handle(&producer_id);
+            if !state.producers.forget(&producer_id) {
+                return producer_removal_refused(debug_enabled);
+            }
+
+            // The clearing snapshot is unconditional (ADR-022f D4b): a real
+            // removal emits a full authoritative snapshot even if it leaves
+            // the room empty. `on_removal_if_any` builds it with the existing
+            // `build_producer_snapshot` and emits to the tenant-scoped room
+            // name from `room_name(tenant_id, room_id)` through the threaded
+            // port, exactly as the leave/disconnect emitters do.
+            if let Some(discovery) = producer_discovery
+                && let Err(e) = crate::rtc::producer_discovery::on_removal_if_any(
+                    &[producer_id],
+                    tenant_id,
+                    room_id,
+                    &state.producers,
+                    &state.peer_transports.aliases,
+                    discovery,
+                )
+                .await
+            {
+                debug_cause("producers_removal_discovery", &e, debug_enabled);
+                tracing::warn!("room:producers removal emit refused");
+            }
+
+            live_session_stage("WS_CLIENTMESSAGE_CLOSE_PRODUCER", debug_enabled);
+            ServerMessage::Ack
         }
     }
 }

@@ -238,6 +238,11 @@ name = "rtc_presence_bridge"
 path = "tests/rtc_presence_bridge.rs"
 harness = false
 
+# TKT-207an: hermetic closed `close_producer` removal fixture (video + audio).
+[[test]]
+name = "rtc_midcall_producer_removal"
+path = "tests/rtc_midcall_producer_removal.rs"
+
 [build-dependencies]
 tonic-prost-build = "0.14"
 
