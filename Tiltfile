@@ -267,7 +267,7 @@ k8s_resource(
 def runtime_images():
     # gateway (NestJS) — live sync
     docker_build(
-        registry + '/csprng/gateway',
+        'csprng/gateway',
         context='.',
         dockerfile='infrastructure/dockerfiles/gateway.Dockerfile',
         target='production',
@@ -284,7 +284,7 @@ def runtime_images():
 
     # core (Go) — rebuild image on source change
     docker_build(
-        registry + '/csprng/core',
+        'csprng/core',
         context='.',
         dockerfile='infrastructure/dockerfiles/core.Dockerfile',
         target='development',
@@ -293,7 +293,7 @@ def runtime_images():
 
     # signal (Rust) — rebuild image on source change
     docker_build(
-        registry + '/csprng/signal',
+        'csprng/signal',
         context='.',
         dockerfile='infrastructure/dockerfiles/signal.Dockerfile',
         target='development',
@@ -306,7 +306,7 @@ def runtime_images():
 
     # ai (Python) — live sync
     docker_build(
-        registry + '/csprng/ai',
+        'csprng/ai',
         context='.',
         dockerfile='infrastructure/dockerfiles/ai.Dockerfile',
         target='production',
@@ -322,7 +322,7 @@ def runtime_images():
 
     # ops (.NET) — rebuild image on source change
     docker_build(
-        registry + '/csprng/ops',
+        'csprng/ops',
         context='.',
         dockerfile='infrastructure/dockerfiles/ops.Dockerfile',
         target='development',
