@@ -204,6 +204,26 @@ Recorded by `frontend-nextjs` for the BFF/client slice. Every bar below was exec
 
 Supporting gates at this slice: `npx tsc --noEmit -p apps/web/tsconfig.json` exit 0; scoped `npx eslint apps/web/src/app/api/auth/session/route.ts apps/web/src/app/api/auth/session/route.spec.ts apps/web/src/app/auth/login/page.tsx apps/web/src/app/auth/login/page.spec.tsx apps/web/src/lib/auth/api.ts` exit 0; both web specs pass on fetch fakes only (20 + 6 tests, no live Gateway or Core). An intermediate `tsc` run saw a transient type error in the foreign `apps/web/src/components/call/VideoTile.tsx` edit; the final verbatim run exits 0 after that foreign lane fixed its own file — no foreign byte was edited by this slice. `node scripts/gate-doc-integrity.mjs --quiet` exit 0 with `REGRESSION=0`; `node scripts/gate-session-stamp-order.mjs` and `node scripts/gate-session-stamp-future.mjs` exit 0. No numeric TTL, no token in JS storage, no `RefreshSession`, and no cookie-attribute change.
 
+### Server-level test (code-review E fix, 2026-11-29)
+
+Recorded by `backend-auth` for the REQUESTED-CHANGES grade-B finding on criterion E: the production path at `apps/core/internal/server/auth_grpc.go:292-315` (conditional `RefreshIssue != nil && claims.SessionID != ""` mint, proto field-7 population, mint-failure error-deny) had no test. One new hermetic file was added; no production code, config, ADR or 416a–416e byte was changed. All commands ran from `apps/core` with the 416e `testAuthService()` fixture, a pinned clock and a recorded fake row writer — no DSN, NATS, venue or live service.
+
+`go test ./internal/server/ -run 'TestExchangeAssertionEmitsRefreshCredentialField|TestExchangeAssertionWithoutRefreshCarrierKeepsFieldsOneToSix|TestExchangeAssertionRefreshIssueDeniesClosed' -count=1 -v` exit 0, exact lines:
+
+```
+--- PASS: TestExchangeAssertionEmitsRefreshCredentialField (0.00s)
+--- PASS: TestExchangeAssertionWithoutRefreshCarrierKeepsFieldsOneToSix (0.00s)
+--- PASS: TestExchangeAssertionRefreshIssueDeniesClosed (0.00s)
+    --- PASS: TestExchangeAssertionRefreshIssueDeniesClosed/nonpositive_refresh_ttl (0.00s)
+    --- PASS: TestExchangeAssertionRefreshIssueDeniesClosed/unpinned_refresh_audience (0.00s)
+```
+
+- `TestExchangeAssertionEmitsRefreshCredentialField` — fields 1–6 unchanged; field 7 `GetRefreshToken()` is non-empty and distinct from `GetToken()`, validates under `authz.RefreshExchangeValidate(svc.Validate)` / `csprng-refresh`, carries the access claims' `sid` with a nonempty fresh `jti`, a rotation family the access token does not carry, and `exp - iat == cfg.RefreshTokenTTL.Seconds()`; the access JWT fails at the refresh audience seam.
+- `TestExchangeAssertionWithoutRefreshCarrierKeepsFieldsOneToSix` — nil `RefreshIssue` keeps fields 1–6 and emits an empty field 7.
+- `TestExchangeAssertionRefreshIssueDeniesClosed` — both a nonpositive refresh TTL (config failure) and an unpinned refresh audience (mint/validation failure) deny with `nil` response, generic `invalid or expired token` body, and exactly one session-row upsert proving the access mint succeeded and the denial came from the refresh leg.
+
+`go test ./internal/server/ -run '<the three names>' -count=1` exit 0 (`ok github.com/csprng/core/internal/server`, no venue dependency); `go build ./...` exit 0; `go vet ./...` exit 0; `gofmt -l internal/server/auth_grpc_refresh_issue_test.go` empty; `go tool staticcheck -checks SA1019 ./internal/server/` exit 0. All 13 AC bars were re-run verbatim before this append and are re-run after the slice commits; all exit 0 with their pinned stdout. Re-QA (testing + static), team-lead code review (`A` floor), `## Audit` verdict and lead close remain owed; no AC box is ticked and `Status` stays `open` here.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -243,6 +263,7 @@ Supporting gates at this slice: `npx tsc --noEmit -p apps/web/tsconfig.json` exi
 | apps/core/internal/authz/mint.go (Core slice — named `DefaultAccessTTL` / `DefaultRefreshTTL` constants pinned by R10/AC13) | 2026-11-29 | c12116202 |
 | apps/core/internal/grpc/pb/csprng/auth/v1/auth.pb.go (Gateway slice — regenerated field-7 proto binding) | 2026-11-29 | 20afc39b7 |
 | apps/core/internal/server/auth_grpc.go (Gateway slice — optional Core `RefreshIssue` carrier populating field 7) | 2026-11-29 | 20afc39b7 |
+| apps/core/internal/server/auth_grpc_refresh_issue_test.go (code-review E fix — hermetic server-level field-7, nil-carrier and error-deny proof) | 2026-11-29 | <short SHA> |
 
 ## Risks / open questions
 
