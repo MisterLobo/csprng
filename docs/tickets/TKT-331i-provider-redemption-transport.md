@@ -267,3 +267,16 @@ The module doc (`records.rs:12-16`) discloses the single exception. Every other 
 | `apps/core/internal/server/jwt_tenant_interceptor.go` | `AcceptRedemption` joins the anonymous branch, NOT the JWT enforced set (Core half, committed) | 1e0801e4f2a0bd15c6eff66f0db6ea13bf365b02 |
 | `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` | NEW: `ProviderJoinWizardComponent` — wizard state as `useReducer` named state machine (intake -> token -> password -> profile -> availability) + pure stage sub-components `IntakeStage`/`TokenStage`/`PasswordStage`/`ProfileStage`/`AvailabilityStage`; ceremony, token capture/strip, inline JWT mint, accept, gating unchanged | (this refactor commit) |
 | `apps/web/src/app/provider/join/provider-join-wizard.tsx` | Thin re-export wrapper over the component (import surface for `page.tsx` + specs unchanged) | (this refactor commit) |
+
+## Evidence index
+
+TKT-419 one-shot run (2026-11-29); artifact root `screenshots/evidence/TKT-419/`, hashes in `screenshots/evidence/TKT-419/manifest.json`. Pointer index only — no AC box, Status or Audit row is changed here. S3a is BLOCKED, not a redemption claim.
+
+| Stage | Artifacts | What this ticket gains |
+| ----- | --------- | ---------------------- |
+| `s1-consumer-signup` | `screenshots/evidence/TKT-419/s1-consumer-signup/` — `notes.md`, `network.json`, `recording.webm`, `enroll-1/2.request.network-request`, `enroll-1/2.response.network-response`, `wrapped-keys-404.request.network-request`, `wrapped-keys-200.response.network-response` | **S1 duplicate/conflict context:** `notes.md` and `network.json` record OPAQUE enroll 200 ×2 and the wrapped-key 404 → 200 sequence; no duplicate-email 409 was captured in this run (that evidence is in TKT-418's earlier re-proof). |
+| `s1-provider-self-join` | `screenshots/evidence/TKT-419/s1-provider-self-join/` — `notes.md`, `network.json`, `recording.webm`, `session-post.request.network-request`, `login-1/2.request.network-request` | S1 provider identity/session POST: `notes.md` records profile/availability redirecting to `/provider/join`; no wizard `acceptInvite` or enroll submit was made in this stage. |
+| `s2-discovery-booking` | `screenshots/evidence/TKT-419/s2-discovery-booking/` — `notes.md`, `network.json`, `recording.webm`, `providers.response.network-response`, `ranked.request/response.network-*` | Context only: provider card matched to the preflight provider ID; no redemption claim. |
+| `s3a-stripe` | `screenshots/evidence/TKT-419/s3a-stripe/` — `notes.md`, `recording.webm`, `network.json`, `payment-context-404.response.network-response` | Context only: S3a BLOCKED at `/payment/context` 404. |
+| `s3b-simulate-payment` | `screenshots/evidence/TKT-419/s3b-simulate-payment/` — `notes.md`, `network.json`, `recording.webm`, `simulate.response.network-response` | Context only: booking confirmed; no redemption claim. |
+| `s4-join-leave-rejoin` | `screenshots/evidence/TKT-419/s4-join-leave-rejoin/` — `notes.md`, `network.json`, `recording.webm`, `provider-join-ticket.request.network-request`, `provider-join-ticket.response.network-response`, `dom.html` | Context only: join ticket uses the provider identity; no redemption claim. |

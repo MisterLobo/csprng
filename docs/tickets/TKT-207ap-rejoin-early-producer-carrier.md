@@ -536,3 +536,16 @@ No gate rows yet — this ticket is `draft`. Rows are filed here in gate order (
 - **Live-only conditions:** a second tab holding the physical camera, a genuinely no-device machine, and permission-denied states cannot be fully reproduced by the fake device seam; AC4 pins the honest-reporting contract on fakes, and any residual live-only gap is recorded as a named follow-up, never claimed green by a fabricated stream.
 - **Foreign dirty tree:** the shared working tree carries many other lanes' uncommitted edits (including Signal/Core/gateway files); the no-wire-change guard is therefore a commit-scoped census over this ticket's own `Refs: TKT-207ap` commits, never a working-tree diff (AC5). No foreign change is reverted or staged by this ticket.
 - **Open question:** whether the conference page needs the same uniform check is deferred to `frontend-lead` at review; the session page is the proof venue for this ticket, and the conference page is touched only if R3 cannot be proved there (Scope).
+
+## Evidence index
+
+TKT-419 one-shot run (2026-11-29); artifact root `screenshots/evidence/TKT-419/`, hashes in `screenshots/evidence/TKT-419/manifest.json`. Pointer index only — no AC box, Status or Audit row is changed here. S3a is BLOCKED, not a rejoin claim.
+
+| Stage | Artifacts | What this ticket gains |
+| ----- | --------- | ---------------------- |
+| `s1-consumer-signup` | `screenshots/evidence/TKT-419/s1-consumer-signup/` — `notes.md`, `network.json`, `recording.webm`, `before.png`/`after.png` + snapshots | Context only: consumer identity used in the S4 leave/rejoin sequence. |
+| `s1-provider-self-join` | `screenshots/evidence/TKT-419/s1-provider-self-join/` — `notes.md`, `network.json`, `recording.webm`, `session-post.request.network-request` | Context only: provider peer identity for the S4 rejoin. |
+| `s2-discovery-booking` | `screenshots/evidence/TKT-419/s2-discovery-booking/` — `notes.md`, `network.json`, `recording.webm`, `booking-create.request/response.network-*` | Context only: the booking that carries the S4 join path. |
+| `s3a-stripe` | `screenshots/evidence/TKT-419/s3a-stripe/` — `notes.md`, `recording.webm`, `network.json`, `payment-context-404.response.network-response` | Context only: S3a BLOCKED at `/payment/context` 404. |
+| `s3b-simulate-payment` | `screenshots/evidence/TKT-419/s3b-simulate-payment/` — `notes.md`, `network.json`, `recording.webm`, `simulate.response.network-response` | Context only: booking confirmed before the S4 join/rejoin. |
+| `s4-join-leave-rejoin` | `screenshots/evidence/TKT-419/s4-join-leave-rejoin/` — `notes.md`, `network.json`, `recording.webm`, `consumer-join-ticket.request.network-request`, `consumer-rejoin-ticket.request.network-request`, `consumer-rejoin-ticket.response.network-response`, `consumer-socket-poll.response.network-response`, `provider-join-ticket.request/response.network-*`, `dom.html`, `provider.dom.html`, `live-*.png` | **S4 rejoin (AC1/AC2):** `notes.md` records consumer End call then rejoin via `/bookings` → detail → Join with live local and remote tracks restored on both peers; the join/rejoin ticket and socket-poll bodies plus `recording.webm` carry the exchange evidence. |

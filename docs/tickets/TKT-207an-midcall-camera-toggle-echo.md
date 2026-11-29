@@ -295,3 +295,16 @@ f=apps/web/src/app/session/late-joiner-tile.spec.tsx; test -f "$f" || exit 1; gr
 - **Tile identity across remove/re-add.** The goal requires the *same* tile to switch to avatar and back. This relies on TKT-207ai's per-alias merged stream keyed by opaque alias; if a future change re-keys tiles by producer id, AC4 breaks. That seam is consumed byte-identically here and explicitly out of scope to edit.
 - **Foreign dirty tree.** At cut the shared tree carries many uncommitted files from other lanes (including the reopened TKT-207ai work). This slice touches only the two bookkeeping files at cut; the implementation lanes must stage by explicit pathspec and must not sweep or revert another lane's edits.
 - **ADR round cap.** The amendment has a hard 10-round review cap; if it does not reach dual ACCEPT, it is escalated to the user and this ticket stays `draft` with no dispatch. AC1's RED is a genuine user-owned dependency and is not eligible for the §2a "deliverable absent" override.
+
+## Evidence index
+
+TKT-419 one-shot run (2026-11-29); artifact root `screenshots/evidence/TKT-419/`, hashes in `screenshots/evidence/TKT-419/manifest.json`. Pointer index only — no AC box, Status or Audit row is changed here. S3a is BLOCKED, not a media claim.
+
+| Stage | Artifacts | What this ticket gains |
+| ----- | --------- | ---------------------- |
+| `s1-consumer-signup` | `screenshots/evidence/TKT-419/s1-consumer-signup/` — `notes.md`, `network.json`, `recording.webm`, `before.png`/`after.png` + snapshots | Context only: session established before S4; no mid-call toggle claim from this stage. |
+| `s1-provider-self-join` | `screenshots/evidence/TKT-419/s1-provider-self-join/` — `notes.md`, `network.json`, `recording.webm`, `session-post.request.network-request` | Context only: provider identity for the S4 peer; no toggle claim from this stage. |
+| `s2-discovery-booking` | `screenshots/evidence/TKT-419/s2-discovery-booking/` — `notes.md`, `network.json`, `recording.webm`, `booking-create.request/response.network-*` | Context only: the booking ID used by the S4 join path. |
+| `s3a-stripe` | `screenshots/evidence/TKT-419/s3a-stripe/` — `notes.md`, `recording.webm`, `network.json`, `payment-context-404.response.network-response` | Context only: S3a BLOCKED at `/payment/context` 404; no media claim. |
+| `s3b-simulate-payment` | `screenshots/evidence/TKT-419/s3b-simulate-payment/` — `notes.md`, `network.json`, `recording.webm`, `simulate.response.network-response` | Context only: confirmed-booking prerequisite for the S4 live session. |
+| `s4-join-leave-rejoin` | `screenshots/evidence/TKT-419/s4-join-leave-rejoin/` — `notes.md`, `network.json`, `recording.webm`, `dom.html`, `provider.dom.html`, `consumer-join-ticket.*`, `provider-join-ticket.*`, `consumer-socket-poll.response.network-response`, `live-*.png` | **S4 toggle echo (AC3/AC4/AC11):** `notes.md` records camera off removing the peer's remote tile and camera on restoring readyState=4 live tracks on both peers, plus symmetric mute echo; `dom.html`/`provider.dom.html` hold the local/remote `<video>` markup; `recording.webm` is the decisive camera toggle. |

@@ -268,3 +268,16 @@ bash -c 'test -f apps/web/src/app/provider/join/provider-join-wizard-component.t
 - **TLS transport auth (ADR-042).** No non-local deployment; the refresh route is exercised with local jest fakes only.
 - **Contract handoff to 416d.** `code: 'access_token_expired'` is the sole trigger discriminator; if 416c changes it, 416d's AC1 fails by construction. Both tickets carry the same pin.
 - **Dispatch.** Pre-flight is owed before any dev lane starts; this cut changes no status beyond `draft`.
+
+## Evidence index
+
+TKT-419 one-shot run (2026-11-29); artifact root `screenshots/evidence/TKT-419/`, hashes in `screenshots/evidence/TKT-419/manifest.json`. Pointer index only — no AC box, Status or Audit row is changed here. S3a is BLOCKED, not a session claim.
+
+| Stage | Artifacts | What this ticket gains |
+| ----- | --------- | ---------------------- |
+| `s1-consumer-signup` | `screenshots/evidence/TKT-419/s1-consumer-signup/` — `notes.md`, `network.json`, `recording.webm`, `session-post.request.network-request`, `session-post.response.network-response`, `session-get.response.network-response` | **S1 session POST (AC1–AC3):** `notes.md` records Remember me and `POST /api/auth/session` (reqid 41) → `{"stored":true}`; the request/response body files and `network.json` carry the verbatim exchange. |
+| `s1-provider-self-join` | `screenshots/evidence/TKT-419/s1-provider-self-join/` — `notes.md`, `network.json`, `recording.webm`, `session-post.request.network-request` | S1 session POST context (AC16 boundary): provider sign-in body; `notes.md` explicitly records that profile/availability redirected to `/provider/join` with no wizard submit, so no wizard `{token, remember:false}` proof is claimed here. |
+| `s2-discovery-booking` | `screenshots/evidence/TKT-419/s2-discovery-booking/` — `notes.md`, `network.json`, `recording.webm`, `booking-create.request/response.network-*` | Context only: session-bound booking; no cookie or refresh claim. |
+| `s3a-stripe` | `screenshots/evidence/TKT-419/s3a-stripe/` — `notes.md`, `recording.webm`, `network.json`, `payment-context-404.response.network-response` | Context only: S3a BLOCKED at `/payment/context` 404. |
+| `s3b-simulate-payment` | `screenshots/evidence/TKT-419/s3b-simulate-payment/` — `notes.md`, `network.json`, `recording.webm`, `simulate.response.network-response` | Context only: simulated payment; no cookie or refresh claim. |
+| `s4-join-leave-rejoin` | `screenshots/evidence/TKT-419/s4-join-leave-rejoin/` — `notes.md`, `network.json`, `recording.webm`, `consumer-join-ticket.request.network-request`, `provider-join-ticket.request.network-request` | Context only: join tickets minted from the established session; no refresh-route claim. |
