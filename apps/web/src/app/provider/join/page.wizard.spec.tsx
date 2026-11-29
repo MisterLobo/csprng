@@ -183,6 +183,7 @@ interface CapturedRequest {
 const mockCallOrder: string[] = [];
 const mockEnrollRequests: CapturedRequest[] = [];
 const mockLoginRequests: CapturedRequest[] = [];
+const mockSessionRequests: CapturedRequest[] = [];
 const mockReadRequests: CapturedRequest[] = [];
 const mockStoreRequests: CapturedRequest[] = [];
 let mockEnrollStartStatus = 200;
@@ -228,6 +229,7 @@ async function fetchRouter(
 ): Promise<Response> {
   const url = String(input);
   if (url.includes('/api/auth/session')) {
+    mockSessionRequests.push(captured(url, init));
     return jsonResponse(200, { ok: true });
   }
   if (url.includes('/api/v1/auth/enroll')) {
@@ -364,6 +366,7 @@ beforeEach(() => {
   mockCallOrder.length = 0;
   mockEnrollRequests.length = 0;
   mockLoginRequests.length = 0;
+  mockSessionRequests.length = 0;
   mockReadRequests.length = 0;
   mockStoreRequests.length = 0;
   mockFailHkdf = false;
@@ -569,6 +572,37 @@ test('enroll finish establishes cached JWT before acceptInvite', async () => {
   // does not push to the unified login page.
   await expectWizardAdvanced();
   expect(mockPush).not.toHaveBeenCalled();
+});
+
+test('session POST carries exactly token and remember:false, then acceptInvite proceeds', async () => {
+  let sessionPostsAtAccept = -1;
+  mockAcceptInvite.mockImplementation(async () => {
+    sessionPostsAtAccept = mockSessionRequests.length;
+    return { accepted: true };
+  });
+
+  await driveToSetPassword();
+
+  await waitFor(() => expect(mockAcceptInvite).toHaveBeenCalled());
+  expect(sessionPostsAtAccept).toBe(1);
+  expect(mockSessionRequests).toHaveLength(1);
+  const session = mockSessionRequests[0];
+  expect(session?.method).toBe('POST');
+  expect(session?.url).toContain('/api/auth/session');
+  expect(Object.keys(session?.body ?? {}).sort()).toEqual([
+    'remember',
+    'token',
+  ]);
+  expect(session?.body['token']).toBe(LOGIN_JWT);
+  expect(session?.body['remember']).toBe(false);
+  expect(
+    Object.prototype.hasOwnProperty.call(session?.body ?? {}, 'maxAge'),
+  ).toBe(false);
+  expect(mockAcceptInvite).toHaveBeenCalledWith(
+    'redemption-tok-1',
+    'record',
+    LOGIN_JWT,
+  );
 });
 
 test('ceremony success -> profile enabled when cached token present', async () => {

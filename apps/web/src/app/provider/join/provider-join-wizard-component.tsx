@@ -57,14 +57,11 @@ import { AvailabilityForm } from '../availability/availability-form';
  */
 
 /** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
-async function establishServerSession(
-  token: string,
-  maxAge: number,
-): Promise<void> {
+async function establishServerSession(token: string): Promise<void> {
   const res = await fetch('/api/auth/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, maxAge }),
+    body: JSON.stringify({ token, remember: false }),
   });
   if (!res.ok) {
     throw new Error('Session could not be established.');
@@ -464,7 +461,7 @@ export function ProviderJoinWizardComponent() {
       );
 
       setCachedToken(tokenResult.token);
-      await establishServerSession(tokenResult.token, tokenResult.expires_in);
+      await establishServerSession(tokenResult.token);
 
       const acceptResult = await providerApi.acceptInvite(
         token,
