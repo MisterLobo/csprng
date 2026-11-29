@@ -11,6 +11,7 @@
 - **Created:** 2026-11-29
 - **Linked sessions:** `docs/sessions/2026-11-29.md`
 - **Depends on:** [TKT-419-structured-one-shot-live-proof-evidence.md](TKT-419-structured-one-shot-live-proof-evidence.md) — `draft` protocol ticket, cited as the evidence format only; NOT claimed accepted, and no build gate is taken from it. It defines the one-shot structured evidence protocol this child follows.
+  - By-addition supersession (2026-11-29, F1b): the `chrome-devtools-nomedia` MCP entry in `opencode.json` IS a build prerequisite of this run and a named build deliverable of draft TKT-419 — the run cannot launch without it. R6 and AC10 already consume that entry, so the "no build gate is taken from it" clause in the line above is false of the tree and is superseded by this line; that clause is retained as landed history. TKT-419 stays `draft` and is NOT edited here — only its evidence format and this prerequisite are consumed.
 
 ## Goal
 
@@ -64,12 +65,15 @@ The user reported that "remember me" still logs out within a few hours, with 13 
   8. Generate `manifest.json` from the actual bytes, commit artifacts + manifest by explicit pathspec, and add an `## Evidence index` row to this ticket plus `## Evidence index` sections to 416c and 416d in the run's delivery change. If step 7's verdict is FAIL (the user is still logged out), keep this ticket open with the FAIL evidence; do not tick any box and do not rewrite the artifact to force PASS.
 - No-media browser: launch Chromium through the `chrome-devtools-nomedia` MCP entry run-controlled by the user (same binary, no fake-media flags, `--chrome-arg=--deny-permission-prompts`); record the exact `Run command:` line in `notes.md`. At stage start record `navigator.permissions.query({name:'camera'|'microphone'})` verbatim and the rejected `getUserMedia` probe (`NotAllowedError`); a `GRANTED-UNEXPECTED` result blocks the stage.
 - Evidence index rows use `| Stage | Artifacts | ACs supported |`, with relative paths from repo root; the index in this ticket is filled at cut, the indexes in 416c/416d at run time.
+- Build prerequisite entry shape (F1c, by addition): draft TKT-419's implementation lane adds the `chrome-devtools-nomedia` MCP entry in `opencode.json` using the SAME `chrome-devtools-mcp@1.14.0` binary as the existing `chrome-devtools` entry, with `--executablePath=/usr/bin/chromium`, `--no-usage-statistics`, `--no-performance-crux` and `--chrome-arg=--deny-permission-prompts`, and WITHOUT any fake-media or autoplay flag (no `use-fake-device-for-media-stream`, no `use-fake-ui-for-media-stream`, no `autoplay-policy`) — per TKT-419 R2c. This child does not edit `opencode.json`; AC13 checks that exact effective shape, so a `Run command:` prose string alone cannot satisfy it.
+- One-shot execution marker (F2, by addition): at the end of the run the conductor writes the literal `TKT-416g one-shot run executed` into that day's session file `docs/sessions/$(date +%F).md`; no `mid-run correction` heading or event line may appear in that same file. This mirrors TKT-419 AC7's re-keyed future-run marker (its pass-1 generic `one-shot` literal was vacuously green in landed session prose). AC14 checks the literal; it is absent from every session file at cut and stays RED until the run writes it.
 
 ## Prerequisites
 
 - Live venue already running (asserted, never provisioned here): web `:3000`, gateway `:3001`, core gRPC `:50051`, NATS `:4222`, Postgres `:5432`. STOP LINE: if a port is closed, record the exact endpoint and stop; never start a service or retarget the scratch venue.
 - The user is available to conduct the one-shot run and verify the observed behavior; an agent records and commits only what is observed.
 - Test/dev credentials only; no live secret is captured (user ruling).
+- BUILD PREREQUISITE (F1a, by addition): draft TKT-419 must deliver the `chrome-devtools-nomedia` MCP entry in `opencode.json` in the exact shape pinned in Implementation details; this run cannot launch without it. TKT-419 remains `draft` and is not edited by this ticket — this child only consumes its named build deliverable, and AC13 bars the launch on its absence.
 
 ## Plan
 
@@ -96,6 +100,9 @@ The responsible agent records every material decision here WITH its reasoning. A
 | 2026-11-29 | Test/dev credentials only; no numeric duration in binding sections | The user ruled no live secrets are exposed in captures; ADR-017c is accepted and byte-frozen and the parent's exception-filtered AC8 must stay green, so binding prose uses "ratified defaults / dev overrides" with no figure | Put a numeric TTL in the stage note to describe the wait — rejected, it would turn the parent's filtered bar red; edit ADR-017c — rejected, accepted and architect-owned; capture live credentials — rejected by the user's ruling |
 | 2026-11-29 | The user runs the proof; the agent records and commits only observations, and a PASS requires the user's verification | Evidence must not be fabricated by an agent; an observed, user-verified verdict is the only honest close bar for a symptom the user reported | Agent simulates the run with fixtures — rejected, no live verdict; copy a prior run's artifacts — rejected, fabrication; close on an unverified PASS — rejected, R9 forbids it |
 | 2026-11-29 | Priority P1 with tags `frontend, dx, security` | The symptom is a live auth-perimeter failure on a browser login path; P1 orders it near the other family evidence work without waiving any gate. Three tags stay within the taxonomy cap | P0 — rejected, no new production defect is dispatched here; more than three tags — rejected, the README taxonomy cap is three |
+| 2026-11-29 | By-addition fix F1 through F4: declare the `opencode.json` nomedia entry a build prerequisite of draft TKT-419, pin its exact shape, add AC13 and AC14, and strengthen the index, commit and LFS bars additively | The unprimed technical pre-flight returned HOLD C+ (below the B minus floor): line 13 claimed TKT-419 contributed no build gate while R6 and AC10 already depend on `chrome-devtools-nomedia`, and AC10 only greps a recorded `Run command:` string so prose alone could pass with no real MCP entry; R1 had no AC carrier; AC8's whole-file greps could be satisfied by prose; AC1 checked working-tree existence, not committed state. Original bytes stay landed and the new truth is recorded by addition, so no decision or AC line is rewritten | Edit line 13 in place — rejected, landed bytes are append-only; edit TKT-419 — rejected, draft and supervisor-owned, explicitly out of scope; weaken the nomedia prerequisite — rejected, the run cannot launch without the entry; leave R1 unbarred — rejected, no close bar; rewrite original ACs — rejected, append-only; cut a new ticket — rejected, one coherent fix set with internal AC dependencies |
+| 2026-11-29 | Re-key R1 with AC14 and the literal `TKT-416g one-shot run executed`, mirroring TKT-419 AC7 | TKT-419 pass 2 re-keyed its one-shot bar from a generic `one-shot` literal (vacuously green in already-landed session prose) to a future-run execution marker plus a no-mid-run-correction probe; this child's R1 had no AC carrier, so the same shape is adopted by addition. The marker is absent from every session file at cut, so AC14 is red until the run writes it | Rely on generic `one-shot` prose — rejected, vacuous green; leave R1 unbarred — rejected, an uncloseable discipline claim; rewrite AC6 or other landed bytes — rejected, append-only; edit TKT-419 AC7 — rejected, another ticket's landed bytes |
+| 2026-11-29 | Record the foreign sweep in commit `986428396` (`Refs: TKT-416g`) by addition, with no history rewrite | That commit's session append included the supervisor's TKT-420 section (stamp `2026-11-29T17:57:29+08:00`) with its content intact; its footer attributes the whole file to TKT-416g, so the code-review footer precondition cannot read that section as TKT-420-owned. This is an owner and Supervisor action recorded here as a fact: amending, rebasing or reverting a commit that is not HEAD-and-yours is forbidden, and the by-addition record leaves the landed bytes untouched | Amend or rebase `986428396` — rejected, history rewrite on a commit that is not ours; `git revert` — rejected, it would delete landed work; rewrite the session section — rejected, not this ticket's scope and immutable; push — forbidden; leave the misattribution unrecorded — rejected, the footer is the attribution record |
 
 ## Acceptance criteria
 
@@ -111,6 +118,16 @@ The responsible agent records every material decision here WITH its reasoning. A
 - [ ] **AC10 — No fake-media flags in the recorded run command; permissions auto-denied (R6).** Pass bar: `bash -c 'f=screenshots/evidence/TKT-416g/s5-remember-me-continuity/notes.md; test -s "$f" || exit 1; cmd=$(grep -F "Run command:" "$f" | head -1); test -n "$cmd" || exit 1; ! echo "$cmd" | grep -Eq "use-fake-device-for-media-stream|use-fake-ui-for-media-stream|autoplay-policy" || exit 1; echo "$cmd" | grep -Fq "chrome-devtools-nomedia" || exit 1; grep -Fq "Media permission state:" "$f" || exit 1; grep -Fq "getUserMedia probe: NotAllowedError" "$f" || exit 1; ! grep -Fq "getUserMedia probe: GRANTED-UNEXPECTED" "$f" || exit 1; echo NO_MEDIA_FLAGS'` → exit 0, `NO_MEDIA_FLAGS`.
 - [ ] **AC11 — STOP-LINE compliance; no service-start command in the evidence (R7).** Pass bar: `bash -c 'd=screenshots/evidence/TKT-416g; test -s "$d/s5-remember-me-continuity/notes.md" || exit 1; grep -Fq "STOP LINE: checked, no endpoint closed" "$d/s5-remember-me-continuity/notes.md" || exit 1; ! grep -RqiE "tilt up|kubectl (apply|create|port-forward)|docker (run|start)|systemctl (start|restart)|service start" "$d" || exit 1; echo STOP_LINE_OK'` → exit 0, `STOP_LINE_OK`; a run that stopped on a closed endpoint records it and leaves this bar RED.
 - [ ] **AC12 — WebM is video-only VP9, at most ten seconds and LFS-filtered (R4).** Pass bar: `bash -c 'f=screenshots/evidence/TKT-416g/s5-remember-me-continuity/recording.webm; test -s "$f" || exit 1; test ! -e screenshots/evidence/TKT-416g/s5-remember-me-continuity/recording.mp4 || exit 1; c=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$f"); test "$c" = vp9 || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; dur=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v dur="$dur" "BEGIN{exit !(dur>0 && dur<=10)}" || exit 1; git check-attr filter -- "$f" | grep -Eq ": filter: lfs$" && echo WEBM_OK'` → exit 0, `WEBM_OK`.
+- [ ] **AC13 — No-media MCP entry exists with the exact TKT-419 R2c shape (F1, R6).** Pass bar: `bash -c 'bun -e "const s=JSON.parse(require(\"node:fs\").readFileSync(\"opencode.json\",\"utf8\")).mcp.servers; const n=s[\"chrome-devtools-nomedia\"]; if(!n) process.exit(1); const a=JSON.stringify(n); if(!a.includes(\"deny-permission-prompts\")||a.includes(\"use-fake-device-for-media-stream\")||a.includes(\"use-fake-ui-for-media-stream\")||a.includes(\"autoplay-policy\")) process.exit(1); console.log(\"NOMEDIA_OK\")" | grep -Fxq NOMEDIA_OK'` → exit 0 with inner marker `NOMEDIA_OK` (the outer `grep -Fxq` is silent); RED at draft with exit 1 because the entry does not exist in `opencode.json`. This is the build prerequisite owned by draft TKT-419; this ticket does not edit `opencode.json`.
+- [ ] **AC14 — One-shot execution marker recorded, no mid-run correction (F2, R1).** Pass bar: `bash -c 'RUN_SESSION="docs/sessions/$(date +%F).md"; test -f "$RUN_SESSION" && grep -Fq "TKT-416g one-shot run executed" "$RUN_SESSION" && test -z "$(grep -Ei "^#{2,3} .*mid-run correction|^[[:space:]]*mid-run correction[[:space:]]*:" "$RUN_SESSION")" && echo ONE_SHOT_OK'` → exit 0, `ONE_SHOT_OK`; RED at draft with exit 1 because the literal `TKT-416g one-shot run executed` is absent from every session file. Mirrors TKT-419 AC7's re-keyed marker.
+
+### Additive close bars (F3–F4, by addition)
+
+These bars strengthen AC8 and AC1/AC12 without rewriting any original AC byte; they are mandatory at QA close alongside the 14 AC bars above.
+
+- F3 — Evidence index must be a real section, not prose (strengthens AC8). Bar: `bash -c 'for t in docs/tickets/TKT-416g-remember-me-live-proof-evidence.md docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md docs/tickets/TKT-416d-single-flight-refresh-and-signout.md; do awk "/^## Evidence index/{v=1;next} /^## /{v=0} v" "$t" | grep -Fq "s5-remember-me-continuity" || exit 1; done && d=screenshots/evidence/TKT-416g/s5-remember-me-continuity && for f in before.png after.png before.snapshot.txt after.snapshot.txt network.json console.json messages.txt notes.md recording.webm; do test -s "$d/$f" || exit 1; done && echo INDEX_SCOPE_OK'` → exit 0, `INDEX_SCOPE_OK`.
+- F4a — Artifacts and manifest are committed, not merely present in the worktree (strengthens AC1). Bar: `bash -c 'd=screenshots/evidence/TKT-416g/s5-remember-me-continuity; for f in before.png after.png before.snapshot.txt after.snapshot.txt network.json console.json messages.txt notes.md recording.webm; do git ls-files --error-unmatch "$d/$f" >/dev/null 2>&1 || exit 1; done && git ls-files --error-unmatch screenshots/evidence/TKT-416g/manifest.json >/dev/null 2>&1 || exit 1; echo COMMITTED_OK'` → exit 0, `COMMITTED_OK`.
+- F4b — PNG artifacts resolve to the existing LFS filter (strengthens AC12). Bar: `bash -c 'for f in before.png after.png; do git check-attr filter -- "screenshots/evidence/TKT-416g/s5-remember-me-continuity/$f" | grep -Eq ": filter: lfs$" || exit 1; done && echo PNG_LFS_OK'` → exit 0, `PNG_LFS_OK`; uses the existing `.gitattributes` rules with no edit to that file.
 
 ## Evidence index
 
@@ -143,6 +160,32 @@ node scripts/gate-ticket-index-order.mjs    → exit 0
 ```
 
 All 12 AC bars are future-run bars, not claimed passes at cut. No box is ticked and no run has been performed.
+
+### By-addition pre-flight fix evidence (2026-11-29)
+
+The sentence above is retained as landed cut-time history. After the by-addition fix set there are 14 AC bars; all were executed verbatim at draft HEAD and every one is RED for the legitimate future-run reason (no evidence artifacts, no marker, no `chrome-devtools-nomedia` entry):
+
+```
+AC1  exit 1   AC2  exit 1   AC3  exit 1   AC4  exit 1   AC5  exit 1   AC6  exit 1   AC7  exit 1
+AC8  exit 1   AC9  exit 1   AC10 exit 1   AC11 exit 1   AC12 exit 1
+AC13 exit 1 (no chrome-devtools-nomedia entry in opencode.json)
+AC14 exit 1 (TKT-416g one-shot run executed absent from every session file)
+```
+
+Mandatory additive close bars (F3–F4), also RED at draft: `INDEX_SCOPE_OK` exit 1, `COMMITTED_OK` exit 1, `PNG_LFS_OK` exit 0 (attributes already exist; the artifacts are still absent from the other two bars).
+
+Gates re-run at the fixed content:
+
+```
+node scripts/gate-doc-integrity.mjs --quiet       -> exit 0, REGRESSION=0
+node scripts/gate-ticket-uniqueness.mjs           -> exit 0
+node scripts/gate-ticket-required-sections.mjs    -> exit 0, REGRESSION=0
+node scripts/gate-session-stamp-order.mjs         -> exit 0
+node scripts/gate-session-stamp-future.mjs        -> exit 0
+node scripts/gate-ticket-index-order.mjs          -> exit 0
+```
+
+`Status` stays `draft`, zero AC boxes ticked, no evidence line added, TKT-419, the ADRs, the session file, `opencode.json` and `.gitattributes` byte-unchanged.
 
 ## Audit
 
