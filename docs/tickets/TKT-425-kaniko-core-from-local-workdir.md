@@ -87,6 +87,7 @@ TKT-423's corrected AC2 (`grep -c "        'csprng/" Tiltfile` → `5`) is super
 | 2026-11-30 | **BY ADDITION — SUPERSEDED: the tarball/PVC context replaces the host-built-binary approach.** | The user's live rebuild returned `exec /app/core: no such file or directory`: the default host build is a dynamically linked glibc binary whose interpreter is absent in Alpine (musl). An in-flight correction added `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` to the host build with a fail-closed `file`/`ldd` check, but before it committed the user redesigned: tar the local `apps/core` inputs (`go.mod`, `go.sum`, `cmd`, `internal`) plus the EXISTING `infrastructure/dockerfiles/core.Dockerfile` at tarball root, deliver via the `build-context` PVC and helper pod, and let a Job init container extract it into a shared emptyDir. No host Go toolchain runs, and `core.Dockerfile:14` already builds `CGO_ENABLED=0` in its Go 1.26 builder, so the glibc/musl failure cannot recur. The runtime-only `core-binary.Dockerfile` is abandoned and stays untracked/uncommitted. | Host-built binary in a runtime-only image (rejected: interpreter failure + host toolchain dependency); loose source files (rejected: a single tarball is simpler and atomic); ConfigMap-carried Dockerfile (rejected: 1 MiB limit, and unnecessary when the tarball carries it). |
 | 2026-11-30 | **BY ADDITION — user ruling on temporariness (no design change).** | This tarball/PVC context is an intentional temporary bridge; once local and remote git are in sync, the intended migration is a Kaniko git context (`git://...` clone via `--context`), which would remove the helper pod, PVC copy, and host-side tarball step. No migration is implemented now; removal trigger: **remote and local git in sync**. | Implement git context now (rejected: user explicitly deferred it until local/remote git are in sync); keep the tarball permanently (rejected: recorded as a bridge, not the end state). |
 | 2026-11-30 | **BY ADDITION — remap only the LOCAL side of the gRPC port-forwards.** | The user's rebuild hit `bind: address already in use` on both 127.0.0.1 and [::1] for 50051; read-only `ss -ltnp` showed all four gRPC locals held by host-native servers (`core` pid 3211501 on `*:50051`, `python3` on 50053, `CsPrng.Ops` on 50054, `node` on 55005). Remapped locals to 150051/150053/150054/155005 (each verified free with read-only `ss`); container ports unchanged, HTTP forwards unchanged, `infra-only` unchanged. | Remove the forwards (rejected: user wants them in all built modes); stop the host dev servers (rejected: out of scope and a service command); keep the colliding locals (rejected: proven bind failure). |
+| 2026-11-30 | **BY ADDITION — Core image carries the local dev ENV SET with in-cluster endpoints (user requirement).** | Evidence: `apps/core/internal/config/config.go:133-172` fixes the loader names/defaults (`PORT` 8080, `GRPC_PORT` 50051, `DATABASE_URL` with the committed `csprng:csprng-dev` credentials, `NATS_URL`, TLS-only `OPENBAO_ADDR`, `VALKEY_ADDR` 6380, OTEL endpoint, TTL knobs that fail closed); `apps/core/scripts/dev.sh:98-151` exports the full local SET with localhost values. Translation: localhost → in-cluster Service DNS (`postgres:5432`, `nats:4222`, `openbao:8200`, `valkey:6380`, `otel-collector:4317`), credential values unchanged (no new secret). `infrastructure/certs/dev-ca.crt` (CN=csprng-dev-CA) is tarred by the hook and COPYed into the image at a stable path for `OPENBAO_CACERT`/`VALKEY_TLS_CA`. The ENV block is in BOTH `development` and `production`: the Kaniko Job has no `--target`, so Kaniko builds the final `production` stage and a `development`-only ENV would never reach the delivered image. `OPENBAO_TOKEN` stays unset (hand-delivered at runtime). Dev-only policy values are omitted because the loader fails closed (`config.go:163-169`, `authz/tenant_session.go:121-159`); the assertion SECRET is required-with-no-default so it stays runtime-delivered via the manifest ConfigMap path, never baked. See the disposition table in `## Verification`. | Bake dev TTLs or the assertion secret into the image (rejected: credential-shaped dev policy; loader defaults fail closed); change the postgres/valkey credentials (rejected: user forbade inventing a secret); ENV in `development` only (rejected: Kaniko builds `production`); rely on the host CA path (rejected: absent inside the container). |
 
 ## Acceptance criteria
 
@@ -97,6 +98,7 @@ TKT-423's corrected AC2 (`grep -c "        'csprng/" Tiltfile` → `5`) is super
 - [ ] **AC5 — Core manifest uses pinned registry. (R4)** `grep -Fq '10.43.109.94:5000/csprng/core' infrastructure/kustomize/base/core.yaml` → exit 0.
 - [ ] **AC6 — Starlark and YAML parse. (R5)** `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec')"` → exit 0; `python3 -c` YAML parse of new files → exit 0.
 - [ ] **AC7 — Live proof (USER-RUN).** Core pod Ready with image `10.43.109.94:5000/csprng/core:*`. Unticked until the user reports.
+- [ ] **AC8 — Image ENV SET matches local dev with in-cluster endpoints (static). (user requirement)** Pass bar: extract the 19 names exported by `apps/core/scripts/dev.sh:98-151`; every name is either a Dockerfile `ENV` key or appears in the by-addition disposition table in `## Verification` with a reason (runtime-delivered / fail-closed default). The 11 baked names use in-cluster hosts (no `localhost` remains), `OPENBAO_TOKEN` is absent from the image, and `certs/dev-ca.crt` is both COPYed by the Dockerfile and tarred by the hook. Unticked: static proof only; the live env is user-owned (AC7).
 
 ## AC waivers
 
@@ -125,6 +127,38 @@ Executed after the tarball redesign landed as code commit `69980f4ae`; **no** `k
 - `node scripts/gate-path-leak.mjs --staged` → `PASS: 0 violations in 5 file(s)`, exit **0** ✅ (one literal in-Job path was removed from this lane's session prose; committed YAML keeps those paths under the exempt `infrastructure/` prefix).
 - Code commit `69980f4ae` = `feat(devops): build core image with in-cluster Kaniko` / `Refs: TKT-425`, exactly six paths; the abandoned `core-binary.Dockerfile` stays untracked and was never staged. Explicit pathspec plus `--only` commit so foreign staged work was not swept; no push, no `--no-verify`, no QA review, no close.
 
+### By-addition verification — in-cluster runtime ENV (this fix, static only)
+
+- `bash -n infrastructure/scripts/ensure-core-image.sh` → no stdout, exit **0** ✅
+- dev.sh name extraction (`sed -n '98,151p' apps/core/scripts/dev.sh … | sort -u`) → **19** names; Dockerfile `ENV` keys → **11**: `DATABASE_URL`, `GRPC_PORT`, `NATS_URL`, `OPENBAO_ADDR`, `OPENBAO_CACERT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_SERVICE_NAME`, `PORT`, `VALKEY_ADDR`, `VALKEY_TLS_CA`, `VALKEY_URL`. No `localhost` in either ENV block; `OPENBAO_TOKEN` absent ✅
+- `grep -n 'dev-ca.crt' infrastructure/dockerfiles/core.Dockerfile infrastructure/scripts/ensure-core-image.sh` → Dockerfile lines 37/40/43 and 57/60/63 (both stages), hook lines 54/143/152 (fail-closed `-s` check + tar) ✅
+- YAML parse and Starlark compile re-run → `YAML_PARSE_OK`, `compile=0`, selector count `4` — unchanged by this slice ✅
+
+| Env name | Disposition | Value / reason | Evidence |
+| -------- | ----------- | -------------- | -------- |
+| `DATABASE_URL` | baked ENV | `postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8` — credentials unchanged | `config.go:136`, `percona/service.yaml:13-14` |
+| `GRPC_PORT` | baked ENV | `50051` | `dev.sh:127` |
+| `NATS_URL` | baked ENV | `nats://nats:4222` | `nats.yaml:123-128` |
+| `OPENBAO_ADDR` | baked ENV | `https://openbao:8200` (TLS-only) | `openbao.yaml:361-366`, `config.go:138-140` |
+| `OPENBAO_CACERT` | baked ENV | `/app/certs/dev-ca.crt`, COPYed from tarball | `dev.sh:101-108` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | baked ENV | `otel-collector:4317` (scheme-less) | `otel-collector.yaml:69`, `dev.sh:122-124` |
+| `OTEL_SERVICE_NAME` | baked ENV | `csprng-core` | `dev.sh:125` |
+| `PORT` | baked ENV | `8080` (manifest ConfigMap stays the override layer) | `dev.sh:126`, `base/kustomization.yaml:26-28` |
+| `VALKEY_ADDR` | baked ENV | `valkey:6380` (TLS port) | `valkey.yaml:138-139`, `config.go:141-145` |
+| `VALKEY_TLS_CA` | baked ENV | `/app/certs/dev-ca.crt`, COPYed from tarball | `dev.sh:116-121` |
+| `VALKEY_URL` | baked ENV | `rediss://default:valkey-dev-password@valkey:6380` — existing committed credential, host translated | `dev.sh:110-115`, `valkey.yaml:12-16` |
+| `CSPRNG_ACCESS_TOKEN_TTL` | omitted | dev-only `1h`; `GetDurationEnv` fails closed to `authz.DefaultAccessTTL` | `dev.sh:140`, `config.go:163-166` |
+| `CSPRNG_BOOTSTRAP_SESSION_TTL` | omitted | dev-only `8760h`; fails closed to 30m | `dev.sh:128-134`, `config.go:169` |
+| `CSPRNG_DEFAULT_TENANT_SLUG` | omitted | dev-only `ggwp`; empty default means no boot backfill | `dev.sh:142`, `config.go:170-172` |
+| `CSPRNG_REFRESH_TOKEN_TTL` | omitted | dev-only `336h`; fails closed to `authz.DefaultRefreshTTL` | `dev.sh:141`, `config.go:166` |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE` | omitted | default `tenant-admin-journey` already equals the dev value | `tenant_session.go:129-130`, `dev.sh:145` |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER` | omitted | default `csprng-ops` already equals the dev value; foreign issuer refused | `tenant_session.go:126-128`, `dev.sh:143` |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_SECRET` | runtime-delivered | required with NO default; manifest ConfigMap/Secret path only — never baked into the image | `tenant_session.go:124-125`, `140-143` |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS` | omitted | default `180` equals the dev value; above 300 refused | `tenant_session.go:131-133`, `dev.sh:146` |
+| `OPENBAO_TOKEN` | runtime-delivered | hand-delivered at runtime; explicitly stays unset in the image (user ruling) | this decision log |
+
+- `node scripts/gate-doc-integrity.mjs --quiet` → `REGRESSION=0`, exit **0**; stamp-order/stamp-future/filename gates → **0**; path-leak gate on staged text → `PASS: 0 violations`, exit **0** ✅ (gates re-run after this slice's session section lands).
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -147,6 +181,8 @@ Executed after the tarball redesign landed as code commit `69980f4ae`; **no** `k
 | `infrastructure/scripts/ensure-core-image.sh` | 2026-11-30 | `69980f4ae` |
 | `docs/sessions/2026-11-30.md` (one appended section) | 2026-11-30 | this evidence commit |
 | `infrastructure/dockerfiles/core-binary.Dockerfile` | 2026-11-30 | **NOT COMMITTED** — superseded, left untracked by explicit ruling |
+| `infrastructure/dockerfiles/core.Dockerfile` | 2026-11-30 | this fix commit (in-cluster ENV + dev CA COPY) |
+| `infrastructure/scripts/ensure-core-image.sh` | 2026-11-30 | `69980f4ae`; this fix commit (cert in tarball) |
 
 ## Risks / open questions
 
