@@ -108,6 +108,20 @@ type AuthGRPCServer struct {
 	// holds the secret), so the record at Core — not the ticket —
 	// is the audit artefact.
 	Audit audit.AuditLogger
+
+	// AuthSessions is the Core-only durable auth_sessions writer
+	// (TKT-416e / ADR-017b D4). Every validated tenant login mint on
+	// this handler writes exactly one (sub, sid) row through it; no
+	// proxy holds this capability. Nil is the hermetic test mode —
+	// the production composition always supplies a real writer that
+	// fails closed when its DSN or tenant directory is missing.
+	AuthSessions authz.AuthSessionWriter
+
+	// AuthFamilies is the committed-state refresh-family store
+	// (TKT-416e / R4). The same instance feeds the refresh config and
+	// the session revoke fan-out so a Core restart reads committed
+	// family bindings rather than per-process tracker state.
+	AuthFamilies authz.RefreshFamilyStore
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -256,6 +270,17 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		return nil, grpcAuthDenied
 	}
 
+	// TKT-416e / ADR-017b D1+D4: Core receives no `remember` signal —
+	// the BFF alone decides the refresh cookie — so EVERY validated
+	// tenant login mint writes exactly one durable (sub, sid) row. A
+	// store error denies with the same generic body (error-deny); a nil
+	// writer is the hermetic test mode, never the production shape.
+	if err := a.writeAuthSessionRow(res.ctx, claims); err != nil {
+		authLogWarn("auth grpc exchange: session row refused",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
 	// expires_in is derived from the TTL the minter applied, not
 	// re-parsed from the token: the minter is the authority for
 	// the lifetime it just issued.
@@ -274,6 +299,29 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		TenantId:  claims.TenantID,
 		Roles:     append([]string(nil), claims.Roles...),
 	}, nil
+}
+
+// writeAuthSessionRow persists one durable auth_sessions row for a
+// validated login mint (TKT-416e / R1-R3). Core has no remember signal, so
+// this runs for every successful tenant mint. Row identity, family seed and
+// expiry all come from the validated claims: a fresh login session begins
+// its own rotation family, which the first refresh rotation replaces through
+// the writer's ON CONFLICT update. UA/IP hints are unavailable on this RPC
+// and stay nil. A B1 platform-only mint carries no tenant schema — the table
+// is tenant-scoped and has no tenant_id column — so it writes no row. A nil
+// writer is the hermetic 416a/416b test seam; a configured production writer
+// denies the caller on any store failure.
+func (a *AuthGRPCServer) writeAuthSessionRow(ctx context.Context, claims *authz.Claims) error {
+	if a == nil || a.AuthSessions == nil || claims == nil || strings.TrimSpace(claims.TenantID) == "" {
+		return nil
+	}
+	row := authz.AuthSessionRow{
+		SessionID:       claims.SessionID,
+		Sub:             claims.Subject,
+		RefreshFamilyID: claims.SessionID,
+		ExpiresAt:       time.Unix(claims.Expiry, 0).UTC(),
+	}
+	return a.AuthSessions.Upsert(ctx, authz.AuthSessionScope{TenantID: claims.TenantID}, row)
 }
 
 // validateCoreJWT verifies presented Core JWT bytes for the TKT-113

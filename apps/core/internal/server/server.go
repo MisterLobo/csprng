@@ -892,7 +892,20 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 	if cfg != nil {
 		dsn = cfg.DatabaseURL
 	}
-	return &AuthGRPCServer{
+	// TKT-416e: the durable row writer and the committed-state family
+	// adapter are the real production seams, constructed from the loaded
+	// DSN and tenant directory. A missing DSN/directory leaves both
+	// fail-closed inside their own guards; no in-memory fake can reach
+	// the production handler.
+	writer := authz.NewPgAuthSessionWriter(dsn, tenantDir)
+	scope := ""
+	if tenantDir != nil {
+		if slug := enrollmentDefaultSlug(); slug != "" {
+			scope = authz.ChannelSchemaName(slug)
+		}
+	}
+	families := authz.NewDurableRefreshFamily(scope, authz.NewPgRefreshFamilyBackend(dsn))
+	srv := &AuthGRPCServer{
 		Svc:            authSvc,
 		Tenants:        tenantDir,
 		DefaultAppSlug: enrollmentDefaultSlug(),
@@ -901,7 +914,21 @@ func newAuthGRPCServer(cfg *config.Config, authSvc *AuthService, tenantDir authz
 		TenantDBOpener: func(schema string) (*bun.DB, error) {
 			return models.NewSchemaScopedDB(dsn, schema)
 		},
+		AuthSessions: writer,
+		AuthFamilies: families,
 	}
+	if authSvc != nil {
+		// The refresh branch consumes the SAME real seams as the login
+		// path; no production caller leaves Writer/Families nil.
+		authSvc.Exchange.RefreshExchange = &authz.RefreshExchangeConfig{
+			Validate: authSvc.Validate,
+			Denied:   authSvc.Denied,
+			Seen:     authSvc.Seen,
+			Families: families,
+			Writer:   writer,
+		}
+	}
+	return srv
 }
 
 // tenantDBOpener builds the composed search path's tenant-scoped handle
@@ -1425,7 +1452,8 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// resolve via the channel (without it both fail closed UNAVAILABLE,
 	// "no tenant opener wired") — is built by newAuthGRPCServer, so the
 	// composition test pins this exact wiring instead of a copy.
-	authv1.RegisterAuthServiceServer(grpcServer, newAuthGRPCServer(cfg, authSvc, tenantDir))
+	authGRPC := newAuthGRPCServer(cfg, authSvc, tenantDir)
+	authv1.RegisterAuthServiceServer(grpcServer, authGRPC)
 
 	// TKT-070 A-narrow: OpaqueRecordService
 	// (csprng.signal.v1) on :50051, mesh-internal only (same
@@ -2098,7 +2126,7 @@ func RunWithDeps(ctx context.Context, cfg *config.Config, deps Deps) {
 	// from the already-loaded cfg.DatabaseURL; production NATS and stream
 	// operations run through startSessionBridge's own connection. No new
 	// process, venue, DSN or numeric TTL is introduced.
-	sessionDeps := sessionBridgeDepsForRun(cfg, tenantDir, nil, sessionBridgeDeps{})
+	sessionDeps := sessionBridgeDepsForRun(cfg, tenantDir, authGRPC.AuthFamilies, sessionBridgeDeps{})
 	sessionBridgeStop := startSessionBridge(ctx, cfg, authSvc, &sessionDeps)
 
 	go func() {
