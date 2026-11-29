@@ -1,0 +1,74 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:50:57Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/rtc/join-ticket (consumer, first join)",
+    "payload_or_excerpt": "200; request {\"room_id\":\"b3de32da-668d-419b-9256-48ae46b6fc30\",\"peer_id\":\"aeda6497-8054-acd4-8c7b-8de5c6cf5ea9\"}; response ticket JWT aud=b3de32da-..., sub=aeda6497-..., tenant=adc32ffc-...",
+    "source": "consumer page reqid=99; consumer-join-ticket.request.network-request; response body no longer available in DevTools"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:51:10Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/rtc/join-ticket (provider)",
+    "payload_or_excerpt": "200; response ticket JWT aud=b3de32da-..., sub=02a24a0c-d656-4f8b-bec9-4f49e3c52dfc (provider_id, not graph v.id), tenant=adc32ffc-...",
+    "source": "provider page reqid=105; provider-join-ticket.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:54:04Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/rtc/join-ticket (consumer rejoin via booking detail)",
+    "payload_or_excerpt": "200; response ticket JWT aud=b3de32da-..., sub=aeda6497-..., jti=aedac495-141b-4678-9f35-bbcf5ee7cc03, tenant=adc32ffc-...",
+    "source": "consumer page reqid=157; consumer-rejoin-ticket.response.network-response"
+  },
+  {
+    "protocol": "Socket.IO",
+    "direction": "browser->signal:33001",
+    "timestamp": "2026-11-29T10:50:56Z",
+    "endpoint_or_event": "GET/POST http://localhost:33001/socket.io/?EIO=4&transport=polling (consumer handshake and frames)",
+    "payload_or_excerpt": "200; handshake sid=3g_wjHbu8fbM5M4m; Engine.IO packet bodies captured verbatim: POST body '3' (ping), poll response '6' (pong). No decoded room:*/peer:* payload was available; window.__evidenceFrames was absent (false) on both pages, so no event payload is asserted.",
+    "source": "consumer page reqid=98,100-104; consumer-socket-post.request.network-request / consumer-socket-poll.response.network-response; evaluate_script probe"
+  },
+  {
+    "protocol": "Socket.IO",
+    "direction": "browser->signal:33001",
+    "timestamp": "2026-11-29T10:51:10Z",
+    "endpoint_or_event": "GET/POST http://localhost:33001/socket.io/?EIO=4&transport=polling (provider handshake and frames)",
+    "payload_or_excerpt": "200; handshake sid=OqcqjYx88-V884YJ; Engine.IO POST body '3' (ping) and poll response body preserved verbatim",
+    "source": "provider page reqid=104-108; provider-socket-post.request.network-request / provider-socket-post.response.network-response"
+  },
+  {
+    "protocol": "DOM",
+    "direction": "browser-evaluate->evidence",
+    "timestamp": "2026-11-29T10:51:30Z",
+    "endpoint_or_event": "evaluate_script remote video track probe (both peers)",
+    "payload_or_excerpt": "consumer: Local video + Remote participant video both readyState=4, 640x480, tracks audio/video readyState=live; remote tracks label 'remote audio'/'remote video'. provider: same; remote video readyState=4, live tracks. After consumer leave: consumer page 'Call ended', provider LIVE with only its local tile. After rejoin: both pages LIVE with You + Remote participant and both remote video tracks live (provider remote 480x360 advancing currentTime).",
+    "source": "evaluate_script results; dom.html / provider.dom.html outerHTML; live-consumer.snapshot.txt / after.snapshot.txt / after-provider.snapshot.txt"
+  },
+  {
+    "protocol": "DOM",
+    "direction": "browser-evaluate->evidence",
+    "timestamp": "2026-11-29T10:52:10Z",
+    "endpoint_or_event": "camera/mic off/on echo on both peers",
+    "payload_or_excerpt": "consumer camera off: consumer local video element gone and provider remote video element gone; camera on: both restored readyState=4 live tracks. consumer mute: local audio enabled=false and provider remote audio track absent with Muted cue; unmute: both restored. provider camera/mute off/on produced the symmetric echo on the consumer page.",
+    "source": "evaluate_script track probes recorded in notes.md; console CALLSCREEN_JOIN_WIRED / CALLSCREEN_LEAVE_CLEARS_TILES"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:51:10Z",
+    "endpoint_or_event": "Core live session trigger",
+    "payload_or_excerpt": "apps/core/internal/server/live_session_trigger.go:733 log.Info(\"server: live.session trigger recorded\"); :670 log.Info(\"server: live.session presence signalled\")",
+    "source": "read-only grep of apps/core/internal/server/live_session_trigger.go (source excerpt, not a captured runtime log line)"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:51:10Z",
+    "endpoint_or_event": "Signal signaling events",
+    "payload_or_excerpt": "apps/signal/src/rtc/signaling/endpoint.rs:504 tracing::warn!(\"room:peers socket emit refused\"); :629 tracing::warn!(\"room:peers join discovery refused: {e}\"); :881 tracing::warn!(\"room:peers leave discovery refused: {e}\")",
+    "source": "read-only grep of apps/signal/src/rtc/signaling/endpoint.rs (source excerpt, not a captured runtime log line)"
+  }
+]

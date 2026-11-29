@@ -1,0 +1,39 @@
+Verbatim UI strings observed in this stage (a11y snapshots / full-page PNGs):
+
+Found matches for: general (0.50) / any (0.17); dt today (1.00); Results prepared securely (version hf-minilm-L6-v2-384-v1).
+No providers are available right now. Please try again shortly.
+Proof Provider 2
+Next available: Nov 29, 2026, 7:00 PM
+Book
+Choose a provider to book.
+Choose a provider
+Your booking is secure
+Your booking details are protected and private.
+Verified tutor
+Math Tutoring · Latin · Exam Prep
+Select a time
+Available times for 
+2026-11-29
+7:00 PM
+8:00 PM
+9:00 PM
+10:00 PM
+11:00 PM
+Hold in progress
+Expires in 874s
+Booking submitted
+Payment processing
+→
+Session scheduled
+Calendar & Bookings
+Bookings1 entries
+02a24a0c-d656-4f8b-bec9-4f49e3c52dfc
+Pending
+7:00 PM – 8:00 PM
+Continue to payment
+Simulate Payment
+
+Verbatim response bodies:
+
+{"providers":[]}
+{"booking_id":"b3de32da-668d-419b-9256-48ae46b6fc30","status":"PENDING","created_at":"2026-11-29T10:39:58Z","expires_at":"2026-11-29T10:54:58Z"}

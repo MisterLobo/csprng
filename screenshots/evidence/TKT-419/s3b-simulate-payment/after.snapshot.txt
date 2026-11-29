@@ -1,0 +1,34 @@
+uid=62_0 RootWebArea "CSPRNG" url="http://localhost:3000/bookings"
+  uid=62_1 banner
+    uid=62_2 link "CSPRNG home" url="http://localhost:3000/"
+      uid=62_3 "csprng"
+      uid=62_4 "."
+    uid=62_5 navigation "Main navigation"
+      uid=62_6 link "Home" url="http://localhost:3000/"
+      uid=62_8 link "Dashboard" url="http://localhost:3000/dashboard"
+      uid=62_10 link "Profile" url="http://localhost:3000/provider/profile"
+      uid=62_12 link "Bookings" url="http://localhost:3000/bookings"
+      uid=62_14 link "Sessions" url="http://localhost:3000/session"
+      uid=62_16 link "Conference" url="http://localhost:3000/conference"
+      uid=62_18 button "Sign out"
+    uid=62_19 button "Switch to light mode"
+  uid=62_44 button "Open Next.js Dev Tools" expandable haspopup="menu"
+  uid=62_45 alert atomic live="assertive" relevant="additions text"
+  uid=72_0 main
+    uid=72_1 link "← Dashboard" url="http://localhost:3000/"
+    uid=72_3 heading "Calendar & Bookings" level="1"
+    uid=72_4 link "+ New Booking" url="http://localhost:3000/booking"
+    uid=72_6 tab "All" selectable selected
+    uid=72_7 tab "Upcoming" selectable
+    uid=72_8 tab "Past" selectable
+    uid=72_9 tab "Cancelled" selectable
+    uid=72_10 heading "Bookings 1 entries" level="2"
+    uid=72_11 tab "List" selectable selected
+    uid=72_12 tab "Week" selectable
+    uid=72_13 tab "Month" selectable
+    uid=75_0 "NOV"
+    uid=75_1 "29"
+    uid=75_2 "Sun"
+    uid=75_3 link "02a24a0c-d656-4f8b-bec9-4f49e3c52dfc" url="http://localhost:3000/bookings/b3de32da-668d-419b-9256-48ae46b6fc30"
+    uid=75_5 "Confirmed"
+    uid=75_6 "7:00 PM – 8:00 PM"

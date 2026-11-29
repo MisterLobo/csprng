@@ -1,0 +1,18 @@
+Verbatim UI strings observed in this stage (a11y snapshots):
+
+Calendar & Bookings
+Bookings 1 entries
+02a24a0c-d656-4f8b-bec9-4f49e3c52dfc
+Pending
+Confirmed
+7:00 PM – 8:00 PM
+Simulating…
+
+Verbatim response body:
+
+{"booking":{"id":"b3de32da-668d-419b-9256-48ae46b6fc30","providerId":"02a24a0c-d656-4f8b-bec9-4f49e3c52dfc","slotStartUtc":"2026-11-29T11:00:00Z","slotEndUtc":"2026-11-29T12:00:00Z","status":3,"createdAt":"2026-11-29T10:39:58Z","slotOccupied":true,"confirmedAt":"2026-11-29T10:45:18Z","_confirmedAt":"confirmedAt"}}
+
+Verbatim console messages emitted during this stage (also in console.json):
+
+[Fast Refresh] rebuilding (1 args)
+[Fast Refresh] done in 148ms (1 args)

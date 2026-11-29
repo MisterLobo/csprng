@@ -1,0 +1,98 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:32:04Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session",
+    "payload_or_excerpt": "401 (pre-login route guard)",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=90"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:32:03Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (step 1)",
+    "payload_or_excerpt": "200; idempotency-key 51704b1f-7d75-4d33-8586-a9078d3636a5; OPAQUE credential response returned",
+    "source": "reqid=91; login-1.request.network-request"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:32:03Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (step 2)",
+    "payload_or_excerpt": "200; idempotency-key b08e4c41-ddf1-47eb-aa0e-bf5f2cfefdad; token JWT sub=8293bd45-f19e-d29b-32d7-bc39eae5b44b, roles=[c.independent]",
+    "source": "reqid=92; login-2.request.network-request"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:32:04Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/auth/session (POST /api/auth/session)",
+    "payload_or_excerpt": "200; POST /api/auth/session with {token:<Core JWT sub=8293bd45-f19e-d29b-32d7-bc39eae5b44b>,remember:false,refresh_token:<OPAQUE refresh record>}; response Set-Cookie csprng_auth_token=...; Path=/; HttpOnly; SameSite=lax",
+    "source": "reqid=93; session-post.request.network-request (response body no longer available in DevTools; headers preserved)"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:32:04Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/validate",
+    "payload_or_excerpt": "200 x2; dashboard JWT validation",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=107,108"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:32:05Z",
+    "endpoint_or_event": "GET http://localhost:3000/provider/profile -> redirect /provider/join",
+    "payload_or_excerpt": "200; profile route redirects to self-join intake because the in-memory wizard token cache is empty after a normal address-bar login (apps/web/src/app/provider/profile/page.tsx:11-16). No provider row was created or changed.",
+    "source": "reqid=110,132,133; after.snapshot.txt shows dashboard role c.independent; source file read-only"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:32:06Z",
+    "endpoint_or_event": "GET http://localhost:3001/api/v1/providers/join/evidence",
+    "payload_or_excerpt": "200 then 304; intake evidence descriptor fetched read-only; no submission made",
+    "source": "reqid=143,177; join-evidence-get.request.network-request"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:32:07Z",
+    "endpoint_or_event": "GET http://localhost:3000/provider/availability -> redirect /provider/join",
+    "payload_or_excerpt": "200; availability route redirects for the same reason (apps/web/src/app/provider/availability/page.tsx:11-16). Availability confirmed by preflight SQL below, not by this UI page.",
+    "source": "reqid=144,167,168"
+  },
+  {
+    "protocol": "DB",
+    "direction": "read-only->postgres:5432/csprng",
+    "timestamp": "2026-11-29T10:28:00Z",
+    "endpoint_or_event": "SELECT id, slug, display_name, status, service_types FROM tenant_ggwp.providers WHERE id='02a24a0c-d656-4f8b-bec9-4f49e3c52dfc'",
+    "payload_or_excerpt": "02a24a0c-d656-4f8b-bec9-4f49e3c52dfc | p_8293bd45f19e | Proof Provider 2 | active | [\"consultation\"] | Asia/Manila | 0",
+    "source": "psql read-only preflight using apps/core/.env DSN with sslmode=disable (explicit columns)"
+  },
+  {
+    "protocol": "DB",
+    "direction": "read-only->postgres:5432/csprng",
+    "timestamp": "2026-11-29T10:28:00Z",
+    "endpoint_or_event": "SELECT day_of_week,start_local,end_local,timezone,is_active FROM tenant_ggwp.availability_blocks WHERE provider_id='02a24a0c-d656-4f8b-bec9-4f49e3c52dfc' ORDER BY day_of_week",
+    "payload_or_excerpt": "7 rows, days 0-6, 00:00:00-23:00:00, Europe/London, is_active=t (count=7)",
+    "source": "psql read-only preflight (explicit columns)"
+  },
+  {
+    "protocol": "DB",
+    "direction": "read-only->postgres:5432/csprng",
+    "timestamp": "2026-11-29T10:28:00Z",
+    "endpoint_or_event": "SELECT provider_id,event_type,attempts,processed,dead_letter FROM tenant_ggwp.provider_activation_outbox WHERE provider_id='02a24a0c-...' / SELECT provider_id,model_version,model_dimension,is_stale,vector_dims(embedding) FROM tenant_ggwp.provider_embeddings WHERE provider_id='02a24a0c-...'",
+    "payload_or_excerpt": "outbox processed=t attempts=0 dead_letter=f; embedding model_dimension=768 vector_dims=768 is_stale=f",
+    "source": "psql read-only preflight (explicit columns)"
+  },
+  {
+    "protocol": "DB",
+    "direction": "read-only->postgres:5432/csprng",
+    "timestamp": "2026-11-29T10:28:00Z",
+    "endpoint_or_event": "SELECT id, properties::text FROM graph_tenant_ggwp.\"Provider\" WHERE properties::text LIKE '%02a24a0c-d656-4f8b-bec9-4f49e3c52dfc%'",
+    "payload_or_excerpt": "exactly one vertex id=1125899906842668, properties {\"tenant_id\": \"ggwp\", \"provider_id\": \"02a24a0c-d656-4f8b-bec9-4f49e3c52dfc\"}",
+    "source": "psql read-only AGE label-table probe (explicit columns)"
+  }
+]

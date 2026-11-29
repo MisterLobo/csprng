@@ -1,0 +1,82 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:37:42Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/discovery/ranked (attempt 1, fresh consumer)",
+    "payload_or_excerpt": "200; request structuredEnvelope dateTime=today, timeWindow 2026-11-29T18:34:00+08:00→2026-11-30T00:00:00+08:00; response {\"providers\":[]}; UI: No providers are available right now. Please try again shortly.",
+    "source": "reqid=266; ranked.request.network-request / ranked.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:37:42Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/discovery/providers (direct-supply fallback, attempt 1)",
+    "payload_or_excerpt": "200; {\"providers\":[]} — gateway DEV-ONLY stub apps/gateway/src/discovery/discovery.controller.ts:108-123 returns an empty list",
+    "source": "reqid=267; providers.response.network-response; source file read-only"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:38:12Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/discovery/ranked (attempt 2, tenant-matched consumer alice.live)",
+    "payload_or_excerpt": "200; {\"providers\":[]} again; no Stage-8 audit row appeared in tenant_ggwp.search_audit_log; consistent with G's degraded embedding path returning no results (apps/core/internal/server/pipeline_wiring.go:218-226)",
+    "source": "reqid=325; chrome-devtools-nomedia list_network_requests; read-only SQL on tenant_ggwp.search_audit_log"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:38:32Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/discovery/ranked (attempt 3)",
+    "payload_or_excerpt": "200; request timeWindow 2026-11-29T18:38:00+08:00→2026-11-30T00:00:00+08:00; UI rendered card Proof Provider 2 / Next available: Nov 29, 2026, 7:00 PM with Book link carrying provider_id=02a24a0c-d656-4f8b-bec9-4f49e3c52dfc",
+    "source": "reqid=364; ranked-success.request.network-request; results.png / results.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:38:34Z",
+    "endpoint_or_event": "GET http://localhost:3000/booking?provider_id=02a24a0c-d656-4f8b-bec9-4f49e3c52dfc&slots=... (Book link clicked)",
+    "payload_or_excerpt": "200; booking form shows Proof Provider 2, Service Math Tutoring, 2026-11-29, available times 7:00 PM–11:00 PM; future slot 7:00 PM selected",
+    "source": "reqid=365; results.snapshot.txt / booking form a11y snapshot"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:39:34Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/booking/providers/02a24a0c-d656-4f8b-bec9-4f49e3c52dfc/public",
+    "payload_or_excerpt": "200; public provider card used by the booking form",
+    "source": "reqid=367"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:39:58Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/booking/bookings",
+    "payload_or_excerpt": "201; request {\"provider_id\":\"02a24a0c-d656-4f8b-bec9-4f49e3c52dfc\",\"slot_start\":\"2026-11-29T11:00:00Z\",\"slot_end\":\"2026-11-29T12:00:00Z\"}; response {\"booking_id\":\"b3de32da-668d-419b-9256-48ae46b6fc30\",\"status\":\"PENDING\",\"created_at\":\"2026-11-29T10:39:58Z\",\"expires_at\":\"2026-11-29T10:54:58Z\"}",
+    "source": "reqid=368; booking-create.request.network-request / booking-create.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:40:10Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/bookings?page_size=100",
+    "payload_or_excerpt": "200; /bookings list shows one entry with provider 02a24a0c-d656-4f8b-bec9-4f49e3c52dfc, status Pending, 7:00 PM – 8:00 PM, Continue to payment and Simulate Payment controls",
+    "source": "reqid=393; bookings.png / bookings.snapshot.txt"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:38:32Z",
+    "endpoint_or_event": "Composed search completion",
+    "payload_or_excerpt": "apps/core/internal/server/pipeline_wiring.go:293 authLogInfo(\"composed search: completed\", zap.Int(\"candidates_in\"...), zap.Int(\"candidates_out\"...), zap.Bool(\"degraded\"...), zap.Bool(\"graph_fallback\"...))",
+    "source": "read-only grep of apps/core/internal/server/pipeline_wiring.go:293 (source excerpt, not a captured runtime log line)"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:39:58Z",
+    "endpoint_or_event": "Booking journey registration",
+    "payload_or_excerpt": "apps/core/internal/server/server.go:2027 log.Info(\"server: booking journey service registered with Temporal workflow client\")",
+    "source": "read-only grep of apps/core/internal/server/server.go:2027 (source excerpt, not a captured runtime log line)"
+  }
+]

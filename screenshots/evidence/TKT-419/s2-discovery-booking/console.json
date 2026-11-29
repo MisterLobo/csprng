@@ -1,0 +1,73 @@
+[
+  {
+    "msgid": 25,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 26, "type": "log", "text": "[HMR] connected (1 args)" },
+  {
+    "msgid": 27,
+    "type": "issue",
+    "text": "SharedArrayBuffer usage is restricted to cross-origin isolated sites (count: 1)"
+  },
+  {
+    "msgid": 28,
+    "type": "issue",
+    "text": "Deprecated feature used (count: 1)"
+  },
+  {
+    "msgid": 29,
+    "type": "log",
+    "text": "Pipeline result (JSON): {\n  \"envelope\": {\n    \"language\": \"en\",\n    \"urgency\": \"soon\",\n    \"dateTime\": \"today\",\n    \"currency\": \"USD\",\n    \"priceAmount\": 5,\n    \"abuseDetected\": false,\n    \"timeZone\": \"Asia/Manila\",\n    \"timeWindow\": {\n      \"start\": \"2026-11-29T18:37:00+08:00\",\n      \"end\": \"2026-11-30T00:00:00+08:00\"\n    }\n  },\n  \"confidence\": {\n    \"serviceType\": {\n      \"confidence\": 0.5037310943374593\n    },\n    \"subject\": {\n      \"confidence\": 0.16510340028402629\n    },\n    \"time\": {\n      \"confidence\": 0\n    },\n    \"language\": {\n      \"value\": \"en\",\n      \"confidence\": 0.5\n    },\n    \"audience\": {\n      \"confidence\": 0\n    },\n    \"urgency\": {\n      \"value\": \"soon\",\n      \"confidence\": 1\n    },\n    \"timezone\": {\n      \"confidence\": 0\n    },\n    \"dateTime\": {\n      \"value\": \"today\",\n      \"confidence\": 1\n    },\n    \"currency\": {\n      \"value\": \"USD\",\n      \"confidence\": 0.5\n    },\n    \"price\": {\n      \"confidence\": 0\n    },\n    \"priceAmount\": {\n      \"value\": 5,\n      \"confidence\": 0.5\n    },\n    \"country\": {\n      \"confidence\": 0\n    },\n    \"intentConfidence\": 0.5037310943374593\n  },\n  \"modelVersion\": \"hf-minilm-L6-v2-384-v1\"\n} (2 args)"
+  },
+  { "msgid": 30, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 31,
+    "type": "log",
+    "text": "[Fast Refresh] done in 155ms (1 args)"
+  },
+  {
+    "msgid": 32,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 33, "type": "log", "text": "[HMR] connected (1 args)" },
+  {
+    "msgid": 34,
+    "type": "issue",
+    "text": "SharedArrayBuffer usage is restricted to cross-origin isolated sites (count: 1)"
+  },
+  {
+    "msgid": 35,
+    "type": "issue",
+    "text": "Deprecated feature used (count: 1)"
+  },
+  {
+    "msgid": 36,
+    "type": "log",
+    "text": "Pipeline result (JSON): {\n  \"envelope\": {\n    \"language\": \"en\",\n    \"urgency\": \"soon\",\n    \"dateTime\": \"today\",\n    \"currency\": \"USD\",\n    \"priceAmount\": 5,\n    \"abuseDetected\": false,\n    \"timeZone\": \"Asia/Manila\",\n    \"timeWindow\": {\n      \"start\": \"2026-11-29T18:38:00+08:00\",\n      \"end\": \"2026-11-30T00:00:00+08:00\"\n    }\n  },\n  \"confidence\": {\n    \"serviceType\": {\n      \"confidence\": 0.5037310943374593\n    },\n    \"subject\": {\n      \"confidence\": 0.16510340028402629\n    },\n    \"time\": {\n      \"confidence\": 0\n    },\n    \"language\": {\n      \"value\": \"en\",\n      \"confidence\": 0.5\n    },\n    \"audience\": {\n      \"confidence\": 0\n    },\n    \"urgency\": {\n      \"value\": \"soon\",\n      \"confidence\": 1\n    },\n    \"timezone\": {\n      \"confidence\": 0\n    },\n    \"dateTime\": {\n      \"value\": \"today\",\n      \"confidence\": 1\n    },\n    \"currency\": {\n      \"value\": \"USD\",\n      \"confidence\": 0.5\n    },\n    \"price\": {\n      \"confidence\": 0\n    },\n    \"priceAmount\": {\n      \"value\": 5,\n      \"confidence\": 0.5\n    },\n    \"country\": {\n      \"confidence\": 0\n    },\n    \"intentConfidence\": 0.5037310943374593\n  },\n  \"modelVersion\": \"hf-minilm-L6-v2-384-v1\"\n} (2 args)"
+  },
+  { "msgid": 37, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 38,
+    "type": "log",
+    "text": "[Fast Refresh] done in 211ms (1 args)"
+  },
+  {
+    "msgid": 39,
+    "type": "issue",
+    "text": "No label associated with a form field (count: 1)"
+  },
+  { "msgid": 40, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 41,
+    "type": "log",
+    "text": "[Fast Refresh] done in 171ms (1 args)"
+  },
+  {
+    "msgid": 42,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 43, "type": "log", "text": "[HMR] connected (1 args)" }
+]
