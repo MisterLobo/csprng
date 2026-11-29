@@ -48,7 +48,7 @@ use socketioxide::extract::{AckSender, Data, SocketRef, State, TryData};
 use socketioxide::handler::ConnectHandler;
 
 use crate::rtc::Sfu;
-use crate::rtc::authorize::{Authorizer, ProducerRegistry};
+use crate::rtc::authorize::{Authorizer, ConsumerRegistry, ProducerRegistry};
 use crate::rtc::signaling::debug_cause::{
     RedactedRoomError, debug_cause, live_session_stage, startup_debug_enabled,
 };
@@ -128,6 +128,9 @@ pub struct PeerTransports {
     /// as the transport entries, so a departed socket is never advertised
     /// as a live peer.
     pub aliases: PeerAliasRegistry,
+    /// TKT-207ao: the strong consumer handles this plane authorized for its
+    /// peers. Released by the same disposal that takes these transports.
+    pub consumers: ConsumerRegistry,
 }
 
 impl PeerTransports {
@@ -1250,7 +1253,17 @@ pub async fn handle_client_message_for_peer(
             producer_id,
             rtp_capabilities,
         } => {
-            let consumed = auth
+            // TKT-207ao: before the grant is built, arm the authorizer with the
+            // validated owner and the retention registry. `authorize_consume`
+            // inserts the strong consumer at grant creation, so the ack below
+            // can read from the grant and drop it without closing the consumer
+            // on the worker. A direct caller has no owner key and retains
+            // nothing (fail closed, no partial key).
+            let consume_auth = match peer_id {
+                Some(peer) => auth.with_consumer_retention(&state.peer_transports.consumers, peer),
+                None => auth,
+            };
+            let consumed = consume_auth
                 .authorize_consume(
                     tenant_id,
                     room_id,
@@ -1370,6 +1383,14 @@ pub fn dispose_peer(
             transports_disposed += 1;
         }
     }
+
+    // TKT-207ao: release the departing peer's retained consumers on the same
+    // leave/disconnect/transport-teardown path. The tenant+room+owner-peer key
+    // is exact, so another tenant's consumer survives this disposal.
+    state
+        .peer_transports
+        .consumers
+        .forget_by_owner(tenant_id, room_id, peer_id);
 
     let room = state.room_lifecycle.leave(tenant_id, room_id, peer_id);
     // TKT-207aj: producer cleanup is unconditional. A refused leave

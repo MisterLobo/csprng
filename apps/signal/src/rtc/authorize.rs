@@ -37,8 +37,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mediasoup::prelude::{
-    ConsumeError, Consumer, ConsumerOptions, MediaKind, Producer, ProducerId, ProducerOptions,
-    RtpCapabilities, TransportId,
+    ConsumeError, Consumer, ConsumerId, ConsumerOptions, MediaKind, Producer, ProducerId,
+    ProducerOptions, RtpCapabilities, TransportId,
 };
 use mediasoup::router::RouterId;
 use mediasoup::transport::Transport;
@@ -395,6 +395,136 @@ impl ProducerRegistry {
     }
 }
 
+/// What the server knows about one authorized consumer: the tenant/room and
+/// validated owner peer that requested it, the producer it consumes, the
+/// server-created consumer id, and the strong mediasoup `Consumer` handle that
+/// keeps the worker-side consumer alive. No client payload contributes a field.
+///
+/// mediasoup 0.33.1 closes a consumer when its last strong handle is dropped
+/// (`mediasoup-0.33.1/src/router/consumer.rs:748-758`), so the signaling ack
+/// cannot be its only owner. Holding the handle here ties the consumer's
+/// lifetime to its authorization; dropping this record is the release.
+struct ConsumerRecord {
+    tenant_id: String,
+    room_id: String,
+    owner_peer_id: String,
+    producer_id: ProducerId,
+    consumer_id: ConsumerId,
+    handle: Consumer,
+}
+
+/// Consumers this runtime authorized, keyed by the full
+/// `(tenant, room, owner peer, consumer id)` identity.
+///
+/// The compound key is the isolation boundary: a disposal naming one
+/// tenant/room/peer cannot drop another tenant's consumer. A key whose three
+/// identity parts cannot all be resolved is refused rather than stored under a
+/// partial key.
+#[derive(Default)]
+pub struct ConsumerRegistry {
+    inner: Mutex<HashMap<(String, String, String, ConsumerId), ConsumerRecord>>,
+}
+
+impl ConsumerRegistry {
+    /// An empty registry.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Consumers retained so far.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        lock(&self.inner).len()
+    }
+
+    /// Whether no consumer has been retained.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Retain the mediasoup `Consumer` created by an authorized consume.
+    ///
+    /// Returns `false` — storing nothing — when the tenant, room or owner peer
+    /// cannot be resolved. Failure is fail-closed: the caller must not ack a
+    /// consumer it cannot keep alive.
+    pub fn retain(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        owner_peer_id: &str,
+        producer_id: ProducerId,
+        consumer: &Consumer,
+    ) -> bool {
+        if tenant_id.is_empty() || room_id.is_empty() || owner_peer_id.is_empty() {
+            return false;
+        }
+        let consumer_id = consumer.id();
+        let key = (
+            tenant_id.to_owned(),
+            room_id.to_owned(),
+            owner_peer_id.to_owned(),
+            consumer_id,
+        );
+        lock(&self.inner).insert(
+            key,
+            ConsumerRecord {
+                tenant_id: tenant_id.to_owned(),
+                room_id: room_id.to_owned(),
+                owner_peer_id: owner_peer_id.to_owned(),
+                producer_id,
+                consumer_id,
+                handle: consumer.clone(),
+            },
+        );
+        true
+    }
+
+    /// The producer this retained consumer was authorized to consume.
+    #[must_use]
+    pub fn producer_of(&self, consumer_id: &ConsumerId) -> Option<ProducerId> {
+        lock(&self.inner)
+            .values()
+            .find(|record| record.consumer_id == *consumer_id)
+            .map(|record| record.producer_id)
+    }
+
+    /// Whether a retained consumer is still present and open on its worker.
+    #[must_use]
+    pub fn is_live(&self, consumer_id: &ConsumerId) -> bool {
+        lock(&self.inner)
+            .values()
+            .any(|record| record.consumer_id == *consumer_id && !record.handle.closed())
+    }
+
+    /// Release every consumer this tenant/room/peer owns. Called synchronously
+    /// from the peer-disposal path that closes the same peer's transports; the
+    /// full key makes a leave tenant- and peer-scoped.
+    pub fn forget_by_owner(
+        &self,
+        tenant_id: &str,
+        room_id: &str,
+        owner_peer_id: &str,
+    ) -> Vec<ConsumerId> {
+        let mut inner = lock(&self.inner);
+        let keys: Vec<_> = inner
+            .iter()
+            .filter(|(_, record)| {
+                record.tenant_id == tenant_id
+                    && record.room_id == room_id
+                    && record.owner_peer_id == owner_peer_id
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        let released: Vec<ConsumerId> = keys.iter().map(|key| key.3).collect();
+        for key in keys {
+            inner.remove(&key);
+        }
+        released
+    }
+}
+
 /// Gate 3 as a pure predicate: whether this producer was authorized in exactly
 /// this tenant-scoped room. [`Authorizer::authorize_consume`] runs this before
 /// mediasoup is consulted, so a guessed, stale or cross-room id is refused.
@@ -419,6 +549,11 @@ pub struct Authorizer<'a> {
     rooms: &'a RoomRouterMap,
     transports: &'a TransportRegistry,
     producers: &'a ProducerRegistry,
+    /// The consumer retention target and validated owner, armed only on the
+    /// socket path where an owner peer is available. A direct media-plane
+    /// caller has neither and therefore retains nothing (fail closed).
+    consumers: Option<&'a ConsumerRegistry>,
+    consumer_owner: Option<&'a str>,
 }
 
 impl std::fmt::Debug for Authorizer<'_> {
@@ -439,7 +574,24 @@ impl<'a> Authorizer<'a> {
             rooms,
             transports,
             producers,
+            consumers: None,
+            consumer_owner: None,
         }
+    }
+
+    /// Arm this authorizer with the consumer registry and the ticket-derived
+    /// owner peer, so a consume grant retains its worker consumer at creation.
+    /// Called from the socket path before `authorize_consume`; the direct
+    /// media-plane path stays unarmed and cannot write a partial key.
+    #[must_use]
+    pub fn with_consumer_retention(
+        mut self,
+        consumers: &'a ConsumerRegistry,
+        owner_peer_id: &'a str,
+    ) -> Self {
+        self.consumers = Some(consumers);
+        self.consumer_owner = Some(owner_peer_id);
+        self
     }
 
     /// Gates 1 and 2: resolve the room, then confirm the named transport belongs
@@ -642,6 +794,26 @@ impl<'a> Authorizer<'a> {
                     reason: other.to_string(),
                 },
             })?;
+
+        // mediasoup closes a consumer when its last strong handle is dropped.
+        // Retain one here, at grant creation, so the signaling ack can build
+        // from the grant and drop it without tearing the worker consumer down.
+        // The key is the full tenant/room/owner identity; an unresolved key is
+        // refused instead of silently retaining under a partial key.
+        if let (Some(consumers), Some(owner_peer_id)) = (self.consumers, self.consumer_owner)
+            && !consumers.retain(
+                route.tenant_id(),
+                route.room_id().as_str(),
+                owner_peer_id,
+                *producer_id,
+                &consumer,
+            )
+        {
+            return Err(AuthorizationError::ConsumeRefused {
+                room_id: route.room_id().clone(),
+                reason: "consumer retention key unresolved".to_owned(),
+            });
+        }
 
         Ok(ConsumeGrant {
             room_id: route.room_id().clone(),

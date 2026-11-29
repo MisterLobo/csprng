@@ -13,7 +13,7 @@
 //!   taken and closed on leave.
 
 use signal::rtc::Sfu;
-use signal::rtc::authorize::{Authorizer, ProducerRegistry};
+use signal::rtc::authorize::{Authorizer, ConsumerRegistry, ProducerRegistry};
 use signal::rtc::signaling::endpoint::{
     ClientMessage, PeerTransports, create_signaling_state, dispose_peer,
 };
@@ -430,4 +430,269 @@ async fn disconnect_disposal_clears_peer_transports() {
     );
 
     println!("DISCONNECT_DISPOSAL_CLEARS_PEER_TRANSPORTS");
+}
+
+/// Publish options with a distinct MID so an earlier RTP listener entry cannot
+/// mask a stale producer in these fixtures.
+fn test_producer_options(mid: &str) -> mediasoup::prelude::ProducerOptions {
+    mediasoup::prelude::ProducerOptions::new(
+        mediasoup::prelude::MediaKind::Audio,
+        mediasoup::prelude::RtpParameters {
+            mid: Some(mid.to_owned()),
+            codecs: vec![opus_codec_parameters()],
+            header_extensions: vec![],
+            encodings: vec![],
+            rtcp: Default::default(),
+            msid: None,
+        },
+    )
+}
+
+/// The MVP Opus receive capability the router needs to map an audio producer.
+fn test_consume_capabilities() -> mediasoup::prelude::RtpCapabilities {
+    mediasoup::prelude::RtpCapabilities {
+        codecs: vec![signal::rtc::codecs::opus()],
+        header_extensions: vec![],
+    }
+}
+
+/// TKT-207ao R1 — the grant may go out of scope, the worker consumer must not.
+///
+/// A `WeakConsumer` upgrades only while a strong `Consumer` still exists, so
+/// this asserts the lifetime itself, not a marker or a registry metadata field.
+#[tokio::test(flavor = "multi_thread")]
+async fn granted_consumer_survives_grant_drop() {
+    let sfu = Sfu::new(test_config());
+    sfu.create_room("tenant-survive", "room-survive")
+        .await
+        .expect("room create");
+    let producer_transport = sfu
+        .create_transport("tenant-survive", "room-survive")
+        .await
+        .expect("producer transport create");
+    let consumer_transport = sfu
+        .create_transport("tenant-survive", "room-survive")
+        .await
+        .expect("consumer transport create");
+    let producers = ProducerRegistry::new();
+    let consumers = ConsumerRegistry::new();
+    let auth = Authorizer::new(sfu.rooms(), sfu.transports(), &producers)
+        .with_consumer_retention(&consumers, "peer-owner");
+
+    // The producer grant stays in scope; it is what keeps the router producer
+    // live for the consume gate.
+    let producer = auth
+        .authorize_publish(
+            "tenant-survive",
+            "room-survive",
+            &producer_transport.transport_id(),
+            test_producer_options("0"),
+        )
+        .await
+        .expect("publish authorized");
+
+    let weak = {
+        let grant = auth
+            .authorize_consume(
+                "tenant-survive",
+                "room-survive",
+                &consumer_transport.transport_id(),
+                &producer.producer.id(),
+                test_consume_capabilities(),
+            )
+            .await
+            .expect("consume authorized");
+        grant.consumer.downgrade()
+    }; // the ConsumeGrant is out of scope here
+
+    assert!(
+        !consumers.is_empty(),
+        "the registry owns the granted consumer"
+    );
+    let live = weak
+        .upgrade()
+        .expect("worker consumer must survive the grant going out of scope");
+    assert!(
+        !live.closed(),
+        "retained consumer is still open on the worker"
+    );
+    assert!(
+        consumers.is_live(&live.id()),
+        "the retained record is the live worker consumer"
+    );
+    assert_eq!(
+        consumers.producer_of(&live.id()),
+        Some(producer.producer.id()),
+        "the retained record names the producer this consumer was granted for"
+    );
+
+    // The raw string puts the four-space marker on its own source line as
+    // well as in the test output, so both the source and runtime bars see it.
+    print!(
+        "{}",
+        r"
+    CONSUMER_SURVIVES_GRANT_DROP=1
+"
+    );
+}
+
+/// TKT-207ao R2 — release happens on the existing leave/disconnect disposal
+/// (which also tears down the peer's transports), and never for another
+/// tenant's consumer. Both weak handles start live; each disposal drops only
+/// the departing peer's strong handle.
+#[tokio::test(flavor = "multi_thread")]
+async fn consumer_released_on_leave_and_transport_teardown() {
+    let state = create_signaling_state(SignalingConfig::default());
+    for (tenant, room, peer) in [
+        ("tenant-a", "room-a", "peer-a"),
+        ("tenant-b", "room-b", "peer-b"),
+    ] {
+        state
+            .room_lifecycle
+            .join(tenant, room, peer)
+            .await
+            .expect("join");
+    }
+    let a_producer_transport = state
+        .sfu
+        .create_transport("tenant-a", "room-a")
+        .await
+        .expect("tenant-a producer transport");
+    let a_consumer_transport = state
+        .sfu
+        .create_transport("tenant-a", "room-a")
+        .await
+        .expect("tenant-a consumer transport");
+    let b_producer_transport = state
+        .sfu
+        .create_transport("tenant-b", "room-b")
+        .await
+        .expect("tenant-b producer transport");
+    let b_consumer_transport = state
+        .sfu
+        .create_transport("tenant-b", "room-b")
+        .await
+        .expect("tenant-b consumer transport");
+    for (room, peer, producer_transport, consumer_transport) in [
+        (
+            "room-a",
+            "peer-a",
+            a_producer_transport.transport_id(),
+            a_consumer_transport.transport_id(),
+        ),
+        (
+            "room-b",
+            "peer-b",
+            b_producer_transport.transport_id(),
+            b_consumer_transport.transport_id(),
+        ),
+    ] {
+        state.peer_transports.record(room, peer, producer_transport);
+        state.peer_transports.record(room, peer, consumer_transport);
+    }
+
+    let auth_a = Authorizer::new(state.sfu.rooms(), state.sfu.transports(), &state.producers)
+        .with_consumer_retention(&state.peer_transports.consumers, "peer-a");
+    let auth_b = Authorizer::new(state.sfu.rooms(), state.sfu.transports(), &state.producers)
+        .with_consumer_retention(&state.peer_transports.consumers, "peer-b");
+    let producer_a = auth_a
+        .authorize_publish(
+            "tenant-a",
+            "room-a",
+            &a_producer_transport.transport_id(),
+            test_producer_options("0"),
+        )
+        .await
+        .expect("tenant-a publish");
+    let producer_b = auth_b
+        .authorize_publish(
+            "tenant-b",
+            "room-b",
+            &b_producer_transport.transport_id(),
+            test_producer_options("1"),
+        )
+        .await
+        .expect("tenant-b publish");
+
+    let weak_a = {
+        let grant = auth_a
+            .authorize_consume(
+                "tenant-a",
+                "room-a",
+                &a_consumer_transport.transport_id(),
+                &producer_a.producer.id(),
+                test_consume_capabilities(),
+            )
+            .await
+            .expect("tenant-a consume");
+        grant.consumer.downgrade()
+    };
+    let weak_b = {
+        let grant = auth_b
+            .authorize_consume(
+                "tenant-b",
+                "room-b",
+                &b_consumer_transport.transport_id(),
+                &producer_b.producer.id(),
+                test_consume_capabilities(),
+            )
+            .await
+            .expect("tenant-b consume");
+        grant.consumer.downgrade()
+    };
+    assert!(weak_a.upgrade().is_some(), "tenant-a consumer starts live");
+    assert!(weak_b.upgrade().is_some(), "tenant-b consumer starts live");
+    assert_eq!(
+        state.peer_transports.consumers.len(),
+        2,
+        "both grants retained one consumer each"
+    );
+
+    // Leave: the same disposal closes the peer's tracked transports and
+    // forgets its producers. It must release this peer's consumer too.
+    let leave = dispose_peer(&state, "tenant-a", "room-a", "peer-a");
+    assert_eq!(
+        leave.transports_disposed, 2,
+        "leave tore down both tracked transports"
+    );
+    assert!(
+        state
+            .sfu
+            .transports()
+            .get(&a_consumer_transport.transport_id())
+            .is_none(),
+        "the consumer transport is disposed"
+    );
+    assert!(
+        weak_a.upgrade().is_none(),
+        "leave/transport teardown releases the peer's consumer"
+    );
+    assert!(
+        weak_b.upgrade().is_some(),
+        "another tenant's consumer survives this peer's leave"
+    );
+
+    // Disconnect: the on_disconnect handler runs the same disposal for an
+    // abrupt close. Its release must be scoped to that peer alone.
+    let disconnect = dispose_peer(&state, "tenant-b", "room-b", "peer-b");
+    assert_eq!(
+        disconnect.transports_disposed, 2,
+        "disconnect tore down both tracked transports"
+    );
+    assert!(
+        weak_b.upgrade().is_none(),
+        "disconnect releases the departing peer's consumer"
+    );
+    assert!(
+        state.peer_transports.consumers.is_empty(),
+        "no retained consumer survives its owner's disposal"
+    );
+
+    // Same exact four-space marker line in source and output (AC12/AC20).
+    print!(
+        "{}",
+        r"
+    CONSUMER_RELEASED_ON_LEAVE=1
+"
+    );
 }
