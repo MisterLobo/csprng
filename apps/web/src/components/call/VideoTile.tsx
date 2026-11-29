@@ -3,6 +3,35 @@
 import { useEffect, useRef } from 'react';
 import styles from './VideoTile.module.css';
 
+/**
+ * TKT-207ap diagnostic: Next.js inlines NODE_ENV at build time, so in a
+ * production bundle this folds to `false` and the guarded debug calls are
+ * dropped with their literals. This tile has no alias/id to print.
+ */
+const RTC_DEBUG = process.env.NODE_ENV !== 'production';
+
+/** Kind/enabled/state only — never a track id, label or stream id. */
+function summarizeTracks(stream: MediaStream | null): string {
+  if (stream === null || typeof stream.getTracks !== 'function') return 'none';
+  return stream
+    .getTracks()
+    .map(
+      (track) =>
+        `${track.kind}:${track.enabled !== false ? 'on' : 'off'}:${track.readyState}`,
+    )
+    .join(',');
+}
+
+/** A fixed rejection class token — never the error object or its message. */
+function playErrorClass(error: unknown): string {
+  if (
+    error instanceof Error &&
+    (error.name === 'AbortError' || error.name === 'NotAllowedError')
+  )
+    return error.name;
+  return 'other';
+}
+
 export type TileVariant = 'remote' | 'local';
 export type TileQuality = 'good' | 'poor';
 
@@ -60,6 +89,22 @@ export default function VideoTile({
   const localCameraOff = variant === 'local' && videoOff && !hasLiveVideo;
   const showVideo = stream !== null && hasLiveVideo && !localCameraOff;
 
+  // One line per render decision, keyed on the decision inputs so a single
+  // rejoin does not repeat identical lines on unrelated rerenders.
+  useEffect(() => {
+    if (RTC_DEBUG) {
+      console.debug(
+        '[rtc-diag] tile_render',
+        variant,
+        showVideo,
+        hasLiveVideo,
+        stream !== null,
+        videoOff,
+        summarizeTracks(stream),
+      );
+    }
+  }, [variant, showVideo, hasLiveVideo, stream, videoOff]);
+
   // The <video> mounts only when `showVideo` flips true, which can happen
   // WITHOUT a change to `stream` identity (a track turns live/enabled late).
   // Re-run on that gate so the late-mounted element still gets `srcObject`
@@ -67,8 +112,32 @@ export default function VideoTile({
   useEffect(() => {
     const el = videoRef.current;
     if (el !== null && stream !== null && hasLiveVideo) {
+      const alreadySame = el.srcObject === stream;
+      if (RTC_DEBUG) {
+        console.debug(
+          '[rtc-diag] tile_attach',
+          variant,
+          summarizeTracks(stream),
+          alreadySame,
+        );
+      }
       el.srcObject = stream;
-      void Promise.resolve(el.play()).catch(() => undefined);
+      void Promise.resolve(el.play())
+        .then(() => {
+          if (RTC_DEBUG) {
+            console.debug('[rtc-diag] tile_play_ok', variant);
+          }
+        })
+        .catch((error: unknown) => {
+          if (RTC_DEBUG) {
+            // Fixed class token only — never the error object or its message.
+            console.error(
+              '[rtc-diag] tile_play_reject',
+              variant,
+              playErrorClass(error),
+            );
+          }
+        });
     }
   }, [stream, hasLiveVideo, showVideo]);
 

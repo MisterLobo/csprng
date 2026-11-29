@@ -34,6 +34,13 @@ import {
   type TransportDirection,
 } from './transport';
 
+/**
+ * TKT-207ap diagnostic: Next.js inlines NODE_ENV at build time, so in a
+ * production bundle this folds to `false` and the guarded debug calls are
+ * dropped with their literals. No wire, id or PII is ever logged.
+ */
+const RTC_DEBUG = process.env.NODE_ENV !== 'production';
+
 export const MEDIA_JOIN_ACK_INVALID = 'rtc: join ack invalid';
 export const MEDIA_CAPABILITIES_EMPTY = 'rtc: join ack rtp capabilities empty';
 export const MEDIA_TRANSPORT_PARAMS_INVALID =
@@ -608,34 +615,89 @@ export async function createMediaPlane(
       return plane.publishTrack(kind, track);
     },
     async attachRemote(producerId, kind) {
-      if (
-        typeof producerId !== 'string' ||
-        producerId.length === 0 ||
-        typeof recvNative.consume !== 'function'
-      )
-        throw new Error('rtc: native consume unavailable');
-      // Signal grants a Consumer ONLY on the tagged `consume` clientmessage.
-      // mediasoup-client 3.x has no grant-bearing `consume` event, and router
-      // capabilities are not consumable rtp_parameters — obtain the server's
-      // exact grant over signaling FIRST and fail closed if it is malformed.
-      const grant = await plane.consume(producerId);
-      if (
-        !isObject(grant.rtp_parameters) ||
-        Object.keys(grant.rtp_parameters).length === 0
-      )
-        throw new Error(MEDIA_ACK_REFUSED);
-      grantedConsumers.set(producerId, grant);
-      const consumed = await recvNative.consume({
-        id: grant.consumer_id,
-        producerId,
-        kind: grant.kind ?? kind,
-        rtpParameters: grant.rtp_parameters,
-      });
-      const track = consumed.track;
-      if (track === undefined)
-        throw new Error('rtc: native remote track missing');
-      const factory = options.mediaStreamFactory;
-      return factory === undefined ? new MediaStream([track]) : factory(track);
+      if (RTC_DEBUG) {
+        console.debug('[rtc-diag] consume_start', producerId, kind);
+      }
+      try {
+        if (
+          typeof producerId !== 'string' ||
+          producerId.length === 0 ||
+          typeof recvNative.consume !== 'function'
+        )
+          throw new Error('rtc: native consume unavailable');
+        // Signal grants a Consumer ONLY on the tagged `consume` clientmessage.
+        // mediasoup-client 3.x has no grant-bearing `consume` event, and router
+        // capabilities are not consumable rtp_parameters — obtain the server's
+        // exact grant over signaling FIRST and fail closed if it is malformed.
+        const grant = await plane.consume(producerId);
+        const rtpParameters = grant.rtp_parameters;
+        const rtpKeyCount = isObject(rtpParameters)
+          ? Object.keys(rtpParameters).length
+          : 0;
+        const grantMalformed = rtpKeyCount === 0;
+        if (grantMalformed) {
+          if (RTC_DEBUG) {
+            console.error(
+              '[rtc-diag] consume_grant_refused',
+              producerId,
+              grant.kind,
+            );
+          }
+          throw new Error(MEDIA_ACK_REFUSED);
+        }
+        if (RTC_DEBUG) {
+          console.debug(
+            '[rtc-diag] consume_grant',
+            producerId,
+            grant.kind,
+            rtpKeyCount,
+          );
+        }
+        grantedConsumers.set(producerId, grant);
+        const consumed = await recvNative.consume({
+          id: grant.consumer_id,
+          producerId,
+          kind: grant.kind ?? kind,
+          rtpParameters: grant.rtp_parameters,
+        });
+        const track = consumed.track;
+        if (track === undefined) {
+          if (RTC_DEBUG) {
+            console.debug(
+              '[rtc-diag] consume_track',
+              producerId,
+              undefined,
+              undefined,
+              undefined,
+              false,
+            );
+          }
+          throw new Error('rtc: native remote track missing');
+        }
+        const factory = options.mediaStreamFactory;
+        const stream =
+          factory === undefined ? new MediaStream([track]) : factory(track);
+        if (RTC_DEBUG) {
+          console.debug(
+            '[rtc-diag] consume_track',
+            producerId,
+            track.kind,
+            track.enabled,
+            track.readyState,
+            isObject(stream),
+          );
+        }
+        return stream;
+      } catch (error) {
+        if (RTC_DEBUG) {
+          // Class only — never `error.message`, which can carry ids/PII.
+          console.error(
+            '[rtc-diag] consume_error',
+            error instanceof Error ? error.constructor.name : typeof error,
+          );
+        }
+        throw error;
+      }
     },
     emitOffer(sdp) {
       if (typeof sdp !== 'string' || sdp.length === 0)
