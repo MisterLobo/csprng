@@ -182,6 +182,21 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
+	// TKT-416f / reopen (the TKT-416g run3 live defect): a Core refresh
+	// credential is a JWT with the pinned `csprng-refresh` audience, NOT
+	// a Signal assertion. Detect it HERE — before the Signal-assertion
+	// validation below — and hand it to the TKT-416a refresh-exchange
+	// mode. Without this branch the refresh JWT is denied as an invalid
+	// assertion and the rotation branch is unreachable from this
+	// transport. RefreshExchangeValidate pins the purpose on a COPY of
+	// the base validator; a token that fails this check falls through
+	// to the unchanged Signal + TKT-113 Core-JWT paths (no enumeration).
+	if exCfg := a.Svc.Exchange.RefreshExchange; exCfg != nil && a.RefreshIssue != nil && a.RefreshIssue.RefreshTokenTTL > 0 {
+		if presented, refreshErr := authz.ValidateClaims(string(raw), authz.RefreshExchangeValidate(a.Svc.Validate)); refreshErr == nil && presented != nil {
+			return a.exchangeRefreshCredential(ctx, raw, *exCfg, presented)
+		}
+	}
+
 	// Form-detected validation (HMAC-canonical first when shaped
 	// + keyed, else interim JWT): one parse, one verdict — the
 	// mint below reuses the validated assertion instead of
@@ -335,6 +350,79 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		// TKT-416f: empty for every caller without a wired refresh
 		// carrier, so the wire bytes stay unchanged for them.
 		RefreshToken: refreshToken,
+	}, nil
+}
+
+// exchangeRefreshCredential runs the TKT-416a refresh-exchange MODE of
+// the one ExchangeAssertion seam for a credential already pinned to the
+// refresh audience. It reuses the SAME denylist, seen-jti tracker,
+// durable family store and session-row writer wired by the composition
+// root; no new RPC, wire field or mint authority is introduced. Every
+// failure is the single generic denial and raw tokens appear only as
+// SHA-256 fingerprints in logs.
+func (a *AuthGRPCServer) exchangeRefreshCredential(ctx context.Context, raw []byte, cfg authz.RefreshExchangeConfig, presented *authz.Claims) (*authv1.ExchangeAssertionResponse, error) {
+	if a == nil || a.Svc == nil || presented == nil || a.RefreshIssue == nil {
+		return nil, grpcAuthDenied
+	}
+	// The composition root wires the base (access) validator into the
+	// refresh config; pin the refresh purpose on THIS COPY so both the
+	// presented credential and the rotated one are checked under the
+	// same audience. The shared config is never mutated.
+	cfg.Validate = authz.RefreshExchangeValidate(a.Svc.Validate)
+
+	// ADR-017c D2/D4: purpose and lifetime come only from wired config.
+	// The 416a rotation seam mints BOTH legs of the pair from one
+	// MintConfig, so the refresh-shaped mint carries the refresh
+	// audience and TTL; the Core-audience access leg is re-expressed
+	// below from the seam's already server-derived claims through the
+	// same MintCoreJWT primitive (no second mint contract).
+	refreshMint := a.Svc.Mint
+	refreshMint.Audience = authz.RefreshTokenAudience
+	refreshMint.TTL = a.RefreshIssue.RefreshTokenTTL
+	refreshMint.SID = presented.SessionID
+	refreshMint.JTI = presented.JTI
+	refreshMint.RefreshFamilyID = presented.RefreshFamilyID
+
+	result, err := authz.ExchangeAssertionRefresh(ctx, string(raw), cfg, a.Svc.Exchange, refreshMint, a.Svc.Repo)
+	if err != nil || result == nil || result.Claims == nil || result.AccessToken == "" || result.RefreshToken == "" {
+		authLogWarn("auth grpc exchange: refresh denied",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
+	accessMint := a.Svc.Mint
+	accessMint.SID = result.Claims.SessionID
+	accessMint.JTI = ""
+	accessMint.RefreshFamilyID = ""
+	access, err := authz.MintCoreJWT(result.Claims.Subject, result.Claims.TenantID, result.Claims.Roles, accessMint)
+	if err != nil {
+		authLogWarn("auth grpc exchange: refresh access mint refused",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+	if _, err := authz.ValidateClaims(access, a.Svc.Validate); err != nil {
+		authLogWarn("auth grpc exchange: refresh access denied",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
+	ttl := a.Svc.Mint.TTL
+	if ttl <= 0 {
+		ttl = authz.InterimAccessTTL
+	}
+	authLogInfo("auth grpc exchange: refresh rotated",
+		zap.String("sub", result.Claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(access)))
+	return &authv1.ExchangeAssertionResponse{
+		Token:     []byte(access),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   result.Claims.Subject,
+		TenantId:  result.Claims.TenantID,
+		Roles:     append([]string(nil), result.Claims.Roles...),
+		// TKT-416f: the rotated credential crosses on the same additive
+		// field 7 that the BFF already writes to its refresh cookie.
+		RefreshToken: []byte(result.RefreshToken),
 	}, nil
 }
 

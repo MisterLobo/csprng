@@ -231,6 +231,29 @@ Recorded by `backend-auth` for the REQUESTED-CHANGES grade-B finding on criterio
 
 - Evidence: COMPOSED_416F_OK c1211620
 
+### Reopen delivery bars (2026-11-29)
+
+Recorded by `backend-auth` for the reopened refresh-mode wiring. Every bar below was executed verbatim from the AC lines above at the repo root unless a bar changes directory; AC9 and AC13 use their by-addition operative bars. No AC box is ticked here (close bars), `Status` stays `in-progress`, and this append does not touch the landed verification rows, the composed-evidence line or `## Audit`. Re-QA, the grade-A code review, re-close of this child, re-close of the parent TKT-416 and a fresh 416g live-proof run remain owed.
+
+| AC | Exit | Pinned stdout / evidence |
+| -- | ---- | ------------------------ |
+| AC1 | 0 | `REFRESH_ISSUE_SEAM_OK` |
+| AC2 | 0 | `REFRESH_CREDENTIAL_SCOPED_OK` |
+| AC3 | 0 | `REFRESH_VALIDATION_OK` |
+| AC4 | 0 | `GATEWAY_REFRESH_FIELD_OK` |
+| AC5 | 0 | `ADDITIVE_CARRIER_OK` |
+| AC6 | 0 | `BFF_DISTINCT_PLANT_OK` |
+| AC7 | 0 | `NO_JS_STORAGE_OK` |
+| AC8 | 0 | `ROTATED_CREDENTIAL_EMITTED_OK` |
+| AC9 (operative F1 supersession) | 0 | `NO_NUMERIC_TTL` |
+| AC10 | 0 | `CLOSED_SURFACE_OK`; no ADR, 416-family, schema, cookie-attribute or denylist byte changed by this slice |
+| AC11 | 0 | `SCOPED_GATES_OK` |
+| AC12 | 0 | `total: (statements) 71.2%` (≥ 60%; `-skip "Live|Census"`; no venue or DSN) |
+| AC13 (operative F2 supersession) | 0 | `DEV_TTL_OVERRIDES_OK` |
+| AC14 | 0 | `REFRESH_MODE_ROUTED_OK`; `--- PASS: TestExchangeAssertionRefreshModeRoutesBeforeSignalValidation (0.00s)`, zero `--- FAIL`. The pinned refresh discriminator precedes the Signal validator in `auth_grpc.go`, `ExchangeAssertionRefresh` is invoked, no refresh credential is passed to the Signal validator, and the hermetic test proves rotation plus the unchanged Signal and TKT-113 echo paths plus a generic denial for a malformed refresh JWT. |
+
+Scoped gates at this slice: `go build ./internal/server/` exit 0, `go vet ./internal/server/` exit 0, `gofmt -l internal/server/auth_grpc.go internal/server/auth_grpc_refresh_mode_test.go` empty, `go tool staticcheck -checks SA1019 ./internal/server/` exit 0. `go test ./internal/server/ -run 'Auth|Refresh|Session|JWT' -count=1` exit 0; the full `go test ./internal/server/` still reports the eight pre-existing foreign reds already disclosed in `## Audit` and none is on this slice's paths. `node scripts/gate-doc-integrity.mjs --quiet` exit 0 with `REGRESSION=0`; both session-stamp gates exit 0.
+
 ## Audit (QA result + close-out, binding on new tickets)
 
 | Date | Owner | Gate / commit | Result + refs |
