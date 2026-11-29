@@ -1,0 +1,116 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Structured one-shot live proof with committed screenshot/JSON evidence
+
+- **Type:** feature
+- **Priority:** P1
+- **Tags:** dx, frontend, backend
+- **Status:** draft
+- **Responsible agent:** supervisor
+- **Agents (lifecycle):** supervisor (author/cutter, run conductor); (implementer pending); (testing pending); (QA pending); (closer pending)
+- **Created:** 2026-11-29
+- **Linked sessions:** `docs/sessions/2026-11-29.md`
+
+## Goal
+
+The next live proof run executes all stages once, in order, with no mid-run corrections, and every stage leaves committed visual and textual evidence under `screenshots/evidence/<ticket-ID>/` that any other agent can load and analyze without repeating the run. Each relevant ticket carries an evidence index pointing to those artifacts.
+
+## Requirements
+
+- **R1 — Standard paths only.** Every stage begins by navigating through the app's nav menu or the address bar. No direct room URL, stub endpoint, DB write, service start, or API call substitutes for a UI step (`/conference` is excluded by the 2026-11-29 ruling in `TKT-418`). Supersedes: none.
+- **R2 — Screenshot and DOM snapshot per stage.** Each stage captures a `before.png` and an `after.png` with the DevTools screenshot tool, PLUS `before.snapshot.txt` and `after.snapshot.txt` from the DevTools a11y/DOM snapshot tool, saved under `screenshots/evidence/<ticket-ID>/<stage>/`. The PNGs are loaded into context for inspection; the text snapshots are searchable persistent evidence of the DOM state at each boundary. Supersedes: none.
+- **R2a — Raw DOM on demand.** Where a bar depends on literal markup (e.g. `role="img"`, `aria-pressed`, `srcObject` attach), an `evaluate_script` return of the relevant `outerHTML` is persisted as `dom.html` in the same stage directory. Supersedes: none.
+- **R3 — Network artifacts.** For every decision-bearing request, the request body and response body are saved as JSON files in the same stage directory, with method, URL, status and timing recorded in `network.json`. Supersedes: none.
+- **R4 — Verbatim messages.** Every error or success message observed in the UI or console is written byte-for-byte into `messages.txt` or `console.json` in the same stage directory; paraphrases are not evidence. Supersedes: none.
+- **R5 — Ticket evidence index.** Each ticket whose ACs rely on the run carries an `## Evidence index` table mapping stage → artifact paths, so a reviewer can find the proof directly. Supersedes: none.
+- **R6 — One-shot discipline.** Provider identity, wide availability blocks, consumer accounts and the booking path are prepared and verified before stage execution begins; the run then proceeds S1→S4 without mid-run provisioning corrections. A blocked stage is recorded with its artifacts and the run advances only where a prior ruling allows (Stripe S3a record-and-proceed). Supersedes: none.
+- **R7 — Committed binary + text evidence.** PNGs and JSON files are committed under `screenshots/evidence/<ticket-ID>/` in the same logical change as the stage evidence index. The user ruled on 2026-11-29 that no live secrets are exposed in these captures — any credentials present are test/dev or rotated afterward — so no redaction is required. This is a NARROW supersession of the corpus rule "never commit binary artifacts", limited to this path and this evidence purpose; it ends when the user rules otherwise or an evidence-retention policy replaces it. Supersedes: `docs/house-rules.md` "Never commit binary artifacts", via user ruling 2026-11-29.
+
+## Background / context
+
+The 2026-11-29 re-proof succeeded behaviorally, but its a11y snapshots, network bodies and DOM probes lived only in tool responses; the ticket recorded prose, not artifacts. The user then ruled that the next run must be one-shot and structured: navigate via nav/address bar, screenshot and load the image, save evidence, advance; every stage gets a screenshot; every error/success message is persisted; network request/response go to JSON; artifacts are referenced from the relevant tickets. The user further ruled that binary PNGs **and** text artifacts are committed under `screenshots/evidence/<ticket-ID>/` so other agents can load prior proofs, and that no live secrets are exposed. Related: `TKT-418` (findings and re-proof protocol), `TKT-207an`, `TKT-207ap`, `TKT-416c`, `TKT-331i`.
+
+## Scope
+
+- In scope:
+  - The evidence directory convention and per-stage artifact format.
+  - The one-shot run discipline and the stage-by-stage capture procedure.
+  - Evidence-index sections in the tickets whose ACs rely on the run.
+  - Committing PNG + JSON artifacts under the named path.
+- Out of scope / non-goals:
+  - Product source code, schema, migrations, ADRs, or service configuration changes.
+  - Starting or stopping services; DB writes; modifying venue state.
+  - Redacting test/dev credentials in captures (user ruling).
+  - Re-running the 2026-11-29 proof; this ticket governs the NEXT run.
+
+Interface boundaries: the run consumes the web UI and the DevTools MCP (`take_screenshot`, `get_network_request`, `list_console_messages`); this ticket owns the capture format and commit path. The owning call tickets (`TKT-207an`, `TKT-207ap`, `TKT-416c`, `TKT-331i`) own their ACs — this ticket supplies evidence to them, never rewrites their bars. `TKT-418` owns the stage protocol; this ticket adds the artifact layer.
+
+## Implementation details
+
+- Directory: `screenshots/evidence/<ticket-ID>/<stage>/` where stage is `s1-consumer-signup`, `s1-provider-self-join`, `s2-discovery-booking`, `s3a-stripe`, `s3b-simulate-payment`, `s4-join-leave-rejoin`.
+- Files per stage: `before.png`, `after.png`, `before.snapshot.txt`, `after.snapshot.txt`, optional `dom.html`, `network.json`, `console.json`, `messages.txt`, `notes.md`.
+- Screenshot tool call: `take_screenshot({ pageId, filePath, format: "png" })`; to load the image into context, read the saved file back with the `read` tool (the tool attaches OR saves in one call, not both).
+- DOM snapshot tool call: `take_snapshot({ pageId, filePath })` writes the a11y-tree text directly to disk (it attaches OR saves, not both); read it back with `read` when inspecting. This is the persistent DOM-derived evidence — compact, greppable, diffable. Raw markup, when a bar needs it, comes from `evaluate_script` returning `document.documentElement.outerHTML` or a scoped element's `outerHTML`, persisted as `dom.html`.
+- Network tool call: `get_network_request({ pageId, reqid, requestFilePath, responseFilePath })` writes bodies verbatim; `network.json` records `{method,url,status,timing,requestFile,responseFile}` per captured request.
+- Console: `list_console_messages({ pageId })` output saved verbatim to `console.json`; UI banners copied byte-for-byte to `messages.txt`.
+- `notes.md` records expected vs actual, tenant/provider/booking IDs, AC references, and the exact command or probe used.
+- Ticket evidence index rows: `| Stage | Artifacts | ACs supported |`, with relative paths from repo root.
+- One-shot preflight: create accounts and provider with wide blocks, verify provider IDs in DB via explicit-column reads, and confirm the bookable slot BEFORE the first screenshot. No provisioning after stage S1 begins.
+
+## Prerequisites
+
+- Live venue already running: web `:3000`, gateway `:3001`, core gRPC `:50051`, NATS `:4222`, Postgres `:5432`. STOP LINE: if a port is closed, record the exact missing endpoint and stop; never start a service or retarget the scratch venue.
+- DevTools MCP with Chromium fake-media flags already committed in `opencode.json`.
+- User ruling on committed binary evidence (recorded in R7 and the Decision log).
+
+## Plan
+
+1. Cut this ticket with the protocol, index row and user rulings recorded by addition.
+2. Preflight the venue, accounts, provider ID and wide availability blocks before the first stage.
+3. Execute S1–S4 once, capturing PNG + JSON + message artifacts at each stage and loading images into context.
+4. Update the relevant tickets' `## Evidence index` tables and commit artifacts + indexes by explicit pathspec.
+5. QA gate (owner: testing + QA agents + team lead): verify artifact presence, JSON parseability, PNG readability, ticket index references, and doc integrity; file the grade in `## Audit`.
+6. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed with `Refs: TKT-419`, QA green cited from `## Audit`; record close verdict + SHAs and flip `Status`.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-29 | Cut a dedicated protocol ticket instead of folding the evidence rules into TKT-418 | TKT-418 is a report-only findings ticket; the new run procedure is a separate process change with its own ACs and close bar | Amending TKT-418 — rejected, it would mix a report with an executable protocol and blur ownership; no ticket — rejected, ticket-first |
+| 2026-11-29 | Commit PNGs and JSON under `screenshots/evidence/<ticket-ID>/` | The user explicitly ruled binary+text artifacts must be committed so other agents can load prior proofs; no live secrets are exposed because credentials are test/dev or rotated | Gitignored local evidence — rejected by the user's ruling; redacting captures — rejected, the user ruled there are no live secrets to protect; committing raw production credentials — still forbidden and out of scope |
+| 2026-11-29 | Narrowly supersede "never commit binary artifacts" for this path only | A general house rule cannot be silently ignored; naming the exception, its scope and its removal trigger keeps the corpus rule intact elsewhere | Broad waiver — rejected, it would weaken the rule corpus-wide; silent exception — rejected, unreviewable |
+| 2026-11-29 | One-shot run with preflight verification | The previous run needed a second provider after a 2-hour block and a non-matching discovery ID; preflight eliminates that class of correction | Incremental run — rejected by explicit user ruling; skipping venue proof — rejected, verdicts must come from executed runs |
+| 2026-11-29 | Persist DOM snapshots, not just PNGs | The user asked whether the DOM snapshot can be persistent evidence; `take_snapshot({ pageId, filePath })` writes the a11y-tree text directly to disk, giving a greppable, diffable DOM-derived artifact alongside each image, with `outerHTML` persisted on demand for markup-specific bars. This makes tool-transient evidence durable for other agents. | Images alone — rejected, they cannot be grepped for exact text; raw HTML for every stage — rejected, too large and noisy; re-running the venue to re-derive state — rejected, defeats the one-shot ruling. |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Evidence directory exists (R2, R7).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do test -d "screenshots/evidence/TKT-419/$s" || exit 1; done && echo OK` → exit 0, `OK`.
+- [ ] **AC2 — Every stage has before/after PNG (R2).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.png after.png; do test -f "screenshots/evidence/TKT-419/$s/$f" || exit 1; file "screenshots/evidence/TKT-419/$s/$f" | grep -q 'PNG image data' || exit 1; done; done && echo OK` → exit 0, `OK`.
+- [ ] **AC3 — Network artifacts parse as JSON (R3).** Pass bar: `for f in screenshots/evidence/TKT-419/*/network.json; do test -f "$f" || exit 1; bun -e 'JSON.parse(await Bun.file(process.argv[1]).text())' "$f" || exit 1; done && echo OK` → exit 0, `OK`.
+- [ ] **AC4 — Messages captured verbatim (R4).** Pass bar: `test -f screenshots/evidence/TKT-419/s1-provider-self-join/messages.txt && grep -Fq 'POST /api/auth/session' screenshots/evidence/TKT-419/s1-provider-self-join/network.json && echo OK` → exit 0, `OK`; the session POST artifact exists and is referenced.
+- [ ] **AC5 — Ticket evidence index resolves (R5).** Pass bar: `grep -Fq '## Evidence index' docs/tickets/TKT-418-live-proof-run-findings.md && for f in screenshots/evidence/TKT-419/*/notes.md; do grep -Fq "$(basename "$(dirname "$f")")" docs/tickets/TKT-418-live-proof-run-findings.md || exit 1; done && echo OK` → exit 0, `OK`.
+- [ ] **AC6 — Artifacts committed under the named path (R7).** Pass bar: `git ls-files 'screenshots/evidence/TKT-419/*' | wc -l | grep -Eq '^[1-9][0-9]*$' && echo OK` → exit 0, `OK`; at least one PNG/JSON pair is tracked.
+- [ ] **AC7 — One-shot session record (R6).** Pass bar: `grep -Fq 'one-shot' docs/sessions/2026-11-29.md && test "$(grep -cF 'mid-run correction' docs/sessions/2026-11-29.md)" -eq 0 && echo OK` → exit 0, `OK`; the run record contains no mid-run correction entry.
+- [ ] **AC8 — Doc integrity clean (R1–R7, R2a).** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0`.
+- [ ] **AC9 — DOM snapshots persisted (R2, R2a).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.snapshot.txt after.snapshot.txt; do test -s "screenshots/evidence/TKT-419/$s/$f" || exit 1; done; done && echo OK` → exit 0, `OK`; each snapshot is non-empty text that a later agent can grep.
+
+## Verification
+
+Commands run while filing this protocol (read-only):
+
+```
+node scripts/gate-ticket-required-sections.mjs → PASS (REGRESSION=0)
+node scripts/gate-doc-integrity.mjs --quiet → exit 0, REGRESSION=0
+```
+
+The AC probes above are future run bars, not claimed passes at cut time.
+
+## Audit
+
+Protocol ticket at `draft`; no code review or close verdict filed yet. The owner lane will file an `## Audit` row with the QA-stage grade and SHAs at close.
+
+## Risks / follow-ups
+
+- The binary-evidence exception is narrow; any other use of `screenshots/evidence/` for non-proof binaries needs a new ruling.
+- Large PNGs increase repo size; stage bundles should stay limited to decision-bearing frames (before/after per stage, not video dumps).
+- Nx/test gates do not validate image content; AC2 checks PNG format only, and human/agent inspection of loaded images is recorded in `notes.md`.
