@@ -432,6 +432,8 @@ let enumeratedDevices: {
   groupId: string;
 }[];
 let getUserMediaDenied = false;
+/** TKT-207ap AC10: the exact real stream objects returned by getUserMedia. */
+let grantedStreams: MediaStream[] = [];
 let nativeTransports: FakeNativeTransport[] = [];
 
 interface World {
@@ -490,8 +492,13 @@ async function joinFromLobby(world: World) {
   const view = render(
     <CallScreen roomId={ROOM_ID} preview deps={world.deps} />,
   );
-  // TKT-207ap: acquisition now belongs to the shared handleJoin seam, so the
-  // lobby no longer paints a live preview before the Join click.
+  // TKT-207ap AP-1: await the LIVE lobby preview before clicking Join, so the
+  // first join's acquisition is already held and cannot double-acquire.
+  await waitFor(() => {
+    expect(
+      view.container.querySelector('video[aria-label="Local video"]'),
+    ).not.toBeNull();
+  });
   fireEvent.click(within(view.container).getByRole('button', { name: 'Join' }));
   await waitFor(() => expect(wiredCount()).toBe(joinedBefore + 1));
   return view;
@@ -540,6 +547,7 @@ beforeEach(() => {
   uuidCount = 0;
   deviceChecks = 0;
   getUserMediaDenied = false;
+  grantedStreams = [];
   enumeratedDevices = [
     { kind: 'audioinput', deviceId: 'mic-1', label: 'Mic', groupId: 'g' },
     { kind: 'videoinput', deviceId: 'cam-1', label: 'Cam', groupId: 'g' },
@@ -567,7 +575,9 @@ beforeEach(() => {
           deviceChecks += 1;
         }
         if (getUserMediaDenied) throw new Error('denied');
-        return fakeStream(previewTracks.shift() ?? []);
+        const granted = fakeStream(previewTracks.shift() ?? []);
+        grantedStreams.push(granted);
+        return granted;
       },
     },
   });
@@ -1403,4 +1413,76 @@ it('renders a no-camera peer tile with the avatar for both roles on every entry 
   });
 
   process.stdout.write('    CAMERA_INDEPENDENT_TILE_PARITY=1\n');
+});
+
+it('keeps the real live camera preview in the lobby and acquires once per path (LOBBY_LIVE_PREVIEW_PRESERVED)', async () => {
+  previewTracks = [
+    previewSet('preview-first'),
+    previewSet('preview-reload'),
+    previewSet('preview-rejoin'),
+  ];
+  const first = makeWorld();
+  sockets = first.sockets;
+  const rendered = render(
+    <CallScreen roomId={ROOM_ID} preview deps={first.deps} />,
+  );
+
+  // BEFORE Join: the tile must carry the exact stream getUserMedia returned —
+  // not an avatar, not a fabricated stand-in.
+  await waitFor(() => {
+    expect(
+      rendered.container.querySelector('video[aria-label="Local video"]'),
+    ).not.toBeNull();
+  });
+  const lobbyVideo = rendered.container.querySelector(
+    'video[aria-label="Local video"]',
+  ) as HTMLVideoElement & { srcObject: unknown };
+  expect(lobbyVideo.srcObject).toBe(grantedStreams[0]);
+  expect(rendered.container.querySelector('[role="img"]')).toBeNull();
+  expect(deviceChecks).toBe(1);
+
+  fireEvent.click(
+    within(rendered.container).getByRole('button', { name: 'Join' }),
+  );
+  await waitFor(() => {
+    expect(
+      within(rendered.container).getByRole('button', { name: 'Camera' }),
+    ).not.toBeUndefined();
+  });
+  await waitFor(() => {
+    expect(wiredCount()).toBe(1);
+  });
+  // The lobby acquisition was reused, not repeated, by the first Join.
+  expect(deviceChecks).toBe(1);
+  expect(
+    within(rendered.container)
+      .getByRole('button', { name: 'Camera' })
+      .getAttribute('aria-pressed'),
+  ).toBe('true');
+  expect(
+    (
+      rendered.container.querySelector('video[aria-label="Local video"]') as
+        | (HTMLVideoElement & { srcObject: unknown })
+        | null
+    )?.srcObject,
+  ).toBe(grantedStreams[0]);
+
+  // Reload/autoJoin remount: no lobby, so the join seam acquires exactly once.
+  const reload = makeWorld();
+  const reloadBefore = deviceChecks;
+  const reloadView = render(
+    <CallScreen roomId={ROOM_ID} preview={false} autoJoin deps={reload.deps} />,
+  );
+  await waitFor(() => expect(deviceChecks - reloadBefore).toBe(1));
+  expect(
+    reloadView.container.querySelector('video[aria-label="Local video"]'),
+  ).not.toBeNull();
+
+  // End→Rejoin: the stream was torn down, so the seam acquires once again.
+  const rejoinBefore = deviceChecks;
+  await endAndRejoin(rendered);
+  expect(deviceChecks - rejoinBefore).toBe(1);
+  expect(deviceChecks).toBe(3);
+
+  process.stdout.write('    LOBBY_LIVE_PREVIEW_PRESERVED=1\n');
 });

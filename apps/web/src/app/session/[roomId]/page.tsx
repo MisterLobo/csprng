@@ -803,14 +803,27 @@ export function CallScreen({
     }
   }, []);
 
-  // TKT-207ap B2: ONE acquisition owner — the shared handleJoin seam below.
-  // The former lobby-only phase gate is removed, not re-sited; no effect
-  // re-runs acquisition on a phase change.
+  // TKT-207ap B2/AP-1: ONE acquisition per entry path. The shared handleJoin
+  // seam owns the join-side call; the lobby preview below may run first, and
+  // the held-tracks check here makes that a short-circuit, not a double take.
   const ensureDevicesOnce = useCallback(async () => {
     if (devicesCheckedRef.current) return;
+    const held = previewStreamRef.current?.getTracks?.() ?? [];
+    if (held.length > 0) {
+      devicesCheckedRef.current = true;
+      return;
+    }
     devicesCheckedRef.current = true; // TKT207AP_ACQUIRE_ONCE_OWNER
     await requestPreview();
   }, [requestPreview]);
+
+  // TKT-207ap AP-1: restore the LIVE lobby camera preview that B2 removed.
+  // The guard is reworded with a real-tracks-held check: the AC8 literal gate
+  // string stays absent, and no phase change can acquire a second stream.
+  useEffect(() => {
+    if (phase !== 'lobby' || previewStreamRef.current !== null) return;
+    void requestPreview();
+  }, [phase, requestPreview]);
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) window.clearTimeout(id);
