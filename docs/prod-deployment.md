@@ -185,6 +185,8 @@ Names only — **no values are given**. A variable marked "dev-only at HEAD" car
 
 ### 9.2 TLS (target)
 
+**The prod ingress host is TLS-enabled.** HTTPS on 443 is the **only application entrypoint**. The ingress terminates TLS with a wildcard Secret (`<prod-tls-secret>`) covering `*.platform.example` **and** the apex; plaintext HTTP on 80 is either disabled or redirects (301/308) to HTTPS; **no application endpoint is exposed over plain HTTP**. SNI selects the correct certificate for the requested host. The certificate is issued locally (self-hosted CA or in-cluster cert-manager — `verify` for cert-manager adoption), never by a cloud certificate service. The ingress must set `X-Forwarded-Proto` so downstream tenant/auth logic sees the original scheme (see [§9.4](#94-proxy--tenant-resolution-contract-source-cited)). HSTS is a target hardening item — `verify`, no in-tree config exists. Dev contrast: `dev-ca.crt` and the k3d 80/443 mapping are dev-only, not a prod TLS posture.
+
 - Provision one wildcard certificate covering both `*.platform.example` and the apex, stored as a **Secret in the isolated local prod cluster** (`<prod-tls-secret>`). Issue and renew it from a **self-hosted CA or an in-cluster cert-manager** — not a cloud certificate service and not the dev `dev-ca.crt`. Never commit the certificate, key, or a `.env` carrying them; deliver through the self-hosted secret system / manual user-run import.
 - SNI and host-based routing are required: the front door must select the certificate and route by the requested `Host` name, so a request for `<slug>.platform.example` must present a cert valid for that name.
 - Rotation/renewal ownership must be pinned by the prod ticket (issuer, renewal cadence, reload/restart of the ingress). This is a **target responsibility, not an implemented automation**.
@@ -225,6 +227,7 @@ The blue/green flip happens at this ingress/LB layer — a Service selector chan
 3. Tenant request: issue a request to `<slug>.platform.example` and confirm it reaches the expected tenant schema (RLS context from §5 gates) — not another tenant's data and not a generic host.
 4. Unknown subdomain: confirm the request is refused/denies tenant scope according to §9.4, with no cross-tenant data visible.
 5. Cutover: confirm the flip changes which color serves traffic while DNS and `Host` remain unchanged; confirm rollback by flipping back.
+6. HTTPS-only: operator-run `curl -I https://<tenant>.platform.example/healthz` succeeds with a valid SNI/certificate; `http://<tenant>.platform.example/healthz` redirects (301/308) to HTTPS; no plaintext listener exists on the application Services. (Operator-run only; not executed by agents.)
 
 ## 10. Prod conditions checklist (target state)
 
@@ -237,6 +240,8 @@ Target: a request to `<slug>.platform.example` resolves to the correct tenant co
 ### C2 — Proper standard ingress config
 
 Target: **NEW** — one standard `networking.k8s.io/v1` Ingress object per prod base domain, with an explicit `ingressClassName`, wildcard `host` rules (`*.platform.example`, apex `platform.example`), a `tls` block referencing a TLS Secret in the isolated prod cluster, path rules routing `/` to the gateway Service, and forwarded-header policy preserving `Host` and `X-Forwarded-*`. HEAD contrast: the only committed Ingress is `signal` ([`infrastructure/kustomize/base/signal.yaml:93-111`](./../infrastructure/kustomize/base/signal.yaml#L93-L111)) — nginx class, path-only, no `host` and no `tls` — and its own header says it is **inert** in dev because k3d disables traefik and no nginx controller is present ([`signal.yaml:88-91`](./../infrastructure/kustomize/base/signal.yaml#L88-L91)). The prod Ingress is a new artifact, not a patch of that dev object.
+
+**Ingress host is TLS-enabled (HTTPS-only).** This condition is met only when HTTPS on 443 is the sole application entrypoint: the ingress terminates TLS with the wildcard `<prod-tls-secret>` covering the tenant subdomains and apex, HTTP on 80 is disabled or redirects (301/308), no app Service is exposed in plaintext, SNI selects the right certificate, and `X-Forwarded-Proto` reaches the app (see [§9.2](#92-tls-target) and [§12.2](#122-dns-tls-and-request-path)). HSTS is `verify` hardening.
 
 ### C3 — mTLS setup with Envoy
 
@@ -278,6 +283,7 @@ Target shape (self-hosted local variant): **ONE isolated prod cluster** — sepa
 | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------- | ----------------------------------- | ----------------------------------------- |
 | C1 Tenant subdomain resolution           | Host-preserving ingress + gateway slug context + prod host allow-list                                             | dev-only parser / prose (`verify`)  | DevOps + backend                          |
 | C2 Standard ingress                      | NEW `networking.k8s.io/v1` Ingress with wildcard host + TLS Secret                                                | dev-only path Ingress, inert in dev | DevOps                                    |
+| C2-TLS HTTPS-only ingress host           | TLS-enabled ingress on 443; `<prod-tls-secret>`; HTTP 80 redirect/disabled; `X-Forwarded-Proto`                   | absent (`verify` HSTS/cert-manager) | DevOps + security                         |
 | C3 Envoy mTLS                            | NEW Envoy adoption + mTLS cert issuance/rotation (`verify` license)                                               | absent / upstream links only        | DevOps + security, license-first          |
 | C4 Reachable endpoint                    | self-hosted local/LAN ingress address + firewall/network policy; optional operator-controlled tunnel              | dev-only k3d 80/443                 | DevOps                                    |
 | C5 Non-localhost hostname                | wildcard + apex DNS records; no localhost SANs                                                                    | dev-only localhost/dev CA           | DevOps                                    |
@@ -331,7 +337,7 @@ Dev contrast: [`setup-local.sh:182-185`](./../infrastructure/scripts/setup-local
 ### 12.2 DNS, TLS and request path
 
 - **DNS:** a local DNS server (or operator-managed hosts entries) resolves `*.prod.<local-domain>` and the apex to the VIP / LB address. Wildcard means a new tenant needs no DNS edit; per-tenant records are the alternative with higher operational cost ([TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32), [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35), [§9.1](#91-dns-target)).
-- **TLS:** wildcard certificate for `*.prod.<local-domain>` plus the apex from a locally managed CA (self-hosted CA or in-cluster cert-manager — `verify` license/adoption), stored as a cluster Secret; SNI-based routing at the front door. No cloud certificate service; the dev `dev-ca.crt` is dev-only ([generate-certs.sh:150,272](./../infrastructure/scripts/generate-certs.sh#L150)).
+- **TLS — ingress host is TLS-enabled, HTTPS-only:** HTTPS on 443 is the only application entrypoint. The ingress terminates TLS with a wildcard Secret (`<prod-tls-secret>`) covering `*.prod.<local-domain>` plus the apex, issued by a locally managed CA (self-hosted CA or in-cluster cert-manager — `verify` license/adoption) and stored as a cluster Secret. SNI routes the correct certificate; plaintext HTTP on 80 is disabled or redirects (301/308) to HTTPS, and no application endpoint is exposed over plain HTTP. The ingress sets `X-Forwarded-Proto` so the original scheme reaches tenant/auth logic (§9.4). HSTS remains a `verify` hardening item; no cloud certificate service is used and the dev `dev-ca.crt` is dev-only ([generate-certs.sh:150,272](./../infrastructure/scripts/generate-certs.sh#L150)).
 - **Request path:** client → local DNS → VIP (MetalLB L2 or proxy VM) → ingress controller (preserve `Host` and `X-Forwarded-*`) → gateway Service whose selector is flipped for blue/green → active color pods. DNS and the VIP stay stable across the cutover; rollback flips the selector back (§3, §9.5). Unknown slug stays fail-closed per [§9.4](#94-proxy--tenant-resolution-contract-source-cited); do not rewrite `Host` to a canonical name.
 
 ### 12.3 Operator verification (not executed by agents)
@@ -340,6 +346,7 @@ Dev contrast: [`setup-local.sh:182-185`](./../infrastructure/scripts/setup-local
 2. TLS/SNI: operator-run handshake to `<vip>:443` with `-servername <slug>.prod.<local-domain>`; confirm the wildcard cert chain.
 3. Tenant isolation: a request to `<slug>.prod.<local-domain>` reaches the expected tenant schema; an unknown slug is refused/denied scope (§9.4).
 4. Blue/green: flip the Service selector, confirm the new color serves with DNS/VIP unchanged; flip back to verify rollback; keep the previous color until sign-off.
+5. HTTPS-only: operator-run `curl -I https://<tenant>.prod.<domain>/healthz` succeeds with valid SNI/certificate; `http://<tenant>.prod.<domain>/healthz` redirects to HTTPS; no plaintext listener on the application Services. Commands are operator-run only — never executed by agents.
 
 ## 14. Dockerfiles and prod image build (target)
 
@@ -453,6 +460,7 @@ Read-only anchors used in this guide. Paths are relative to the repo root; links
 | N53 | Slug timing, uniqueness, state machine; infra-only provisioning CLI                            | [TKT-047:32](./tickets/TKT-047-subdomain-provisioning-design.md#L32), [:48-53](./tickets/TKT-047-subdomain-provisioning-design.md#L48-L53); [TKT-048:12](./tickets/TKT-048-subdomain-provisioning-cli.md#L12), [:29-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L29-L35), [:59](./tickets/TKT-048-subdomain-provisioning-cli.md#L59), [:65-71](./tickets/TKT-048-subdomain-provisioning-cli.md#L65-L71); `apps/core/cmd/provision-slug/main.go` |
 | N54 | Gateway slug extraction and fail-closed tenant resolution; no base-domain allow-list           | `apps/gateway/src/subdomain.middleware.ts:4-34`; `apps/gateway/src/tenant-context.middleware.ts:53-85`, `:98-144` — `verify` for prod allow-list                                                                                                                                                                                                                                                                                                        |
 | N55 | No DNS/Ingress step in provisioning design or CLI                                              | TKT-047/TKT-048 scope and ACs (N53) + read-only search of `apps/core/cmd/provision-slug/main.go` (no DNS/Kubernetes/Ingress hits) — `verify` for future automation                                                                                                                                                                                                                                                                                      |
+| N56 | TLS-enabled HTTPS-only ingress host; X-Forwarded-Proto; HSTS unverified                        | [§9.2](#92-tls-target), [§12.2](#122-dns-tls-and-request-path), [§9.4](#94-proxy--tenant-resolution-contract-source-cited); `infrastructure/kustomize/base/signal.yaml:93-111` (no `tls` at HEAD); `infrastructure/scripts/generate-certs.sh:150,272` (dev CA/SANs) — `verify` for HSTS and cert-manager adoption                                                                                                                                       |
 
 ---
 
