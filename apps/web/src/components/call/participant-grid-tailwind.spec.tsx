@@ -77,11 +77,18 @@ describe('participant grid Tailwind utilities (TKT-207al)', () => {
       expect(classesOf(container)).toEqual(
         expect.arrayContaining(CONTAINER_UTILITIES),
       );
+      // Mobile-stacking breakpoint (TKT-207al, AC13/AC14): the container
+      // stacks below Tailwind's `md:` (48rem / 768px) and restores the equal
+      // row at and above it. jsdom asserts the classes, never pixels.
+      expect(classesOf(container)).toEqual(
+        expect.arrayContaining(['flex-col', 'md:flex-row']),
+      );
       for (const tile of Array.from(tiles)) {
         expect(classesOf(tile)).toEqual(expect.arrayContaining(TILE_UTILITIES));
       }
     }
 
     console.log('LIVE_GRID_TAILWIND_OK=1');
+    console.log('MOBILE_STACK_OK=1');
   });
 });

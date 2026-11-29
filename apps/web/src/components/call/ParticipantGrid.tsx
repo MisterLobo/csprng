@@ -87,7 +87,7 @@ export default function ParticipantGrid({
     <ul
       aria-label="Participants"
       data-participant-count={participants.length}
-      className="flex w-full min-w-0 gap-4 p-0 m-0 list-none h-full min-h-0 overflow-hidden"
+      className="flex w-full min-w-0 gap-4 p-0 m-0 list-none flex-col md:flex-row h-full min-h-0 overflow-hidden"
     >
       {participants.map((participant) => {
         // Locality is decided by the ID, and by nothing else.
