@@ -44,6 +44,10 @@ pub mod signaling;
 pub mod transport;
 pub mod worker;
 
+#[cfg(test)]
+#[path = "tests/rtc_announced_address.rs"]
+mod rtc_announced_address;
+
 pub use authorize::{AuthorizationError, Authorizer, ConsumeGrant, ProducerRegistry, PublishGrant};
 pub use codecs::mvp_media_codecs;
 pub use room_map::{RoomId, RoomRoute, RoomRouterMap, RouterLookupError};

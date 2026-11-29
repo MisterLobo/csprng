@@ -110,6 +110,26 @@ impl std::fmt::Display for TransportError {
 
 impl std::error::Error for TransportError {}
 
+/// The ICE listen info handed to mediasoup, derived purely from config.
+///
+/// Kept separate from [`TransportRegistry::create`] so the announced address
+/// carried into ICE candidates can be asserted without spawning a worker or
+/// opening a socket. This is the same struct the production create path uses.
+#[must_use]
+pub(crate) fn listen_info_from_config(config: &RtcConfig) -> ListenInfo {
+    ListenInfo {
+        protocol: Protocol::Udp,
+        ip: config.listen_ip,
+        announced_address: config.announced_address.clone(),
+        expose_internal_ip: true,
+        port: None,
+        port_range: None,
+        flags: None,
+        send_buffer_size: None,
+        recv_buffer_size: None,
+    }
+}
+
 /// A live `WebRtcTransport` plus the room/worker/router provenance that
 /// authorizes it.
 #[derive(Debug, Clone)]
@@ -264,17 +284,7 @@ impl TransportRegistry {
         route: &RoomRoute,
         config: &RtcConfig,
     ) -> Result<WebRtcTransportHandle, TransportError> {
-        let listen_info = ListenInfo {
-            protocol: Protocol::Udp,
-            ip: config.listen_ip,
-            announced_address: config.announced_address.clone(),
-            expose_internal_ip: true,
-            port: None,
-            port_range: None,
-            flags: None,
-            send_buffer_size: None,
-            recv_buffer_size: None,
-        };
+        let listen_info = listen_info_from_config(config);
 
         let transport = route
             .router()

@@ -1650,7 +1650,7 @@ pub async fn handle_leave_with_disposal(
 /// directly here.
 #[must_use]
 pub fn create_signaling_state(config: SignalingConfig) -> SignalingState {
-    let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
+    let sfu = Arc::new(crate::rtc::Sfu::new(config.rtc_config.clone()));
     let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
     let lifecycle: Arc<dyn RoomLifecyclePort> = Arc::new(
         JetStreamRoomLifecycle::in_memory_with_grace(Arc::clone(&sfu), grace_period),
@@ -1673,7 +1673,7 @@ pub async fn create_signaling_state_jetstream(
     config: SignalingConfig,
     nats_server: &str,
 ) -> Result<SignalingState, super::store_selector::LiveComposeError> {
-    let sfu = Arc::new(crate::rtc::Sfu::new(crate::rtc::RtcConfig::default()));
+    let sfu = Arc::new(crate::rtc::Sfu::new(config.rtc_config.clone()));
     let grace_period = std::time::Duration::from_secs(u64::from(config.grace_period_duration_secs));
     let lifecycle = JetStreamRoomLifecycle::connect(nats_server, Arc::clone(&sfu), grace_period)
         .await

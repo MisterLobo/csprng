@@ -45,7 +45,10 @@ pub use turn_mint::{TurnCredential, TurnMinter, TurnMinterError};
 pub use turn_revoke::{TurnRevoker, TurnRevokerError};
 
 use std::collections::BTreeMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
+
+use crate::rtc::RtcConfig;
 
 /// The room lifecycle port trait — the seam between in-process (dev/test)
 /// and JetStream (production) implementations.
@@ -361,6 +364,10 @@ pub struct SignalingConfig {
     /// Never a hardcoded literal at the call site: every consumer reads
     /// this carrier.
     pub grace_period_duration_secs: u32,
+    /// RTC/SFU configuration carried into both signaling compositions.
+    /// The `RtcConfig` module still performs no environment lookup; this
+    /// config is the carrier from the startup path into `Sfu`.
+    pub rtc_config: RtcConfig,
 }
 
 impl Default for SignalingConfig {
@@ -376,6 +383,15 @@ impl Default for SignalingConfig {
             turn_realm: "rtc.example.com".to_string(),
             jti_cache_ttl_secs: 660,
             grace_period_duration_secs: 0,
+            // Local-safe default: bind and announce loopback so ICE candidates
+            // are reachable in the native single-host setup. `RtcConfig::default()`
+            // itself is unchanged (0.0.0.0 / no announcement) for every other
+            // caller; only the signaling composition opts in here.
+            rtc_config: RtcConfig {
+                listen_ip: IpAddr::from([127, 0, 0, 1]),
+                announced_address: Some("127.0.0.1".to_owned()),
+                ..RtcConfig::default()
+            },
         }
     }
 }
@@ -387,9 +403,46 @@ impl SignalingConfig {
     /// rejected by the mint guard, never defaulted to a literal or logged.
     #[must_use]
     pub fn from_env() -> Self {
-        Self {
+        let mut config = Self {
             turn_secret: std::env::var("CSPRNG_TURN_SECRET").unwrap_or_default(),
             ..Self::default()
+        };
+        // Nonblank override from the startup path only. A blank, whitespace-
+        // padded or unparseable value fails closed to the local-safe default
+        // rather than being handed to ICE as an announced candidate address.
+        if let Ok(raw) = std::env::var("CSPRNG_RTC_ANNOUNCED_ADDRESS") {
+            let announced = raw.trim();
+            if valid_announced_address(announced) {
+                config.rtc_config.announced_address = Some(announced.to_owned());
+            }
         }
+        config
     }
+}
+
+/// Conservative check for an announced-address override: a literal IP or a
+/// simple DNS host name. Empty values, internal whitespace and malformed
+/// labels are rejected so no unvalidated string reaches ICE candidates.
+fn valid_announced_address(value: &str) -> bool {
+    if value.is_empty() || value.len() > 253 || value.chars().any(char::is_whitespace) {
+        return false;
+    }
+    if value.parse::<IpAddr>().is_ok() {
+        return true;
+    }
+    let host = value.strip_suffix('.').unwrap_or(value);
+    !host.is_empty()
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label
+                    .as_bytes()
+                    .last()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
