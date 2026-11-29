@@ -19,13 +19,21 @@
 #   1. Wait for the registry Deployment to be Available.
 #   2. Probe GET /v2/csprng/core/manifests/latest via a short-lived
 #      kubectl port-forward to svc/registry (the pinned ClusterIP is not
-#      dialable from the host). 200 -> image present: NO-OP, exit 0.
-#   3. 404 -> absent only: build the tarball, ensure the build-context PVC,
-#      copy the tarball into it via a short-lived helper pod, delete the
-#      helper, apply the Core Kaniko Job, wait for completion (30m), then
-#      re-probe and fail if the image is still absent.
+#      dialable from the host). 200 -> image present: NO-OP, exit 0, UNLESS
+#      FORCE_CORE_IMAGE=1 (see below).
+#   3. 404, or 200 with FORCE_CORE_IMAGE=1 -> build the tarball, ensure the
+#      build-context PVC, copy the tarball into it via a short-lived helper
+#      pod, delete the helper, apply the Core Kaniko Job, wait for completion
+#      (30m), then re-probe and fail if the image is still absent.
 #   4. Any other probe result (5xx / unreachable) -> exit 2, fail closed:
 #      never rebuild blindly and never claim success.
+#
+# FORCE_CORE_IMAGE=1 exists because a stale `:latest` left by an EARLIER FAILED
+# build (e.g. the glibc/musl `exec /app/core: no such file or directory`
+# image) answers 200 and would otherwise block a corrected build forever.
+# Force replaces that one tag by rebuilding it — it never deletes registry
+# data, never touches other tags, and the post-build re-probe still fail-closes.
+# Default (unset/0) is byte-identical behavior: 200 still no-ops and exits 0.
 #
 # Concurrency: if a core-kaniko Job is already Running (e.g. a manual rebuild
 # in flight), it is NOT deleted - the script waits for it and re-probes, so
@@ -34,7 +42,9 @@
 # Usage: infrastructure/scripts/ensure-core-image.sh
 #   Env: NAMESPACE (default csprng), PF_PORT (default 15501, host-side port
 #     for the short-lived registry port-forward; deliberately different from
-#     the pgtest-image hook's 15500 so the two hooks can run together).
+#     the pgtest-image hook's 15500 so the two hooks can run together),
+#     FORCE_CORE_IMAGE (default 0; set to 1 to skip the 200 no-op and rebuild
+#     the same :latest tag over a stale image).
 #   Exit 0 = image present (found or just built). Exit 1 = build finished
 #   but image still absent / build failed. Exit 2 = probe/cluster error.
 # Invoked by the Tilt `core-image` local_resource; also safe to run manually.
@@ -45,6 +55,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 NAMESPACE="${NAMESPACE:-csprng}"
 PF_PORT="${PF_PORT:-15501}"
+FORCE_CORE_IMAGE="${FORCE_CORE_IMAGE:-0}"
 JOB_NAME="core-kaniko"
 PVC_NAME="build-context"
 HELPER_NAME="core-context-helper"
@@ -107,15 +118,22 @@ probe_image() {
 }
 
 CODE="$(probe_image)"
-if [ "$CODE" = "200" ]; then
+# Default: 200 is a no-op. FORCE_CORE_IMAGE=1 deliberately walks past it so a
+# stale image from a failed earlier build can be replaced without wiping the
+# registry PVC or any other tag.
+if [ "$CODE" = "200" ] && [ "$FORCE_CORE_IMAGE" != "1" ]; then
   echo "csprng/core:latest present in registry — no-op."
   exit 0
 fi
-if [ "$CODE" != "404" ]; then
+if [ "$CODE" != "200" ] && [ "$CODE" != "404" ]; then
   echo "Error: unexpected probe status $CODE for csprng/core:latest (want 200 or 404); refusing to rebuild blindly." >&2
   exit 2
 fi
-echo "csprng/core:latest absent (404) — repopulating via in-cluster Kaniko Job."
+if [ "$CODE" = "200" ]; then
+  echo "FORCE_CORE_IMAGE=1 — stale csprng/core:latest present (200); rebuilding the same tag."
+else
+  echo "csprng/core:latest absent (404) — repopulating via in-cluster Kaniko Job."
+fi
 
 # 4a. Concurrency guard: a Running job belongs to another actor — wait for
 #     it instead of deleting it, then re-probe.
