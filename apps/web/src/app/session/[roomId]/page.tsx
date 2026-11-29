@@ -295,8 +295,8 @@ class JoinError extends Error {
 
 const ROOM_CSS = `
 .cs-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.cs-room { display: flex; flex-direction: column; min-height: 100vh; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
-.cs-tiles { position: relative; flex: 1; display: flex; gap: 16px; padding: 72px 20px 100px; }
+.cs-room { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
+.cs-tiles { position: relative; flex: 1; display: flex; gap: 16px; padding: 72px 20px 100px; min-height: 0; overflow: hidden; }
 .cs-scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.4); border-radius: 16px; pointer-events: none; z-index: 5; }
 .cs-chat-shell { position: absolute; top: 72px; right: 20px; bottom: 110px; width: 320px; z-index: 30; overflow-y: auto; }
 .cs-annotate-bar { display: flex; }

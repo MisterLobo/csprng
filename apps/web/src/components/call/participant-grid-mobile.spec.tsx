@@ -3,27 +3,39 @@
  *
  * At <=768px the grid shows ONE full-width tile, TWO equal side-by-side
  * tiles, and an equal grid for three or more. jsdom has no layout engine, so
- * the proof is the CSS-module class contract plus CSS-source assertions on
- * the gap-aware flex sizing — never a pixel measurement. The stream is a
- * fabricated plain object, exactly as in the existing grid spec; this file
- * never assigns `srcObject` itself.
+ * the proof is the rendered Tailwind utility contract plus the count hooks —
+ * never a pixel measurement. The stream is a fabricated plain object,
+ * exactly as in the existing grid spec; this file never assigns `srcObject`.
  *
  * Venue-free: no browser, no credential, no service start.
  */
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
 import { render } from '@testing-library/react';
 import ParticipantGrid, { type ParticipantTile } from './ParticipantGrid';
-import styles from './ParticipantGrid.module.css';
 
-/** The declaration body of the first rule whose selector matches `selector`. */
-function ruleBlock(source: string, selector: string): string {
-  const start = source.indexOf(selector);
-  expect(start).toBeGreaterThanOrEqual(0);
-  const open = source.indexOf('{', start);
-  const close = source.indexOf('}', open);
-  return source.slice(open + 1, close);
+const CONTAINER_UTILITIES = [
+  'flex',
+  'w-full',
+  'min-w-0',
+  'gap-4',
+  'p-0',
+  'm-0',
+  'list-none',
+];
+
+const TILE_UTILITIES = [
+  'relative',
+  'flex',
+  'min-w-0',
+  'flex-1',
+  'basis-0',
+  '[&>div]:h-full',
+  '[&>div]:w-full',
+];
+
+/** The rendered class attribute split into individual utility tokens. */
+function classesOf(element: Element): string[] {
+  return element.className.split(/\s+/).filter(Boolean);
 }
 
 /** jsdom has no `MediaStream` constructor. */
@@ -38,7 +50,7 @@ function participant(id: string, name: string): ParticipantTile {
 }
 
 describe('participant grid mobile split (TKT-207al)', () => {
-  it('selects one/two/many classes and keeps the count hooks (MOBILE_GRID_EQUAL_SPLIT)', () => {
+  it('renders equal utilities at 1/2/3 participants and keeps the hooks (MOBILE_GRID_EQUAL_SPLIT)', () => {
     // ONE: full-width tile.
     const one = render(
       <ParticipantGrid participants={[participant('local', 'You')]} />,
@@ -46,12 +58,16 @@ describe('participant grid mobile split (TKT-207al)', () => {
     const oneContainer = one.container.querySelector('ul') as HTMLElement;
     expect(oneContainer.getAttribute('aria-label')).toBe('Participants');
     expect(oneContainer.getAttribute('data-participant-count')).toBe('1');
-    expect(oneContainer.querySelectorAll('[data-participant-id]')).toHaveLength(
-      1,
+    const oneTiles = oneContainer.querySelectorAll('[data-participant-id]');
+    expect(oneTiles).toHaveLength(1);
+    expect(classesOf(oneContainer)).toEqual(
+      expect.arrayContaining(CONTAINER_UTILITIES),
     );
-    expect(oneContainer.className).toContain(styles.gridSingle);
+    for (const tile of Array.from(oneTiles)) {
+      expect(classesOf(tile)).toEqual(expect.arrayContaining(TILE_UTILITIES));
+    }
 
-    // TWO: equal split, with the desktop base class preserved.
+    // TWO: equal split, no fabricated peer.
     const two = render(
       <ParticipantGrid
         participants={[
@@ -63,13 +79,16 @@ describe('participant grid mobile split (TKT-207al)', () => {
     const twoContainer = two.container.querySelector('ul') as HTMLElement;
     expect(twoContainer.getAttribute('aria-label')).toBe('Participants');
     expect(twoContainer.getAttribute('data-participant-count')).toBe('2');
-    expect(twoContainer.querySelectorAll('[data-participant-id]')).toHaveLength(
-      2,
+    const twoTiles = twoContainer.querySelectorAll('[data-participant-id]');
+    expect(twoTiles).toHaveLength(2);
+    expect(classesOf(twoContainer)).toEqual(
+      expect.arrayContaining(CONTAINER_UTILITIES),
     );
-    expect(twoContainer.className).toContain(styles.gridTwo);
-    expect(twoContainer.className).toContain(styles.grid);
+    for (const tile of Array.from(twoTiles)) {
+      expect(classesOf(tile)).toEqual(expect.arrayContaining(TILE_UTILITIES));
+    }
 
-    // THREE OR MORE: equal wrapping grid, no fabricated peer.
+    // THREE OR MORE: equal grid, no fabricated peer.
     const three = render(
       <ParticipantGrid
         participants={[
@@ -82,54 +101,14 @@ describe('participant grid mobile split (TKT-207al)', () => {
     const threeContainer = three.container.querySelector('ul') as HTMLElement;
     expect(threeContainer.getAttribute('aria-label')).toBe('Participants');
     expect(threeContainer.getAttribute('data-participant-count')).toBe('3');
-    expect(
-      threeContainer.querySelectorAll('[data-participant-id]'),
-    ).toHaveLength(3);
-    expect(threeContainer.className).toContain(styles.gridMany);
-    expect(threeContainer.className).not.toContain(styles.gridTwo);
-    expect(threeContainer.className).not.toContain(styles.gridSingle);
-
-    // Gap-aware CSS contract: a zero flex basis splits the width LEFT AFTER
-    // the base gap, so tiles stay side by side; the gap itself is preserved.
-    const cssSource = readFileSync(
-      resolve(__dirname, 'ParticipantGrid.module.css'),
-      'utf8',
+    const threeTiles = threeContainer.querySelectorAll('[data-participant-id]');
+    expect(threeTiles).toHaveLength(3);
+    expect(classesOf(threeContainer)).toEqual(
+      expect.arrayContaining(CONTAINER_UTILITIES),
     );
-    const mediaStart = cssSource.indexOf('@media (max-width: 768px)');
-    expect(mediaStart).toBeGreaterThanOrEqual(0);
-    const mobileCss = cssSource.slice(mediaStart);
-    expect(cssSource).toContain('gap: 16px');
-    expect(mobileCss).not.toContain('flex-direction: column');
-    expect(mobileCss).not.toContain('flex: 0 0 auto');
-
-    const twoUp = ruleBlock(mobileCss, '.gridTwo .tile {');
-    expect(twoUp).toContain('flex: 1 1 0');
-    expect(twoUp).not.toContain('width: 50%');
-    expect(twoUp).not.toContain('max-width: 50%');
-
-    const many = ruleBlock(mobileCss, '.gridMany {');
-    expect(many).toContain('flex-wrap: nowrap');
-
-    const manyTile = ruleBlock(mobileCss, '.gridMany .tile {');
-    expect(manyTile).toContain('flex: 1 1 0');
-    expect(manyTile).toContain('min-width: 0');
-    expect(cssSource).not.toContain('33.333%');
-
-    // All-width equal-flex contract (TKT-207al by-addition): OUTSIDE the
-    // media query, one row of equal, gap-aware tiles with no fixed rail.
-    // Same zero-basis mechanism as the mobile block, asserted on the bytes
-    // that apply at >768px (including 1440p). jsdom has no layout engine —
-    // this is a CSS-source contract, never a pixel claim.
-    const wideCss = cssSource.slice(0, mediaStart);
-    expect(wideCss).not.toContain('280px');
-    expect(wideCss).toContain('gap: 16px');
-    expect(ruleBlock(wideCss, '.grid {')).toContain('flex-wrap: nowrap');
-    const wideStage = ruleBlock(wideCss, '.stage {');
-    expect(wideStage).toContain('flex: 1 1 0');
-    expect(wideStage).toContain('min-width: 0');
-    const wideSide = ruleBlock(wideCss, '.side {');
-    expect(wideSide).toContain('flex: 1 1 0');
-    expect(wideSide).toContain('min-width: 0');
+    for (const tile of Array.from(threeTiles)) {
+      expect(classesOf(tile)).toEqual(expect.arrayContaining(TILE_UTILITIES));
+    }
 
     console.log('MOBILE_GRID_EQUAL_SPLIT=1');
   });

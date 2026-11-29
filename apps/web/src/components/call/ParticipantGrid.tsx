@@ -15,13 +15,12 @@
  * `renderOverlay` seam, and the tile wrapper is `position: relative` so
  * the overlay positions against the tile it covers.
  *
- * The layout CSS lives in `ParticipantGrid.module.css` — the grid's own
- * home, never per-page CSS.
+ * The layout is expressed as Tailwind utilities on the `<ul>` and `<li>` —
+ * equal, gap-aware flex shares at every width, never per-page CSS.
  */
 
 import type { ReactNode } from 'react';
 import VideoTile from './VideoTile';
-import styles from './ParticipantGrid.module.css';
 
 /**
  * One participant, as the grid renders it.
@@ -78,39 +77,26 @@ export default function ParticipantGrid({
   participants,
   renderOverlay,
 }: ParticipantGridProps) {
-  // The count→layout rule, in ONE branch: exactly ONE participant owns the
-  // full stage; TWO OR MORE put the first on the stage and the rest in
-  // fixed-width tiles.
-  const single = participants.length === 1;
-
-  // Mobile-only split (TKT-207al): the three layout selectors below are
-  // mutually exclusive. The `.grid` base class stays on every non-single
-  // container so the desktop rule (which lives outside the media query)
-  // keeps applying at wide viewports.
-  const mobileLayout =
-    participants.length === 2
-      ? styles.gridTwo
-      : participants.length >= 3
-        ? styles.gridMany
-        : undefined;
-  const gridClassName = single
-    ? styles.gridSingle
-    : [styles.grid, mobileLayout].filter(Boolean).join(' ');
-
+  // Equal split at EVERY width (TKT-207al). `flex-1 basis-0` gives each tile
+  // a zero flex base, so `flex-grow` divides the width left after the
+  // `gap-4` into equal shares; no tile wraps, stacks or takes a fixed rail.
+  // The child-fill variants force the VideoTile root div to fill its cell —
+  // without an explicit width/height it shrink-wraps to aspect-ratio ×
+  // min-height and leaves the rest of the cell blank.
   return (
     <ul
       aria-label="Participants"
       data-participant-count={participants.length}
-      className={gridClassName}
+      className="flex w-full min-w-0 gap-4 p-0 m-0 list-none h-full min-h-0 overflow-hidden"
     >
-      {participants.map((participant, index) => {
+      {participants.map((participant) => {
         // Locality is decided by the ID, and by nothing else.
         const isLocal = participant.id === 'local';
         return (
           <li
             key={participant.id}
             data-participant-id={participant.id}
-            className={`${styles.tile} ${index === 0 ? styles.stage : styles.side}`}
+            className="relative flex min-w-0 flex-1 basis-0 min-h-0 [&>div]:h-full [&>div]:w-full"
           >
             <VideoTile
               name={participant.name}
