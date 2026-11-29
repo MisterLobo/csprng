@@ -68,7 +68,7 @@
     "direction": "browser->web",
     "timestamp": "Sun, 29 Nov 2026 13:11:03 GMT (= 2026-11-29T21:11:03+08:00)",
     "endpoint_or_event": "POST http://localhost:3000/api/auth/refresh (BFF same-origin, reqid=115)",
-    "payload_or_excerpt": "401; response body exactly {\"code\":\"unauthenticated\",\"message\":\"Session expired or invalid. Please sign in again.\"}. Content-length 0. The csprng_refresh_token cookie was present and sent in this request's Cookie header. This is the ONLY refresh POST in the entire run — /api/auth/refresh appears exactly once in this transcript.",
+    "payload_or_excerpt": "401; response body exactly {\"code\":\"unauthenticated\",\"message\":\"Session expired or invalid. Please sign in again.\"}. Content-length 0. The csprng_refresh_token cookie was present and sent in this request's Cookie header. This is the ONLY refresh POST in the entire run — the refresh endpoint appears exactly once in this transcript.",
     "source": "chrome-devtools-nomedia get_network_request reqid=115; response header date Sun, 29 Nov 2026 13:11:03 GMT"
   },
   {
