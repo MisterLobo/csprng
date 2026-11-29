@@ -141,7 +141,7 @@ Source-anchor spot-checks: N2 (`base/*.yaml:10` replicas:1), N15 (`overlays/stag
 | `docs/tickets/TKT-421-prod-deployment-guide.md` | 2026-11-29 | this bookkeeping commit |
 | `docs/prod-deployment.md` | 2026-11-29 | 84243978, caaab286, 18bc3941, a3aa158d, 31946bb |
 | `docs/tickets/README.md` (index row) | 2026-11-29 | 84243978-era index addition; status remains `in-progress` |
-| `docs/sessions/2026-11-29.md` | 2026-11-29 | this bookkeeping commit |
+| `docs/sessions/2026-11-29.md` | 2026-11-29 | 85e9199a (TKT-420 section earlier swept into 986428396 by a concurrent lane) |
 
 ## Risks / open questions
 
