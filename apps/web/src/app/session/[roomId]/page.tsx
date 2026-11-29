@@ -39,7 +39,7 @@ import { RtcDevice, type DeviceFactory } from '@/lib/rtc/device';
 import {
   awaitJoinAck,
   createMediaPlane,
-  joinAckChannel,
+  joinAckChannel as signalJoinAckChannel,
 } from '@/lib/rtc/media-negotiation';
 import {
   connectSignaling,
@@ -85,6 +85,10 @@ import EndCallDialog, {
 
 const COPY_LOBBY_HEADING = 'Check your devices';
 const COPY_JOINING = 'Joining…';
+// TKT-207ap R3: honest reporting on EVERY entry path, including the two
+// rejoin paths that never paint the lobby's PermissionPrompt.
+const COPY_NO_MEDIA_DEVICES =
+  'Camera and microphone are unavailable. You are in the call without them.';
 // The Reconnecting… you'll rejoin automatically headline lives in the shared
 // CallBanner (variant="reconnecting"); this route renders that state below.
 const COPY_JOIN_FAILED =
@@ -405,6 +409,100 @@ async function requestRouterCaps(
 export const ROOM_PEERS_EVENT = 'room:peers';
 export const REMOTE_TILE_NAME = 'Remote participant';
 
+/*
+ * TKT-207ap: per-socket (per handleJoin attempt) carrier state. Signal emits
+ * the full producer snapshot and the peer set BEFORE the join ack, so both are
+ * buffered here as soon as the socket is wrapped. A fresh socket is minted on
+ * every join, which makes the buffer per-attempt by construction: a remount or
+ * End→Rejoin can never consume another attempt's snapshot. Nothing is rendered
+ * or applied here — the single post-ack drain owns that.
+ */
+type EarlyProducer = {
+  alias: string;
+  producer_id: string;
+  kind: 'audio' | 'video';
+};
+type EarlyCarrierState = {
+  roomId: string;
+  members: Set<string>;
+  producers: EarlyProducer[] | null;
+};
+const earlyCarrierBySocket = new WeakMap<SignalingSocket, EarlyCarrierState>();
+
+/** Fail-closed parse of the closed full-snapshot carrier (TKT-207aj). */
+function parseProducerCarrier(
+  payload: unknown,
+  roomId: string,
+): EarlyProducer[] | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const body = payload as { room_id?: unknown; producers?: unknown };
+  if (body.room_id !== roomId || !Array.isArray(body.producers)) return null;
+  const parsed: EarlyProducer[] = [];
+  for (const entry of body.producers) {
+    if (typeof entry !== 'object' || entry === null) return null;
+    const candidate = entry as {
+      alias?: unknown;
+      producer_id?: unknown;
+      kind?: unknown;
+    };
+    if (
+      typeof candidate.alias !== 'string' ||
+      candidate.alias.length === 0 ||
+      typeof candidate.producer_id !== 'string' ||
+      candidate.producer_id.length === 0 ||
+      (candidate.kind !== 'audio' && candidate.kind !== 'video')
+    ) {
+      return null;
+    }
+    parsed.push({
+      alias: candidate.alias,
+      producer_id: candidate.producer_id,
+      kind: candidate.kind,
+    });
+  }
+  return parsed;
+}
+
+/**
+ * TKT-207ap: install the two pre-join carrier listeners at the earliest point
+ * the socket exists — inside the wrapper the frozen join path already calls —
+ * so no join-time snapshot is lost. The real join-ack wrapper stays untouched.
+ * Membership is buffered for BOTH roles: tile existence is room membership
+ * (R10), never a camera or a media track. Producer facts are only buffered;
+ * the alias cross-check and authorize_consume stay the fail-closed guards.
+ */
+function joinAckChannel(socket: SignalingSocket): {
+  readonly socket: SignalingSocket;
+  readonly ack: Promise<unknown>;
+} {
+  const channel = signalJoinAckChannel(socket);
+  const state: EarlyCarrierState = {
+    roomId: '',
+    members: new Set<string>(),
+    producers: null,
+  };
+  // Key by the WRAPPED socket: that is the handle's `socket`, while this
+  // wrapper's argument is the raw transport socket.
+  earlyCarrierBySocket.set(channel.socket, state);
+  channel.socket.on(ROOM_PEERS_EVENT, (payload: unknown) => {
+    const room = (payload as { room_id?: unknown } | null)?.room_id;
+    if (typeof room !== 'string') return;
+    const aliases = parseRoomPeers(payload, room, '');
+    if (aliases === null) return;
+    state.roomId = room;
+    state.members = new Set(aliases);
+  });
+  channel.socket.on('room:producers', (payload: unknown) => {
+    const room = (payload as { room_id?: unknown } | null)?.room_id;
+    if (typeof room !== 'string') return;
+    const parsed = parseProducerCarrier(payload, room);
+    if (parsed === null) return;
+    state.roomId = room;
+    state.producers = parsed;
+  });
+  return channel;
+}
+
 /**
  * A fresh opaque tile key for this socket's join. The alias is NOT an
  * identity, role, tenant or principal — it only keys the remote tile. With
@@ -648,6 +746,8 @@ export function CallScreen({
   const transportsRef = useRef<RtcTransport[]>([]);
   const sessionRef = useRef<EphemeralSession | null>(null);
   const previewStreamRef = useRef<MediaStream | null>(null);
+  // TKT-207ap: one-shot guard owned solely by the shared handleJoin seam.
+  const devicesCheckedRef = useRef(false);
   const phaseRef = useRef<Phase>('lobby');
   const cancelJoinRef = useRef(false);
   const connectRefusedRef = useRef(false);
@@ -690,16 +790,27 @@ export function CallScreen({
       const stream = await acquirePreviewStream(media);
       previewStreamRef.current = stream;
       setPreviewStream(stream);
-      setPermission(stream === null ? 'denied' : 'granted');
+      // TKT-207ap R3: a "granted" call that yields ZERO tracks is not a
+      // camera. Report it honestly instead of leaving an inert live-looking
+      // control, and force the avatar/off state for the missing camera.
+      const tracks = stream?.getTracks?.() ?? [];
+      setPermission(
+        stream === null || tracks.length === 0 ? 'denied' : 'granted',
+      );
+      if (!tracks.some((track) => track.kind === 'video')) setCameraOff(true);
     } catch {
       setPermission('denied');
     }
   }, []);
 
-  useEffect(() => {
-    if (phase !== 'lobby') return;
-    void requestPreview();
-  }, [phase, requestPreview]);
+  // TKT-207ap B2: ONE acquisition owner — the shared handleJoin seam below.
+  // The former lobby-only phase gate is removed, not re-sited; no effect
+  // re-runs acquisition on a phase change.
+  const ensureDevicesOnce = useCallback(async () => {
+    if (devicesCheckedRef.current) return;
+    devicesCheckedRef.current = true; // TKT207AP_ACQUIRE_ONCE_OWNER
+    await requestPreview();
+  }, [requestPreview]);
 
   const clearTimers = useCallback(() => {
     for (const id of timersRef.current) window.clearTimeout(id);
@@ -828,6 +939,11 @@ export function CallScreen({
       setPhaseBoth('error');
       return;
     }
+    // TKT-207ap R3: ALL three entry paths — first join, reload/autoJoin
+    // rejoin and End→Rejoin — own exactly one device check, here in the
+    // shared seam, before the verified join publishes any local track.
+    devicesCheckedRef.current = false;
+    await ensureDevicesOnce();
     const role = d.sessionRole;
     let authoritativePeerId: string | undefined;
     // TKT-410e: the Consumer's peer id MUST be the authoritative ConsumerID
@@ -849,6 +965,9 @@ export function CallScreen({
           throw new Error('No authoritative ConsumerID');
         }
         authoritativePeerId = consumerId;
+        // TKT-207ap content anchor: the per-attempt producer buffer is armed
+        // on the socket by the joinAckChannel wrapper before the frozen
+        // window's join emit; this early pre-ack snapshot is never applied here.
       } catch {
         clearRoomJoinMarker();
         setErrorKind('join-failed');
@@ -1199,6 +1318,36 @@ export function CallScreen({
           if (carrierApplying) return;
           carrierApplying = true;
           try {
+            // TKT-207ap R10: tile EXISTENCE is room membership for BOTH roles.
+            // The frozen alias-only Provider rule above stays byte-identical
+            // as landed history; this membership path bypasses its operative
+            // effect and gives the Consumer a tile too. A no-camera peer has
+            // no producer, so its tile is created here with no stream and
+            // renders the existing role="img" avatar, never a blank <video>.
+            const early = earlyCarrierBySocket.get(socket);
+            if (
+              early !== undefined &&
+              early.roomId === roomId &&
+              early.members.size > 0
+            ) {
+              const members = [...early.members].filter(
+                (member) => member !== alias,
+              );
+              setRemoteParticipants((prev) => {
+                const byId = new Map(
+                  prev.map((participant) => [participant.id, participant]),
+                );
+                for (const member of members) {
+                  if (!byId.has(member)) {
+                    byId.set(member, {
+                      id: member,
+                      name: REMOTE_TILE_NAME,
+                    });
+                  }
+                }
+                return [...byId.values()];
+              });
+            }
             while (pendingProducers.length > 0) {
               const batch = pendingProducers;
               pendingProducers = [];
@@ -1315,36 +1464,28 @@ export function CallScreen({
         // D7a: the single pre-join room:peers listener dispatches through
         // this callback. It is inert until the drain exists after the ack.
         drainCarrierRef = () => {
+          // TKT-207ap R2: import the pre-ack snapshot into the ONE drain queue
+          // (early first, so a later full snapshot wins), then clear the
+          // buffer so a repeat trigger cannot re-apply the same producers.
+          const early = earlyCarrierBySocket.get(socket);
+          if (
+            early !== undefined &&
+            early.roomId === roomId &&
+            early.producers !== null &&
+            early.producers.length > 0
+          ) {
+            pendingProducers = [...early.producers, ...pendingProducers];
+            early.producers = null;
+          }
           void applyProducerCarrier();
         };
+        // The snapshot arrived before the ack, so consume it now that the
+        // media plane exists — through the same single trigger.
+        drainCarrierRef();
 
         socket.on('room:producers', (payload: unknown) => {
-          if (typeof payload !== 'object' || payload === null) return;
-          const body = payload as { room_id?: unknown; producers?: unknown };
-          if (body.room_id !== roomId || !Array.isArray(body.producers)) return;
-          const parsed: ProducerEntry[] = [];
-          for (const entry of body.producers) {
-            if (typeof entry !== 'object' || entry === null) return;
-            const candidate = entry as {
-              alias?: unknown;
-              producer_id?: unknown;
-              kind?: unknown;
-            };
-            if (
-              typeof candidate.alias !== 'string' ||
-              candidate.alias.length === 0 ||
-              typeof candidate.producer_id !== 'string' ||
-              candidate.producer_id.length === 0 ||
-              (candidate.kind !== 'audio' && candidate.kind !== 'video')
-            ) {
-              return;
-            }
-            parsed.push({
-              alias: candidate.alias,
-              producer_id: candidate.producer_id,
-              kind: candidate.kind,
-            });
-          }
+          const parsed = parseProducerCarrier(payload, roomId);
+          if (parsed === null) return;
           // TEMPORARY diagnostic: each carrier entry's opaque handles only;
           // the event payload itself is never logged.
           for (const entry of parsed) {
@@ -1357,8 +1498,14 @@ export function CallScreen({
               );
             }
           }
-          pendingProducers = parsed;
-          void applyProducerCarrier();
+          // TKT-207ap R2: live and buffered events share ONE queue and ONE
+          // drain trigger; no second apply path is introduced.
+          const early = earlyCarrierBySocket.get(socket);
+          if (early !== undefined) {
+            early.roomId = roomId;
+            early.producers = parsed;
+          }
+          drainCarrierRef?.();
         });
       })();
 
@@ -1392,7 +1539,15 @@ export function CallScreen({
       }
       setPhaseBoth('error');
     }
-  }, [roomId, d, setPhaseBoth, teardownSilently, clearTimers, pushToast]);
+  }, [
+    roomId,
+    d,
+    setPhaseBoth,
+    teardownSilently,
+    clearTimers,
+    pushToast,
+    ensureDevicesOnce,
+  ]);
 
   /* TKT-207am: one verified rejoin per remount for a valid marker. The ref
    * guard keeps React's StrictMode double-effect from minting twice. */
@@ -1691,6 +1846,15 @@ export function CallScreen({
         <p role="status" style={{ textAlign: 'center' }}>
           {COPY_JOINING}
         </p>
+        {permission === 'denied' || noDevicesNote ? (
+          <p
+            role="status"
+            aria-label="Device status"
+            style={{ textAlign: 'center', color: '#f59e0b' }}
+          >
+            {COPY_NO_MEDIA_DEVICES}
+          </p>
+        ) : null}
         <div
           style={{
             display: 'flex',
@@ -1917,6 +2081,15 @@ export function CallScreen({
     <main className="cs-room cs-focus-ring" data-nav-visible={navVisible}>
       <style>{ROOM_CSS}</style>
       <h1 className="cs-sr-only">{roomTitle}</h1>
+      {permission === 'denied' || noDevicesNote ? (
+        <p
+          role="status"
+          aria-label="Device status"
+          style={{ padding: '4px 20px', color: '#f59e0b' }}
+        >
+          {COPY_NO_MEDIA_DEVICES}
+        </p>
+      ) : null}
 
       <CallTopBar
         title={roomTitle}

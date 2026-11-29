@@ -204,12 +204,26 @@ class FakeSocket implements SignalingSocket {
     string,
     ((...args: unknown[]) => void)[]
   >();
+  /** TKT-207ap: server pushes staged BEFORE the join ack. */
+  private readonly earlyPushes: { event: string; payload: unknown }[] = [];
+
+  /** Stage the full snapshot Signal emits before the join ack. */
+  preloadEarly(event: string, payload: unknown): void {
+    this.earlyPushes.push({ event, payload });
+  }
 
   emit(
     event: string,
     payload: Record<string, unknown>,
     ack?: (response: SignalingAck) => void,
   ): void {
+    if (event === 'join') {
+      // Production ordering: room:peers / room:producers are pushed before
+      // the join ack, while the page's listeners are already registered.
+      for (const push of this.earlyPushes)
+        this.receive(push.event, push.payload);
+      this.earlyPushes.length = 0;
+    }
     this.emitted.push({ event, payload });
     if (event === 'leave') {
       this.leaves.push({ payload, acked: ack !== undefined });
@@ -409,6 +423,15 @@ let seenLogs: unknown[][];
 let logSpy: jest.SpyInstance | null = null;
 let mintCount = 0;
 let uuidCount = 0;
+/** TKT-207ap: one combined getUserMedia attempt per acquisition invocation. */
+let deviceChecks = 0;
+let enumeratedDevices: {
+  kind: string;
+  deviceId: string;
+  label: string;
+  groupId: string;
+}[];
+let getUserMediaDenied = false;
 let nativeTransports: FakeNativeTransport[] = [];
 
 interface World {
@@ -417,11 +440,21 @@ interface World {
   authTickets: string[];
 }
 
-function makeWorld(overrides?: Partial<CallScreenDeps>): World {
+interface EarlyPush {
+  event: string;
+  payload: unknown;
+}
+
+function makeWorld(
+  overrides?: Partial<CallScreenDeps>,
+  earlyPushes: EarlyPush[] = [],
+): World {
   const localSockets: FakeSocket[] = [];
   const localAuthTickets: string[] = [];
   const connector: SignalingConnector = (_url, options) => {
     const socket = new FakeSocket();
+    for (const push of earlyPushes)
+      socket.preloadEarly(push.event, push.payload);
     localSockets.push(socket);
     const auth = options?.auth as
       | ((cb: (data: { ticket?: string }) => void) => void)
@@ -457,11 +490,8 @@ async function joinFromLobby(world: World) {
   const view = render(
     <CallScreen roomId={ROOM_ID} preview deps={world.deps} />,
   );
-  await waitFor(() => {
-    expect(
-      view.container.querySelector('video[aria-label="Local video"]'),
-    ).not.toBeNull();
-  });
+  // TKT-207ap: acquisition now belongs to the shared handleJoin seam, so the
+  // lobby no longer paints a live preview before the Join click.
   fireEvent.click(within(view.container).getByRole('button', { name: 'Join' }));
   await waitFor(() => expect(wiredCount()).toBe(joinedBefore + 1));
   return view;
@@ -508,6 +538,12 @@ beforeEach(() => {
   seenLogs = [];
   mintCount = 0;
   uuidCount = 0;
+  deviceChecks = 0;
+  getUserMediaDenied = false;
+  enumeratedDevices = [
+    { kind: 'audioinput', deviceId: 'mic-1', label: 'Mic', groupId: 'g' },
+    { kind: 'videoinput', deviceId: 'cam-1', label: 'Cam', groupId: 'g' },
+  ];
   nativeTransports = [];
 
   Object.defineProperty(globalThis.crypto, 'randomUUID', {
@@ -522,11 +558,17 @@ beforeEach(() => {
     configurable: true,
     writable: true,
     value: {
-      enumerateDevices: async () => [
-        { kind: 'audioinput', deviceId: 'mic-1', label: 'Mic', groupId: 'g' },
-        { kind: 'videoinput', deviceId: 'cam-1', label: 'Cam', groupId: 'g' },
-      ],
-      getUserMedia: async () => fakeStream(previewTracks.shift() ?? []),
+      enumerateDevices: async () => enumeratedDevices,
+      getUserMedia: async (constraints?: MediaStreamConstraints) => {
+        // acquirePreviewStream always tries the combined constraint set first;
+        // DevicePicker never calls getUserMedia. One combined attempt is
+        // therefore exactly one acquisition seam invocation.
+        if (constraints?.audio === true && constraints?.video === true) {
+          deviceChecks += 1;
+        }
+        if (getUserMediaDenied) throw new Error('denied');
+        return fakeStream(previewTracks.shift() ?? []);
+      },
     },
   });
   globalThis.fetch = jest.fn(async (input: unknown, init?: RequestInit) => {
@@ -1105,4 +1147,260 @@ it('a verified in-call transition canonicalizes the URL without a remount and a 
   }
 
   process.stdout.write('    URL_CANONICAL_IN_CALL=1\n');
+});
+
+/* -------------------- TKT-207ap hermetic fixtures -------------------- */
+
+const CAMERALESS_ALIAS = 'no-camera-peer';
+const CAMERALESS_CONSUMER_ALIAS = 'no-camera-consumer';
+
+function peerPush(alias: string): EarlyPush {
+  return {
+    event: 'room:peers',
+    payload: { room_id: ROOM_ID, peers: [{ alias }] },
+  };
+}
+
+function producerPush(
+  alias: string,
+  producerId: string,
+  kind: 'audio' | 'video',
+): EarlyPush {
+  return {
+    event: 'room:producers',
+    payload: {
+      room_id: ROOM_ID,
+      producers: [{ alias, producer_id: producerId, kind }],
+    },
+  };
+}
+
+function previewSet(prefix: string): FakeTrack[] {
+  return [
+    makeTrack(`${prefix}-audio`, 'audio'),
+    makeTrack(`${prefix}-video`, 'video'),
+  ];
+}
+
+async function endAndRejoin(view: ReturnType<typeof render>): Promise<void> {
+  fireEvent.click(
+    within(view.container).getByRole('button', { name: 'End call' }),
+  );
+  await waitFor(() => {
+    expect(view.container.textContent).toContain('Call ended');
+  });
+  const joinedBefore = wiredCount();
+  fireEvent.click(
+    within(view.container).getByRole('button', { name: 'Rejoin' }),
+  );
+  await waitFor(() => expect(wiredCount()).toBe(joinedBefore + 1));
+}
+
+function remoteTracksOf(
+  container: HTMLElement,
+  alias: string,
+): FakeTrack[] | null {
+  const el = tile(container, alias)?.querySelector('video') as
+    | (HTMLVideoElement & { srcObject: unknown })
+    | undefined;
+  const src = el?.srcObject as { getTracks(): FakeTrack[] } | undefined;
+  return src?.getTracks() ?? null;
+}
+
+function expectNoCameraTile(container: HTMLElement, alias: string): void {
+  const remote = tile(container, alias);
+  expect(remote).not.toBeNull();
+  expect(remote?.querySelector('[role="img"]')).not.toBeNull();
+  expect(remote?.querySelector('video')).toBeNull();
+}
+
+function roleDeps(role: 'consumer' | 'provider', early: EarlyPush[]): World {
+  return makeWorld({ sessionRole: role }, early);
+}
+
+it('drains a producer snapshot pushed before the join emit on Consumer End→Rejoin (EARLY_PRODUCER_CARRIER_DRAIN)', async () => {
+  const early = [
+    peerPush(REMOTE_VIDEO_ALIAS),
+    producerPush(REMOTE_VIDEO_ALIAS, PRODUCER_REMOTE_VIDEO, 'video'),
+  ];
+  previewTracks = [previewSet('early-first'), previewSet('early-rejoin')];
+  remoteTracks.set(
+    PRODUCER_REMOTE_VIDEO,
+    makeTrack('early-remote-video', 'video'),
+  );
+  const world = roleDeps('consumer', early);
+  sockets = world.sockets;
+
+  const view = await joinFromLobby(world);
+  await waitFor(() => {
+    expect(
+      tile(view.container, REMOTE_VIDEO_ALIAS)?.querySelector('video'),
+    ).not.toBeNull();
+  });
+  await endAndRejoin(view);
+  await waitFor(() => {
+    expect(
+      tile(view.container, REMOTE_VIDEO_ALIAS)?.querySelector('video'),
+    ).not.toBeNull();
+  });
+  expect(remoteTracksOf(view.container, REMOTE_VIDEO_ALIAS)).toEqual([
+    remoteTracks.get(PRODUCER_REMOTE_VIDEO),
+  ]);
+  expect(world.sockets).toHaveLength(2);
+  expect(world.sockets[1]?.joins()).toHaveLength(1);
+
+  process.stdout.write('    EARLY_PRODUCER_CARRIER_DRAIN=1\n');
+});
+
+it('drains the early producer snapshot on an autoJoin reload remount (REFRESH_REJOIN_EARLY_CARRIER)', async () => {
+  const early = [
+    peerPush(REMOTE_VIDEO_ALIAS),
+    producerPush(REMOTE_VIDEO_ALIAS, PRODUCER_REMOTE_VIDEO, 'video'),
+  ];
+  previewTracks = [previewSet('refresh')];
+  remoteTracks.set(
+    PRODUCER_REMOTE_VIDEO,
+    makeTrack('refresh-remote-video', 'video'),
+  );
+  const world = roleDeps('consumer', early);
+  sockets = world.sockets;
+  const joinedBefore = wiredCount();
+
+  const view = render(
+    <CallScreen roomId={ROOM_ID} preview={false} autoJoin deps={world.deps} />,
+  );
+  await waitFor(() => expect(wiredCount()).toBe(joinedBefore + 1));
+  await waitFor(() => {
+    expect(
+      tile(view.container, REMOTE_VIDEO_ALIAS)?.querySelector('video'),
+    ).not.toBeNull();
+  });
+  expect(remoteTracksOf(view.container, REMOTE_VIDEO_ALIAS)).toEqual([
+    remoteTracks.get(PRODUCER_REMOTE_VIDEO),
+  ]);
+  expect(world.sockets[0]?.joins()).toHaveLength(1);
+
+  process.stdout.write('    REFRESH_REJOIN_EARLY_CARRIER=1\n');
+});
+
+it('keeps the Provider avatar tile for a rejoined Consumer pushed before the ack (PROVIDER_SEES_REJOINED_CONSUMER)', async () => {
+  const early = [peerPush(CAMERALESS_CONSUMER_ALIAS)];
+  previewTracks = [previewSet('provider-first'), previewSet('provider-rejoin')];
+  const world = roleDeps('provider', early);
+  sockets = world.sockets;
+
+  const view = await joinFromLobby(world);
+  expectNoCameraTile(view.container, CAMERALESS_CONSUMER_ALIAS);
+  await endAndRejoin(view);
+  expectNoCameraTile(view.container, CAMERALESS_CONSUMER_ALIAS);
+  expect(world.sockets).toHaveLength(2);
+  expect(world.sockets[1]?.joins()).toHaveLength(1);
+
+  process.stdout.write('    PROVIDER_SEES_REJOINED_CONSUMER=1\n');
+});
+
+it('runs one device check per entry path and reports denial honestly (DEVICE_CHECK_PARITY_ALL_ENTRY_PATHS)', async () => {
+  previewTracks = [
+    previewSet('parity-first'),
+    previewSet('parity-reload'),
+    previewSet('parity-rejoin'),
+  ];
+  const first = makeWorld();
+  sockets = first.sockets;
+  const firstBefore = deviceChecks;
+  const firstView = await joinFromLobby(first);
+  expect(deviceChecks - firstBefore).toBe(1);
+  expect(
+    firstView.container.querySelector('[aria-label="Device status"]'),
+  ).toBeNull();
+
+  const reload = makeWorld();
+  const reloadBefore = deviceChecks;
+  const reloadView = render(
+    <CallScreen roomId={ROOM_ID} preview={false} autoJoin deps={reload.deps} />,
+  );
+  await waitFor(() => expect(deviceChecks - reloadBefore).toBe(1));
+  expect(
+    reloadView.container.querySelector('[aria-label="Device status"]'),
+  ).toBeNull();
+
+  // End→Rejoin with no devices and a denied getUserMedia: the UI must say so
+  // instead of presenting an inert camera control / a healthy tile-less room.
+  enumeratedDevices = [];
+  getUserMediaDenied = true;
+  const rejoinBefore = deviceChecks;
+  await endAndRejoin(firstView);
+  expect(deviceChecks - rejoinBefore).toBe(1);
+  const status = within(firstView.container).getByRole('status', {
+    name: 'Device status',
+  });
+  expect(status.textContent).toContain('Camera and microphone are unavailable');
+  expect(
+    within(firstView.container)
+      .getByRole('button', { name: 'Camera' })
+      .getAttribute('aria-pressed'),
+  ).toBe('false');
+  expect(
+    firstView.container.querySelector('video[aria-label="Local video"]'),
+  ).toBeNull();
+  expect(deviceChecks).toBe(3);
+
+  process.stdout.write('    ACQUIRE_ONCE_OWNER=1\n');
+  process.stdout.write('    DEVICE_CHECK_PARITY_ALL_ENTRY_PATHS=1\n');
+});
+
+it('renders a no-camera peer tile with the avatar for both roles on every entry path (NO_CAMERA_PEER_TILE_BOTH_ROLES_ALL_PATHS)', async () => {
+  const early = [peerPush(CAMERALESS_ALIAS)];
+
+  previewTracks = [
+    previewSet('tile-consumer-first'),
+    previewSet('tile-consumer-rejoin'),
+  ];
+  const consumer = roleDeps('consumer', early);
+  sockets = consumer.sockets;
+  const consumerView = await joinFromLobby(consumer);
+  expectNoCameraTile(consumerView.container, CAMERALESS_ALIAS);
+  await endAndRejoin(consumerView);
+  expectNoCameraTile(consumerView.container, CAMERALESS_ALIAS);
+
+  previewTracks = [previewSet('tile-consumer-reload')];
+  const consumerReload = roleDeps('consumer', early);
+  const consumerReloadView = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview={false}
+      autoJoin
+      deps={consumerReload.deps}
+    />,
+  );
+  await waitFor(() => {
+    expectNoCameraTile(consumerReloadView.container, CAMERALESS_ALIAS);
+  });
+
+  previewTracks = [
+    previewSet('tile-provider-first'),
+    previewSet('tile-provider-rejoin'),
+  ];
+  const provider = roleDeps('provider', early);
+  sockets = provider.sockets;
+  const providerView = await joinFromLobby(provider);
+  expectNoCameraTile(providerView.container, CAMERALESS_ALIAS);
+  await endAndRejoin(providerView);
+  expectNoCameraTile(providerView.container, CAMERALESS_ALIAS);
+
+  previewTracks = [previewSet('tile-provider-reload')];
+  const providerReload = roleDeps('provider', early);
+  const providerReloadView = render(
+    <CallScreen
+      roomId={ROOM_ID}
+      preview={false}
+      autoJoin
+      deps={providerReload.deps}
+    />,
+  );
+  await waitFor(() => {
+    expectNoCameraTile(providerReloadView.container, CAMERALESS_ALIAS);
+  });
+
+  process.stdout.write('    CAMERA_INDEPENDENT_TILE_PARITY=1\n');
 });
