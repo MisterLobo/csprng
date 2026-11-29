@@ -95,23 +95,34 @@ const THUMB_CLASS =
   'relative flex w-40 shrink-0 aspect-video min-w-0 [&>div]:h-full [&>div]:w-full';
 
 /**
+ * The large PRIMARY tile of the 3+ filmstrip. It merges the former wrapper's
+ * grow-to-fill layout (`flex min-h-0 flex-1`) with the full tile's child-fill
+ * contract, so a single element both fills the height under the strip and
+ * lets its VideoTile root fill the cell.
+ */
+const PRIMARY_CLASS =
+  'flex min-h-0 flex-1 relative min-w-0 basis-0 [&>div]:h-full [&>div]:w-full';
+
+/**
  * The ONE tile for a participant. Every layout path calls this, so the
  * VideoTile props and the `renderOverlay?.(id)` seam are identical for a
  * flat tile, a strip thumbnail and the large primary tile. Locality is
  * decided by the ID and by nothing else.
+ *
+ * `as` picks the wrapper element: flat 1–2 participants are real list items
+ * of the outer list; the 3+ strip thumbnails and primary are
+ * `<div role="listitem">` elements inside the filmstrip-group item, which
+ * cannot hold nested list items.
  */
 function renderTile(
   participant: ParticipantTile,
   className: string,
   renderOverlay?: (id: string) => ReactNode,
+  as: 'li' | 'div' = 'li',
 ) {
   const isLocal = participant.id === 'local';
-  return (
-    <li
-      key={participant.id}
-      data-participant-id={participant.id}
-      className={className}
-    >
+  const content = (
+    <>
       <VideoTile
         name={participant.name}
         variant={isLocal ? 'local' : 'remote'}
@@ -123,6 +134,29 @@ function renderTile(
         quality={participant.quality}
       />
       {renderOverlay?.(participant.id)}
+    </>
+  );
+
+  if (as === 'div') {
+    return (
+      <div
+        key={participant.id}
+        role="listitem"
+        data-participant-id={participant.id}
+        className={className}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <li
+      key={participant.id}
+      data-participant-id={participant.id}
+      className={className}
+    >
+      {content}
     </li>
   );
 }
@@ -150,20 +184,19 @@ export default function ParticipantGrid({
           {/* Horizontal peer strip: one NON-primary thumbnail per peer.
               `overflow-x-auto` + `min-w-0` keep a growing peer count inside
               this strip, so the page never scrolls. */}
-          <ul
+          <div
             data-role="filmstrip"
+            role="list"
             className="flex w-full min-w-0 gap-2 overflow-x-auto p-0 m-0 list-none shrink-0"
           >
             {participants
               .slice(1)
               .map((participant) =>
-                renderTile(participant, THUMB_CLASS, renderOverlay),
+                renderTile(participant, THUMB_CLASS, renderOverlay, 'div'),
               )}
-          </ul>
-          {/* The large PRIMARY tile fills the height left under the strip. */}
-          <div className="flex min-h-0 flex-1">
-            {renderTile(primary, TILE_CLASS, renderOverlay)}
           </div>
+          {/* The large PRIMARY tile fills the height left under the strip. */}
+          {renderTile(primary, PRIMARY_CLASS, renderOverlay, 'div')}
         </li>
       ) : (
         participants.map((participant) =>
