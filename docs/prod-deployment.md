@@ -341,7 +341,33 @@ Dev contrast: [`setup-local.sh:182-185`](./../infrastructure/scripts/setup-local
 3. Tenant isolation: a request to `<slug>.prod.<local-domain>` reaches the expected tenant schema; an unknown slug is refused/denied scope (§9.4).
 4. Blue/green: flip the Service selector, confirm the new color serves with DNS/VIP unchanged; flip back to verify rollback; keep the previous color until sign-off.
 
-## 13. Source notes
+## 14. Dockerfiles and prod image build (target)
+
+**Target state only.** There is no prod-specific Dockerfile at HEAD; the same five files serve dev, staging and the future prod build. All build steps below are operator-run and were **not** executed for this guide.
+
+| App     | Dockerfile                                             | Builder base                        | Runtime stage / target                                              | Current Tilt target (dev/staging)                             | Prod target to use                     |
+| ------- | ------------------------------------------------------ | ----------------------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------- | -------------------------------------- |
+| gateway | `infrastructure/dockerfiles/gateway.Dockerfile:2,12`   | `node:22-alpine`                    | `production` (`:12`)                                                | `production` ([Tiltfile:273](./../Tiltfile#L273))             | `production`                           |
+| core    | `infrastructure/dockerfiles/core.Dockerfile:2,17,25`   | `golang:1.23-alpine`                | `development` (`:17`); `production` = `FROM scratch` (`:25`)        | `development` ([Tiltfile:290](./../Tiltfile#L290)) — dev-only | `production` **after the builder fix** |
+| signal  | `infrastructure/dockerfiles/signal.Dockerfile:2,20,28` | `rust:1.94-alpine`                  | `development` (`:20`); `production` = `alpine:3.20` (`:28`)         | `development` ([Tiltfile:299](./../Tiltfile#L299)) — dev-only | `production`                           |
+| ai      | `infrastructure/dockerfiles/ai.Dockerfile:2,16`        | `python:3.12-slim`                  | `production` (`:16`)                                                | `production` ([Tiltfile:312](./../Tiltfile#L312))             | `production`                           |
+| ops     | `infrastructure/dockerfiles/ops.Dockerfile:2,14,20`    | `mcr.microsoft.com/dotnet/sdk:10.0` | `development` (`:14`); `production` = `dotnet/runtime:10.0` (`:20`) | `development` ([Tiltfile:328](./../Tiltfile#L328)) — dev-only | `production`                           |
+
+Every runtime stage declares `EXPOSE` and a `HEALTHCHECK` (e.g. `gateway.Dockerfile:25,27`; `core.Dockerfile:30,32`; `ai.Dockerfile:34,36`; `signal.Dockerfile:33,35`; `ops.Dockerfile:29,31`).
+
+**Honest gaps (all `verify` / target artifacts):**
+
+- **Real prod build blocker:** `core.Dockerfile:2` builds with `golang:1.23-alpine`, older than the `go 1.26.0` directive at [`apps/core/go.mod:3`](./../apps/core/go.mod#L3); the scratch production target cannot be built for the current source until the builder is updated. [TKT-199:182](./tickets/TKT-199-in-cluster-ci-runner.md#L182) records the same finding. Fix in a future DevOps ticket; do not silence it by pinning an older source ref.
+- Only `gateway.Dockerfile:23` declares `USER nestjs`. The other four files carry **no `USER` directive** — do not assert they are non-root; hardening them is `verify` work for the image ticket.
+- No prod-specific Dockerfile exists — the five files above are shared across dev/staging/prod, so a prod patch must not change their dev behavior.
+- `infrastructure/docker-bake.hcl:9-51` builds all five for `linux/amd64` + `linux/arm64` and tags `${REGISTRY}/csprng/<app>:latest` (`:20,27,37,44,51`). `:latest` is mutable and must not be a prod pin. The `*:linux-amd64` targets at `:55-77` are the local amd64 VM-fleet subset.
+- The dev registry pins (`Tiltfile:13` `10.43.109.94:5000`; bake's `REGISTRY` default `localhost:5000` at `docker-bake.hcl:4-6`) are dev/staging mechanisms and must stay out of prod manifests.
+
+**Prod build procedure (target, operator-run):** from a clean checkout at a recorded ref, build each app's `production` target for the local VM architecture (amd64 if the VM fleet is amd64, using the `*:linux-amd64` bake targets as the starting point), scan each image, generate a CycloneDX SBOM and sign it with Sigstore ([tech-stacks.md:140](./architecture/tech-stacks.md#L140) pins this supply-chain posture; SBOM attach point and signature-verification gate are deferred to ADR-001 — `verify`, not implemented in these Dockerfiles), push to the self-hosted local registry `<prod-registry>`, record each image digest, and pin that **digest** in `infrastructure/kustomize/overlays/prod` image entries instead of a mutable tag. All names/refs are placeholders; no mutable `:latest` enters prod.
+
+**Operator verification (not executed by agents):** confirm the built image runs its intended process at the pinned digest; confirm the `HEALTHCHECK` endpoint answers; confirm the digest in the prod manifests matches the registry manifest; confirm no `:latest`/`:dev`/`:staging` tag appears in `overlays/prod`; confirm scan results and the signed SBOM artifact exist for each image.
+
+## 15. Source notes
 
 Read-only anchors used in this guide. Paths are relative to the repo root; links resolve to the file at HEAD.
 
@@ -396,6 +422,9 @@ Read-only anchors used in this guide. Paths are relative to the repo root; links
 | N47 | Dev traefik disable / k3d LB ports; nginx-class path Ingress inert without controller          | `infrastructure/scripts/setup-local.sh:182-185`; `infrastructure/kustomize/base/signal.yaml:88-91`, `:93-111`                                                                                                                                                                                                                                                      |
 | N48 | License registry status for self-hosted front door                                             | [license-policy.md:183](./architecture/license-policy.md#L183) (nginx cleared); no MetalLB/HAProxy/cert-manager row asserted — `verify` license-first                                                                                                                                                                                                              |
 | N49 | Wildcard DNS rule for new tenants; subdomain provisioning mapping                              | [TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32); [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35); [§9.1](#91-dns-target)                                                                                                                                                                                      |
+| N50 | Five Dockerfiles, builders, runtime stages, EXPOSE/HEALTHCHECK, USER only on gateway           | `infrastructure/dockerfiles/{gateway,core,signal,ai,ops}.Dockerfile` lines in §14 table; `gateway.Dockerfile:23` (`USER nestjs`); no `USER` in the other four — `verify` hardening                                                                                                                                                                                 |
+| N51 | Tilt dev/staging targets; bake platforms/mutable tags; dev registry pins                       | `Tiltfile:13`, `:273`, `:290`, `:299`, `:312`, `:328`; `infrastructure/docker-bake.hcl:4-6`, `:9-51`, `:55-77`                                                                                                                                                                                                                                                     |
+| N52 | Go builder mismatch; supply-chain gate posture                                                 | `infrastructure/dockerfiles/core.Dockerfile:2`; `apps/core/go.mod:3` (`go 1.26.0`); [TKT-199:182](./tickets/TKT-199-in-cluster-ci-runner.md#L182); [tech-stacks.md:140](./architecture/tech-stacks.md#L140) — `verify` for fix and SBOM attach point                                                                                                               |
 
 ---
 
