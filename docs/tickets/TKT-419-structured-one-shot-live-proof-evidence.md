@@ -285,6 +285,44 @@ node scripts/gate-doc-integrity.mjs --quiet
   -> exit 0; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1; VERDICT: PASS
 ```
 
+### Nomedia build delivery (2026-11-29)
+
+Built the named B3 deliverable: `opencode.json` now carries `chrome-devtools-nomedia` alongside the byte-unchanged fake-media `chrome-devtools` entry. The exact new command array is:
+
+```
+"command": [
+  "npx",
+  "-y",
+  "chrome-devtools-mcp@1.14.0",
+  "--executablePath=/usr/bin/chromium",
+  "--chrome-arg=--deny-permission-prompts",
+  "--no-usage-statistics",
+  "--no-performance-crux"
+]
+```
+
+`type` is `local`; `environment` mirrors the existing entry (`CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS=1`, `CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS=1`). CRITICALLY absent: no `--use-fake-device-for-media-stream`, no `--use-fake-ui-for-media-stream`, no `--autoplay-policy=no-user-gesture-required`. R2c scopes camera/mic to `s4-join-leave-rejoin` only, so the five non-media stages must launch with permission prompts auto-denied; launch-time configuration is the only permission mechanism the exposed MCP catalog offers. The fake-media flags remain only on `chrome-devtools` for S4.
+
+Verification executed (read-only; no browser, service, venue or sudo):
+
+```
+TKT-416g AC13 verbatim bar:
+  bash -c 'bun -e "...JSON.stringify(n)...NOMEDIA_OK..." | grep -Fxq NOMEDIA_OK'
+  -> exit 0; outer grep silent; inner stdout NOMEDIA_OK
+  inner marker probe alone -> exit 0, stdout NOMEDIA_OK
+TKT-419 AC11 verbatim bar -> exit 1; its config half prints OK / exit 0;
+  the full bar then stops at the absent screenshots/evidence/TKT-419/s1-consumer-signup/notes.md
+  (no evidence tree exists: the one-shot run has not been executed, and the venue stays stopped)
+node -e "JSON.parse(fs.readFileSync('opencode.json','utf8'))" -> exit 0, entry as above
+node scripts/gate-doc-integrity.mjs --quiet -> exit 0; REGRESSION=0
+node scripts/gate-session-stamp-order.mjs -> exit 0; gate-session-stamp-future.mjs -> exit 0
+forbidden-flag probe on the new entry -> fake-device=false, fake-ui=false, autoplay-policy=false
+git show 28f4bed50 -- opencode.json -> additive only; the chrome-devtools entry is byte-identical
+git diff HEAD -- opencode.json -> empty (entry already landed at HEAD)
+```
+
+Delivery provenance: at pickup the shared worktree already carried this exact additive `opencode.json` diff uncommitted while HEAD `18bc3941` had no nomedia entry; a concurrent lane landed it as `28f4bed50` (`chore(dx): add no-media Chrome DevTools MCP entry`, `Refs: TKT-419`) while this delivery note was being filed. Re-verified byte-for-byte at the new HEAD against B3/AC11/AC13; this lane staged no foreign path and did not edit `TKT-416g`/`TKT-416d`. No AC is ticked, `Status` stays `open`, and the live one-shot run plus the STOP LINE venue remain BLOCKED.
+
 ## Audit
 
 Protocol ticket at `draft`; no code review or close verdict filed yet. The owner lane will file an `## Audit` row with the QA-stage grade and SHAs at close.
@@ -303,6 +341,12 @@ Protocol ticket at `draft`; no code review or close verdict filed yet. The owner
 | .gitattributes | <YYYY-MM-DD> | <short SHA> |
 | opencode.json | <YYYY-MM-DD> | <short SHA> |
 | docs/sessions/<run-date>.md | <YYYY-MM-DD> | <short SHA> |
+
+By addition (2026-11-29): the authoritative carrier row for the built MCP entry is below; the placeholder `opencode.json` row above is retained byte-identically as landed history.
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| opencode.json | 2026-11-29 | (this build commit) |
 
 ## Risks / open questions
 
