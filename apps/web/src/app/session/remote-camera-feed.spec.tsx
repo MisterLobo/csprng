@@ -50,8 +50,20 @@ function emitMarkerOnce(marker: string): void {
   expect(emittedMarkers.filter((entry) => entry === line)).toHaveLength(1);
 }
 
+// jsdom's HTMLMediaElement.play is "not implemented" and returns undefined;
+// stub it so the production effect's `el.play()` is observable and resolves.
+const originalPlay = HTMLMediaElement.prototype.play;
+let playSpy: jest.Mock;
+
 beforeEach(() => {
   emittedMarkers.length = 0;
+  playSpy = jest.fn().mockResolvedValue(undefined);
+  HTMLMediaElement.prototype.play =
+    playSpy as unknown as typeof HTMLMediaElement.prototype.play;
+});
+
+afterEach(() => {
+  HTMLMediaElement.prototype.play = originalPlay;
 });
 
 describe('remote camera feed render gate (TKT-207ap)', () => {
@@ -119,5 +131,53 @@ describe('remote camera feed render gate (TKT-207ap)', () => {
     expect(container.querySelectorAll('video')).toHaveLength(1);
 
     emitMarkerOnce('STALE_VIDEO_OFF_DOES_NOT_HIDE_LIVE_TRACK');
+  });
+
+  it('attaches and plays the SAME stream when a video mounts late (VIDEO_PLAY_ON_ATTACH)', () => {
+    // One mutable track behind ONE stable stream object: it starts disabled
+    // (avatar), then turns live/enabled in place (video), then dies again.
+    const track = {
+      kind: 'video' as const,
+      enabled: false,
+      readyState: 'live' as const,
+      stop: () => undefined,
+    };
+    const sameStream = {
+      getTracks: () => [track],
+    } as unknown as MediaStream;
+
+    const renderTile = () => (
+      <VideoTile name="Alice Remote" variant="remote" stream={sameStream} />
+    );
+    const { container, rerender } = render(renderTile());
+
+    // (a) Disabled track -> avatar fallback, no <video>, no play() yet.
+    const avatar = screen.getByLabelText('Alice Remote video');
+    expect(avatar.getAttribute('role')).toBe('img');
+    expect(container.querySelectorAll('video')).toHaveLength(0);
+    expect(playSpy).toHaveBeenCalledTimes(0);
+
+    // (b) The SAME stream becomes live in place (no object identity change).
+    track.enabled = true;
+    rerender(renderTile());
+
+    const videoElement = screen.getByLabelText('Alice Remote video');
+    expect(videoElement.tagName).toBe('VIDEO');
+    expect(container.querySelectorAll('video')).toHaveLength(1);
+    const video = videoElement as VideoWithSrcObject;
+    expect(video.srcObject).toBe(sameStream);
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    // (c) A further rerender to no-live state must NOT play again.
+    track.enabled = false;
+    rerender(renderTile());
+
+    expect(container.querySelectorAll('video')).toHaveLength(0);
+    expect(
+      screen.getByLabelText('Alice Remote video').getAttribute('role'),
+    ).toBe('img');
+    expect(playSpy).toHaveBeenCalledTimes(1);
+
+    emitMarkerOnce('VIDEO_PLAY_ON_ATTACH');
   });
 });

@@ -45,11 +45,6 @@ export default function VideoTile({
 }: VideoTileProps) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
-  useEffect(() => {
-    const el = videoRef.current;
-    if (el) el.srcObject = stream;
-  }, [stream]);
-
   const hasLiveVideo =
     stream
       ?.getTracks?.()
@@ -64,6 +59,19 @@ export default function VideoTile({
   // the LOCAL tile, and only when no live video track exists.
   const localCameraOff = variant === 'local' && videoOff && !hasLiveVideo;
   const showVideo = stream !== null && hasLiveVideo && !localCameraOff;
+
+  // The <video> mounts only when `showVideo` flips true, which can happen
+  // WITHOUT a change to `stream` identity (a track turns live/enabled late).
+  // Re-run on that gate so the late-mounted element still gets `srcObject`
+  // plus an explicit play() kick — autoPlay alone can be refused by browsers.
+  useEffect(() => {
+    const el = videoRef.current;
+    if (el !== null && stream !== null && hasLiveVideo) {
+      el.srcObject = stream;
+      void Promise.resolve(el.play()).catch(() => undefined);
+    }
+  }, [stream, hasLiveVideo, showVideo]);
+
   const label = variant === 'local' ? 'Local video' : `${name} video`;
   const tileClass = [
     styles.tile,
