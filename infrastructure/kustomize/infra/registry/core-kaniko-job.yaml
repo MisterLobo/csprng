@@ -1,0 +1,94 @@
+# Kaniko Job — builds the Core image INSIDE the cluster and pushes it straight
+# to the in-cluster registry Service DNS:
+#   10.43.109.94:5000/csprng/core:latest
+#   10.43.109.94:5000/csprng/core:staging  (second destination so either
+#   overlay tag resolves; see the kustomize note in TKT-425)
+#
+# NOT in infrastructure/kustomize/infra/kustomization.yaml resources: this is
+# a one-shot build Job, not a long-running workload; Tilt must not recreate
+# it on every `tilt up`. It is applied on demand by the Tilt `core-image`
+# hook, infrastructure/scripts/ensure-core-image.sh.
+#
+# BUILD CONTEXT: the hook tars apps/core's go.mod, go.sum, cmd/, internal/
+# plus the EXISTING infrastructure/dockerfiles/core.Dockerfile (at tarball
+# root) into the `build-context` PVC as core-build-context.tar.gz. An init
+# container extracts it into the shared emptyDir mounted at the in-Job
+# workspace path /workspace (the same workspace-path style pgtest uses);
+# Kaniko then builds with --context=dir:///workspace and
+# --dockerfile=/workspace/Dockerfile. No host Go toolchain runs: the
+# Dockerfile's Go 1.26 builder compiles CGO_ENABLED=0 (TKT-423), so a
+# glibc(host)/musl(alpine) mismatch cannot occur. The final Dockerfile stage
+# (`production`) is what Kaniko builds.
+#
+# WHY KANIKO (vs host `docker_build`): the rootless dockerd in the shell's
+# DOCKER_HOST lives in its own network namespace, so a host push to
+# localhost:5000 is refused while the registry is only reachable at its
+# pinned ClusterIP. Kaniko pushes directly to the Service DNS with no host
+# dockerd in the path (same proven pattern as pgtest-kaniko-job.yaml).
+#
+# PRIVILEGED: Kaniko snapshots the filesystem and chroots into layers; in
+# this dev cluster it runs privileged. Do not copy this Job to a restricted
+# cluster without re-evaluating.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: core-kaniko
+  namespace: csprng
+  labels:
+    environment: dev
+    app: core-kaniko
+    runtime: infra
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        environment: dev
+        app: core-kaniko
+        runtime: infra
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: extract-context
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - 'tar -xzf /context/core-build-context.tar.gz -C /workspace'
+          volumeMounts:
+            - name: build-context
+              mountPath: /context
+              readOnly: true
+            - name: workspace
+              mountPath: /workspace
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          args:
+            - --context=dir:///workspace
+            - --dockerfile=/workspace/Dockerfile
+            - --destination=10.43.109.94:5000/csprng/core:latest
+            - --destination=10.43.109.94:5000/csprng/core:staging
+            - --insecure
+            - --verbosity=info
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            requests:
+              cpu: '500m'
+              memory: 2Gi
+            limits:
+              cpu: '4'
+              memory: 8Gi
+      volumes:
+        - name: build-context
+          persistentVolumeClaim:
+            claimName: build-context
+        - name: workspace
+          emptyDir: {}

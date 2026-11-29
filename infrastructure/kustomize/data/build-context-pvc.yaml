@@ -1,0 +1,27 @@
+# Core Kaniko build-context PVC (TKT-425) — lives in data/ (outside Tilt
+# management), applied by setup-local.sh step 4 (`kubectl apply -k
+# infrastructure/kustomize/data`) BEFORE the overlay/Tilt step, so
+# `tilt down` cannot delete it and the delivered binary + Dockerfile survive
+# Tilt cycles. Plain apply only, never --force (a force-replace would wipe the
+# bound volume). Re-apply of the identical spec is a no-op.
+#
+# SIZE: 2Gi. The context is just the host-built ~87 MB Go binary plus a tiny
+# runtime-only Dockerfile — no 928-file Go source tree and no toolchain — so
+# this is ample headroom, not a cap.
+# No storageClassName: resolves to the cluster default `local-path`
+# (rancher.io/local-path), exactly like every other PVC in this directory.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: build-context
+  namespace: csprng
+  labels:
+    environment: dev
+    app: core-kaniko
+    runtime: infra
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi

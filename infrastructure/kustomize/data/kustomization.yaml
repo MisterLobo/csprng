@@ -19,3 +19,4 @@ resources:
   - valkey-pvc.yaml
   - openbao-pvc.yaml
   - registry-pvc.yaml
+  - build-context-pvc.yaml

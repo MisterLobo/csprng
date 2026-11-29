@@ -94,6 +94,16 @@ k8s_resource(workload='registry')
 if mode != 'infra-only':
     local_resource('registry-port-forward', serve_cmd='kubectl -n csprng port-forward svc/registry 5000:5000', labels=['infra'], resource_deps=['registry'])
 
+# Core image (TKT-425): built IN-CLUSTER by Kaniko from a host-built Go
+# binary; Core has no host docker_build (the rootless dockerd cannot push to
+# the pinned in-cluster registry). The hook probes
+# /v2/csprng/core/manifests/latest: 200 = no-op, 404 = build via the Core
+# Kaniko Job, anything else = fail closed. Guarded off infra-only, which
+# builds no images. Core's app resources gate on this instead of the host
+# push bridge; the other four still use registry-port-forward.
+if mode != 'infra-only':
+    local_resource('core-image', cmd='./infrastructure/scripts/ensure-core-image.sh', labels=['apps'], resource_deps=['registry'])
+
 # pgtest image repopulation: no-op when csprng/pgtest:latest is already in
 # the registry (probe 200); Kaniko rebuild only when absent (404). If a
 # manual rebuild Job is already Running, the script waits for it instead
@@ -289,15 +299,6 @@ def runtime_images(staging=False):
         live_update=lu,
     )
 
-    # core (Go) — rebuild image on source change
-    docker_build(
-        'csprng/core',
-        context='apps/core',
-        dockerfile='infrastructure/dockerfiles/core.Dockerfile',
-        target='development',
-        only=['.'],
-    )
-
     # signal (Rust) — rebuild image on source change
     docker_build(
         'csprng/signal',
@@ -350,14 +351,16 @@ if mode == 'fullstack':
     # Runtime port-forwards
     k8s_resource(
         workload='gateway',
-        port_forwards=['3000', '55005:55005'],
+        port_forwards=['3000', '155005:55005'],
         resource_deps=['registry-port-forward'],
     )
 
+    # Core pulls the pinned in-cluster ref built by core-image; it needs no
+    # host push bridge (TKT-425). HTTP + gRPC forwards stay byte-identical.
     k8s_resource(
         workload='core',
-        port_forwards=['8080', '50051:50051'],
-        resource_deps=['registry-port-forward'],
+        port_forwards=['8080', '150051:50051'],
+        resource_deps=['core-image'],
     )
 
     k8s_resource(
@@ -368,13 +371,13 @@ if mode == 'fullstack':
 
     k8s_resource(
         workload='ai',
-        port_forwards=['8082', '50053:50053'],
+        port_forwards=['8082', '150053:50053'],
         resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='ops',
-        port_forwards=['8083', '50054:50054'],
+        port_forwards=['8083', '150054:50054'],
         resource_deps=['registry-port-forward'],
     )
 
@@ -388,11 +391,12 @@ if mode == 'staging':
     runtime_images(staging=True)
 
     # STAGING MODE RESOURCES
-    k8s_resource(workload='gateway', port_forwards=['55005:55005'], resource_deps=['registry-port-forward'])
-    k8s_resource(workload='core', port_forwards=['50051:50051'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='gateway', port_forwards=['155005:55005'], resource_deps=['registry-port-forward'])
+    # Pulls the pinned in-cluster ref built by core-image (no host push bridge).
+    k8s_resource(workload='core', port_forwards=['150051:50051'], resource_deps=['core-image'])
     k8s_resource(workload='signal', resource_deps=['registry-port-forward'])
-    k8s_resource(workload='ai', port_forwards=['50053:50053'], resource_deps=['registry-port-forward'])
-    k8s_resource(workload='ops', port_forwards=['50054:50054'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ai', port_forwards=['150053:50053'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ops', port_forwards=['150054:50054'], resource_deps=['registry-port-forward'])
 
 # =============================================================================
 # Mode: infra-only — Tilt-managed infra in k8s + native apps on host
