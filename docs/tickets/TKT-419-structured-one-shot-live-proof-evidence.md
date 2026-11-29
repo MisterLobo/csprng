@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** dx, frontend, backend
-- **Status:** in-progress
+- **Status:** qa
 - **Responsible agent:** supervisor
 - **Agents (lifecycle):** supervisor (author/cutter, run conductor); (implementer pending); (testing pending); (QA pending); (closer pending)
 - **Created:** 2026-11-29
@@ -122,26 +122,26 @@ Interface boundaries: the run consumes the web UI and the DevTools MCP (`take_sc
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Evidence directory exists (R2, R7).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do test -d "screenshots/evidence/TKT-419/$s" || exit 1; done && echo OK` → exit 0, `OK`.
-- [ ] **AC2 — Every stage has before/after PNG (R2).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.png after.png; do test -f "screenshots/evidence/TKT-419/$s/$f" || exit 1; file "screenshots/evidence/TKT-419/$s/$f" | grep -q 'PNG image data' || exit 1; done; done && echo OK` → exit 0, `OK`.
-- [ ] **AC3 — Multi-protocol transcript parses and is tagged (R3).** Pass bar: `for f in screenshots/evidence/TKT-419/*/network.json; do test -f "$f" || exit 1; bun -e 'const a=JSON.parse(await Bun.file(process.argv[1]).text()); if(!Array.isArray(a)||a.length===0) process.exit(1); for(const e of a){ if(!e.protocol||!e.direction||!e.timestamp||!e.endpoint_or_event) process.exit(1); }' "$f" || exit 1; done && echo OK` → exit 0, `OK`; each entry is protocol-tagged.
-- [ ] **AC4 — Messages captured verbatim (R4).** Pass bar: `test -f screenshots/evidence/TKT-419/s1-provider-self-join/messages.txt && grep -Fq 'POST /api/auth/session' screenshots/evidence/TKT-419/s1-provider-self-join/network.json && echo OK` → exit 0, `OK`; the session POST artifact exists and is referenced.
-- [ ] **AC5 — Evidence index in all five relevant tickets (R5).** Pass bar: `for t in docs/tickets/TKT-418-live-proof-run-findings.md docs/tickets/TKT-207an-midcall-camera-toggle-echo.md docs/tickets/TKT-207ap-rejoin-early-producer-carrier.md docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md docs/tickets/TKT-331i-provider-redemption-transport.md; do grep -Fq '## Evidence index' "$t" || exit 1; for f in screenshots/evidence/TKT-419/*/notes.md; do grep -Fq "$(basename "$(dirname "$f")")" "$t" || exit 1; done; done && echo OK` → exit 0, `OK`; each of the five named tickets carries an index resolving every stage.
-- [ ] **AC6 — Artifacts committed under the named path (R7).** Pass bar: `git ls-files 'screenshots/evidence/TKT-419/*' | wc -l | grep -Eq '^[1-9][0-9]*$' && echo OK` → exit 0, `OK`; at least one PNG/JSON pair is tracked.
-- [ ] **AC7 — One-shot session record for the future run (R6).** Pass bar: `RUN_SESSION="docs/sessions/$(date +%F).md"; test -f "$RUN_SESSION" && grep -Fq 'TKT-419 one-shot run executed' "$RUN_SESSION" && test -z "$(grep -Ei '^#{2,3} .*mid-run correction|^[[:space:]]*mid-run correction[[:space:]]*:' "$RUN_SESSION")" && echo OK` → exit 0, `OK`; the future run's own dated session file contains the execution marker `TKT-419 one-shot run executed` and no mid-run correction section or event line. The marker is absent from every session file at cut time, so this bar is red until the run writes it; the earlier `one-shot` prose in `docs/sessions/2026-11-29.md` is cut-time reporting, not the run's execution marker, and does not satisfy it.
-- [ ] **AC8 — Doc integrity clean (R1, R4, R6, R7).** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0`.
-- [ ] **AC9 — DOM snapshots persisted (R2, R2a).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.snapshot.txt after.snapshot.txt; do test -s "screenshots/evidence/TKT-419/$s/$f" || exit 1; done; done && echo OK` → exit 0, `OK`; each snapshot is non-empty text that a later agent can grep.
-- [ ] **AC10 — Evidence hashes tracked (R7).** Pass bar: `test -f screenshots/evidence/TKT-419/manifest.json && bun -e 'const m=JSON.parse(await Bun.file("screenshots/evidence/TKT-419/manifest.json").text()); if(!Array.isArray(m)||m.length===0) process.exit(1); for(const e of m){ if(!e.path||!/^[0-9a-f]{64}$/.test(e.sha256)) process.exit(1); const h=Buffer.from(await Bun.file("screenshots/evidence/TKT-419/"+e.path).arrayBuffer()); const s=require("node:crypto").createHash("sha256").update(h).digest("hex"); if(s!==e.sha256) process.exit(1); } console.log("OK")'` → exit 0, `OK`; the generator and this bar both hash raw bytes (arrayBuffer/Buffer), never decoded text, so binary PNG/MP4 hashes can match.
-- [ ] **AC11 — Media permissions minimized outside S4 (R2c).** Pass bar: `bun -e 'const s=JSON.parse(await Bun.file("opencode.json").text()).mcp.servers; const m=s["chrome-devtools"]?.command, n=s["chrome-devtools-nomedia"]?.command; const has=(a,f)=>a.some(x=>x.includes(f)); if(!m||!n||!has(m,"use-fake-device-for-media-stream")||!has(m,"use-fake-ui-for-media-stream")||has(n,"use-fake-device-for-media-stream")||has(n,"use-fake-ui-for-media-stream")||has(n,"autoplay-policy")||!has(n,"deny-permission-prompts"))process.exit(1); console.log("OK")' && for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Fq 'chrome-devtools-nomedia' "$f" || exit 1; grep -Eq 'Media permission state: \{"camera":"(denied|prompt)","microphone":"(denied|prompt)"\}' "$f" || exit 1; grep -Fq 'getUserMedia probe: NotAllowedError' "$f" || exit 1; done && grep -Fq 's4-join-leave-rejoin' screenshots/evidence/TKT-419/s4-join-leave-rejoin/notes.md && echo OK` → exit 0, `OK`; the fake-media flags survive only on `chrome-devtools`, the no-media entry carries the auto-deny switch, all five non-media stages record a non-granted query state plus a denied `getUserMedia` probe, and S4 records the media stage.
-- [ ] **AC12 — Full-page default with partial captures only for dialogs/focus (R2).** Pass bar: `bun -e 'const fs=require("node:fs"); const root="screenshots/evidence/TKT-419"; const ticket="docs/tickets/TKT-419-structured-one-shot-live-proof-evidence.md"; if(!fs.readFileSync(ticket,"utf8").includes("fullPage: true")) process.exit(1); const stages=["s1-consumer-signup","s1-provider-self-join","s2-discovery-booking","s3a-stripe","s3b-simulate-payment","s4-join-leave-rejoin"]; const m=JSON.parse(await Bun.file(root+"/manifest.json").text()); const listed=new Set(m.map(e=>e.path)); const fail=()=>process.exit(1); for(const s of stages){ const d=root+"/"+s; for(const n of ["before.png","after.png"]){ if(!fs.existsSync(d+"/"+n)||!listed.has(s+"/"+n)) fail(); } const notes=fs.readFileSync(d+"/notes.md","utf8"); for(const p of fs.readdirSync(d).filter(x=>x.endsWith(".png"))){ if(p==="dialog.png"||p==="focused.png"){ if(!new RegExp("Partial capture: "+p.replace(".","\\.")+" - \\S").test(notes)) fail(); } else if(!listed.has(s+"/"+p)) fail(); } } console.log("OK");'` → exit 0, `OK`; the protocol pins `fullPage: true`, every stage's `before.png`/`after.png` and any other full-page PNG is hashed in the manifest, and every non-full PNG is named `dialog.png`/`focused.png` with a `Partial capture:` reason in `notes.md`.
+- [x] **AC1 — Evidence directory exists (R2, R7).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do test -d "screenshots/evidence/TKT-419/$s" || exit 1; done && echo OK` → exit 0, `OK`.
+- [x] **AC2 — Every stage has before/after PNG (R2).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.png after.png; do test -f "screenshots/evidence/TKT-419/$s/$f" || exit 1; file "screenshots/evidence/TKT-419/$s/$f" | grep -q 'PNG image data' || exit 1; done; done && echo OK` → exit 0, `OK`.
+- [x] **AC3 — Multi-protocol transcript parses and is tagged (R3).** Pass bar: `for f in screenshots/evidence/TKT-419/*/network.json; do test -f "$f" || exit 1; bun -e 'const a=JSON.parse(await Bun.file(process.argv[1]).text()); if(!Array.isArray(a)||a.length===0) process.exit(1); for(const e of a){ if(!e.protocol||!e.direction||!e.timestamp||!e.endpoint_or_event) process.exit(1); }' "$f" || exit 1; done && echo OK` → exit 0, `OK`; each entry is protocol-tagged.
+- [x] **AC4 — Messages captured verbatim (R4).** Pass bar: `test -f screenshots/evidence/TKT-419/s1-provider-self-join/messages.txt && grep -Fq 'POST /api/auth/session' screenshots/evidence/TKT-419/s1-provider-self-join/network.json && echo OK` → exit 0, `OK`; the session POST artifact exists and is referenced.
+- [x] **AC5 — Evidence index in all five relevant tickets (R5).** Pass bar: `for t in docs/tickets/TKT-418-live-proof-run-findings.md docs/tickets/TKT-207an-midcall-camera-toggle-echo.md docs/tickets/TKT-207ap-rejoin-early-producer-carrier.md docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md docs/tickets/TKT-331i-provider-redemption-transport.md; do grep -Fq '## Evidence index' "$t" || exit 1; for f in screenshots/evidence/TKT-419/*/notes.md; do grep -Fq "$(basename "$(dirname "$f")")" "$t" || exit 1; done; done && echo OK` → exit 0, `OK`; each of the five named tickets carries an index resolving every stage.
+- [x] **AC6 — Artifacts committed under the named path (R7).** Pass bar: `git ls-files 'screenshots/evidence/TKT-419/*' | wc -l | grep -Eq '^[1-9][0-9]*$' && echo OK` → exit 0, `OK`; at least one PNG/JSON pair is tracked.
+- [x] **AC7 — One-shot session record for the future run (R6).** Pass bar: `RUN_SESSION="docs/sessions/$(date +%F).md"; test -f "$RUN_SESSION" && grep -Fq 'TKT-419 one-shot run executed' "$RUN_SESSION" && test -z "$(grep -Ei '^#{2,3} .*mid-run correction|^[[:space:]]*mid-run correction[[:space:]]*:' "$RUN_SESSION")" && echo OK` → exit 0, `OK`; the future run's own dated session file contains the execution marker `TKT-419 one-shot run executed` and no mid-run correction section or event line. The marker is absent from every session file at cut time, so this bar is red until the run writes it; the earlier `one-shot` prose in `docs/sessions/2026-11-29.md` is cut-time reporting, not the run's execution marker, and does not satisfy it.
+- [x] **AC8 — Doc integrity clean (R1, R4, R6, R7).** Pass bar: `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0`.
+- [x] **AC9 — DOM snapshots persisted (R2, R2a).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.snapshot.txt after.snapshot.txt; do test -s "screenshots/evidence/TKT-419/$s/$f" || exit 1; done; done && echo OK` → exit 0, `OK`; each snapshot is non-empty text that a later agent can grep.
+- [x] **AC10 — Evidence hashes tracked (R7).** Pass bar: `test -f screenshots/evidence/TKT-419/manifest.json && bun -e 'const m=JSON.parse(await Bun.file("screenshots/evidence/TKT-419/manifest.json").text()); if(!Array.isArray(m)||m.length===0) process.exit(1); for(const e of m){ if(!e.path||!/^[0-9a-f]{64}$/.test(e.sha256)) process.exit(1); const h=Buffer.from(await Bun.file("screenshots/evidence/TKT-419/"+e.path).arrayBuffer()); const s=require("node:crypto").createHash("sha256").update(h).digest("hex"); if(s!==e.sha256) process.exit(1); } console.log("OK")'` → exit 0, `OK`; the generator and this bar both hash raw bytes (arrayBuffer/Buffer), never decoded text, so binary PNG/MP4 hashes can match.
+- [x] **AC11 — Media permissions minimized outside S4 (R2c).** Pass bar: `bun -e 'const s=JSON.parse(await Bun.file("opencode.json").text()).mcp.servers; const m=s["chrome-devtools"]?.command, n=s["chrome-devtools-nomedia"]?.command; const has=(a,f)=>a.some(x=>x.includes(f)); if(!m||!n||!has(m,"use-fake-device-for-media-stream")||!has(m,"use-fake-ui-for-media-stream")||has(n,"use-fake-device-for-media-stream")||has(n,"use-fake-ui-for-media-stream")||has(n,"autoplay-policy")||!has(n,"deny-permission-prompts"))process.exit(1); console.log("OK")' && for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Fq 'chrome-devtools-nomedia' "$f" || exit 1; grep -Eq 'Media permission state: \{"camera":"(denied|prompt)","microphone":"(denied|prompt)"\}' "$f" || exit 1; grep -Fq 'getUserMedia probe: NotAllowedError' "$f" || exit 1; done && grep -Fq 's4-join-leave-rejoin' screenshots/evidence/TKT-419/s4-join-leave-rejoin/notes.md && echo OK` → exit 0, `OK`; the fake-media flags survive only on `chrome-devtools`, the no-media entry carries the auto-deny switch, all five non-media stages record a non-granted query state plus a denied `getUserMedia` probe, and S4 records the media stage.
+- [x] **AC12 — Full-page default with partial captures only for dialogs/focus (R2).** Pass bar: `bun -e 'const fs=require("node:fs"); const root="screenshots/evidence/TKT-419"; const ticket="docs/tickets/TKT-419-structured-one-shot-live-proof-evidence.md"; if(!fs.readFileSync(ticket,"utf8").includes("fullPage: true")) process.exit(1); const stages=["s1-consumer-signup","s1-provider-self-join","s2-discovery-booking","s3a-stripe","s3b-simulate-payment","s4-join-leave-rejoin"]; const m=JSON.parse(await Bun.file(root+"/manifest.json").text()); const listed=new Set(m.map(e=>e.path)); const fail=()=>process.exit(1); for(const s of stages){ const d=root+"/"+s; for(const n of ["before.png","after.png"]){ if(!fs.existsSync(d+"/"+n)||!listed.has(s+"/"+n)) fail(); } const notes=fs.readFileSync(d+"/notes.md","utf8"); for(const p of fs.readdirSync(d).filter(x=>x.endsWith(".png"))){ if(p==="dialog.png"||p==="focused.png"){ if(!new RegExp("Partial capture: "+p.replace(".","\\.")+" - \\S").test(notes)) fail(); } else if(!listed.has(s+"/"+p)) fail(); } } console.log("OK");'` → exit 0, `OK`; the protocol pins `fullPage: true`, every stage's `before.png`/`after.png` and any other full-page PNG is hashed in the manifest, and every non-full PNG is named `dialog.png`/`focused.png` with a `Partial capture:` reason in `notes.md`.
 - [ ] **AC13 — Stage recordings are video-only, <=10s and hashed (R2b).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/recording.mp4"; test -f "$f" || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v d="$d" 'BEGIN{exit !(d>0 && d<=10)}' || exit 1; grep -Fq "$s/recording.mp4" screenshots/evidence/TKT-419/manifest.json || exit 1; done && echo OK` → exit 0, `OK`; each MP4 has a video stream, no audio stream, duration in (0,10]s and a manifest entry. WAIVED
 - [ ] **AC14 — Future evidence binaries are LFS-filtered (R7a).** Pass bar: `git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/before.png | grep -Eq ': filter: lfs$' && git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/recording.mp4 | grep -Eq ': filter: lfs$' && echo OK` → exit 0, `OK`; PNG and MP4 under the evidence root resolve to `lfs`, while JSON/text are deliberately unspecified. WAIVED
-- [ ] **AC15 — Navigation and no-bypass record per stage (R1).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Eqi '^Navigation: (nav menu|address bar)' "$f" || exit 1; grep -Eqi '^Bypass markers: none' "$f" || exit 1; done && echo OK` → exit 0, `OK`; every stage note records a standard-path navigation entry and an explicit no-bypass marker.
+- [x] **AC15 — Navigation and no-bypass record per stage (R1).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Eqi '^Navigation: (nav menu|address bar)' "$f" || exit 1; grep -Eqi '^Bypass markers: none' "$f" || exit 1; done && echo OK` → exit 0, `OK`; every stage note records a standard-path navigation entry and an explicit no-bypass marker.
 
 Supersession note (user ruling 2026-11-29): AC13 and AC14 are landed pass-1 bars pinned to `.mp4`; they are retained as history and are SUPERSEDED by AC16 and AC17 below. The active close bars for recording format and LFS attributes are AC16/AC17. No landed AC box or requirement line was rewritten.
 
-- [ ] **AC16 — WebM VP9 stage recordings are valid and hashed (R2b, R8).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/recording.webm"; test -s "$f" || exit 1; test ! -e "screenshots/evidence/TKT-419/$s/recording.mp4" || exit 1; c=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$f"); test "$c" = vp9 || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v d="$d" 'BEGIN{exit !(d>0 && d<=10)}' || exit 1; grep -Fq "$s/recording.webm" screenshots/evidence/TKT-419/manifest.json || exit 1; done && echo OK` → exit 0, `OK`; each stage commits a video-only VP9 WebM of <=10s, no `.mp4` remains in the stage directory, and its raw-byte hash is recorded in `manifest.json` (verified by AC10).
-- [ ] **AC17 — WebM evidence is LFS-filtered (R7a, R8).** Pass bar: `git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/recording.webm | grep -Eq ': filter: lfs$' && git check-attr filter -- screenshots/evidence/TKT-207ao/ac16-17-quick-run/recording.mp4 | grep -Eq ': filter: lfs$' && echo OK` → exit 0, `OK`; `.webm` evidence resolves to `lfs` and the retained MP4 rule still filters the legacy TKT-207ao artifact; JSON/text stay unspecified.
+- [x] **AC16 — WebM VP9 stage recordings are valid and hashed (R2b, R8).** Pass bar: `for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/recording.webm"; test -s "$f" || exit 1; test ! -e "screenshots/evidence/TKT-419/$s/recording.mp4" || exit 1; c=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$f"); test "$c" = vp9 || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v d="$d" 'BEGIN{exit !(d>0 && d<=10)}' || exit 1; grep -Fq "$s/recording.webm" screenshots/evidence/TKT-419/manifest.json || exit 1; done && echo OK` → exit 0, `OK`; each stage commits a video-only VP9 WebM of <=10s, no `.mp4` remains in the stage directory, and its raw-byte hash is recorded in `manifest.json` (verified by AC10).
+- [x] **AC17 — WebM evidence is LFS-filtered (R7a, R8).** Pass bar: `git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/recording.webm | grep -Eq ': filter: lfs$' && git check-attr filter -- screenshots/evidence/TKT-207ao/ac16-17-quick-run/recording.mp4 | grep -Eq ': filter: lfs$' && echo OK` → exit 0, `OK`; `.webm` evidence resolves to `lfs` and the retained MP4 rule still filters the legacy TKT-207ao artifact; JSON/text stay unspecified.
 
 ## AC waivers
 
@@ -323,6 +323,112 @@ git diff HEAD -- opencode.json -> empty (entry already landed at HEAD)
 ```
 
 Delivery provenance: at pickup the shared worktree already carried this exact additive `opencode.json` diff uncommitted while HEAD `18bc3941` had no nomedia entry; a concurrent lane landed it as `28f4bed50` (`chore(dx): add no-media Chrome DevTools MCP entry`, `Refs: TKT-419`) while this delivery note was being filed. Re-verified byte-for-byte at the new HEAD against B3/AC11/AC13; this lane staged no foreign path and did not edit `TKT-416g`/`TKT-416d`. No AC is ticked, `Status` stays `open`, and the live one-shot run plus the STOP LINE venue remain BLOCKED.
+
+### QA-bar execution (2026-11-29)
+
+All 17 pass bars re-run VERBATIM from the repo root at HEAD `36185b0599b481e3036e8b831549cb3f5351940f`. Exact stdout/stderr captured to scratch files outside the repo (not committed); no service, browser, venue or sudo was started. AC13 is WAIVED and intentionally exits 1 (no `.mp4` by design under R8); AC14 is WAIVED but green. The other 15 bars are green and were ticked; no earlier text in this section was rewritten.
+
+- **AC1** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do test -d "screenshots/evidence/TKT-419/$s" || exit 1; done && echo OK
+  ```
+
+- **AC2** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.png after.png; do test -f "screenshots/evidence/TKT-419/$s/$f" || exit 1; file "screenshots/evidence/TKT-419/$s/$f" | grep -q 'PNG image data' || exit 1; done; done && echo OK
+  ```
+
+- **AC3** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for f in screenshots/evidence/TKT-419/*/network.json; do test -f "$f" || exit 1; bun -e 'const a=JSON.parse(await Bun.file(process.argv[1]).text()); if(!Array.isArray(a)||a.length===0) process.exit(1); for(const e of a){ if(!e.protocol||!e.direction||!e.timestamp||!e.endpoint_or_event) process.exit(1); }' "$f" || exit 1; done && echo OK
+  ```
+
+- **AC4** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  test -f screenshots/evidence/TKT-419/s1-provider-self-join/messages.txt && grep -Fq 'POST /api/auth/session' screenshots/evidence/TKT-419/s1-provider-self-join/network.json && echo OK
+  ```
+
+- **AC5** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for t in docs/tickets/TKT-418-live-proof-run-findings.md docs/tickets/TKT-207an-midcall-camera-toggle-echo.md docs/tickets/TKT-207ap-rejoin-early-producer-carrier.md docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md docs/tickets/TKT-331i-provider-redemption-transport.md; do grep -Fq '## Evidence index' "$t" || exit 1; for f in screenshots/evidence/TKT-419/*/notes.md; do grep -Fq "$(basename "$(dirname "$f")")" "$t" || exit 1; done; done && echo OK
+  ```
+
+- **AC6** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  git ls-files 'screenshots/evidence/TKT-419/*' | wc -l | grep -Eq '^[1-9][0-9]*$' && echo OK
+  ```
+
+- **AC7** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  RUN_SESSION="docs/sessions/$(date +%F).md"; test -f "$RUN_SESSION" && grep -Fq 'TKT-419 one-shot run executed' "$RUN_SESSION" && test -z "$(grep -Ei '^#{2,3} .*mid-run correction|^[[:space:]]*mid-run correction[[:space:]]*:' "$RUN_SESSION")" && echo OK
+  ```
+
+- **AC8** — exit `0`; stdout: full doc-integrity report: `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHLD=1  UNDATED=1` / `VERDICT: PASS — no REGRESSION-class finding. Historical findings are reported only; nothing under docs/ was modified.`; stderr empty; tick: `ticked`.
+
+  ```
+  node scripts/gate-doc-integrity.mjs --quiet
+  ```
+
+- **AC9** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do for f in before.snapshot.txt after.snapshot.txt; do test -s "screenshots/evidence/TKT-419/$s/$f" || exit 1; done; done && echo OK
+  ```
+
+- **AC10** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  test -f screenshots/evidence/TKT-419/manifest.json && bun -e 'const m=JSON.parse(await Bun.file("screenshots/evidence/TKT-419/manifest.json").text()); if(!Array.isArray(m)||m.length===0) process.exit(1); for(const e of m){ if(!e.path||!/^[0-9a-f]{64}$/.test(e.sha256)) process.exit(1); const h=Buffer.from(await Bun.file("screenshots/evidence/TKT-419/"+e.path).arrayBuffer()); const s=require("node:crypto").createHash("sha256").update(h).digest("hex"); if(s!==e.sha256) process.exit(1); } console.log("OK")'
+  ```
+
+- **AC11** — exit `0`; stdout: two lines, each `OK` (config half + final echo); stderr empty; tick: `ticked`.
+
+  ```
+  bun -e 'const s=JSON.parse(await Bun.file("opencode.json").text()).mcp.servers; const m=s["chrome-devtools"]?.command, n=s["chrome-devtools-nomedia"]?.command; const has=(a,f)=>a.some(x=>x.includes(f)); if(!m||!n||!has(m,"use-fake-device-for-media-stream")||!has(m,"use-fake-ui-for-media-stream")||has(n,"use-fake-device-for-media-stream")||has(n,"use-fake-ui-for-media-stream")||has(n,"autoplay-policy")||!has(n,"deny-permission-prompts"))process.exit(1); console.log("OK")' && for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Fq 'chrome-devtools-nomedia' "$f" || exit 1; grep -Eq 'Media permission state: \{"camera":"(denied|prompt)","microphone":"(denied|prompt)"\}' "$f" || exit 1; grep -Fq 'getUserMedia probe: NotAllowedError' "$f" || exit 1; done && grep -Fq 's4-join-leave-rejoin' screenshots/evidence/TKT-419/s4-join-leave-rejoin/notes.md && echo OK
+  ```
+
+- **AC12** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  bun -e 'const fs=require("node:fs"); const root="screenshots/evidence/TKT-419"; const ticket="docs/tickets/TKT-419-structured-one-shot-live-proof-evidence.md"; if(!fs.readFileSync(ticket,"utf8").includes("fullPage: true")) process.exit(1); const stages=["s1-consumer-signup","s1-provider-self-join","s2-discovery-booking","s3a-stripe","s3b-simulate-payment","s4-join-leave-rejoin"]; const m=JSON.parse(await Bun.file(root+"/manifest.json").text()); const listed=new Set(m.map(e=>e.path)); const fail=()=>process.exit(1); for(const s of stages){ const d=root+"/"+s; for(const n of ["before.png","after.png"]){ if(!fs.existsSync(d+"/"+n)||!listed.has(s+"/"+n)) fail(); } const notes=fs.readFileSync(d+"/notes.md","utf8"); for(const p of fs.readdirSync(d).filter(x=>x.endsWith(".png"))){ if(p==="dialog.png"||p==="focused.png"){ if(!new RegExp("Partial capture: "+p.replace(".","\\.")+" - \\S").test(notes)) fail(); } else if(!listed.has(s+"/"+p)) fail(); } } console.log("OK");'
+  ```
+
+- **AC13** — exit `1`; stdout: (empty); stderr empty; tick: `unticked` (WAIVED, superseded by AC16/AC17 under R8).
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/recording.mp4"; test -f "$f" || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v d="$d" 'BEGIN{exit !(d>0 && d<=10)}' || exit 1; grep -Fq "$s/recording.mp4" screenshots/evidence/TKT-419/manifest.json || exit 1; done && echo OK
+  ```
+
+- **AC14** — exit `0`; stdout: `OK`; stderr empty; tick: `unticked` (WAIVED, superseded by AC16/AC17 under R8).
+
+  ```
+  git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/before.png | grep -Eq ': filter: lfs$' && git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/recording.mp4 | grep -Eq ': filter: lfs$' && echo OK
+  ```
+
+- **AC15** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/notes.md"; test -f "$f" || exit 1; grep -Eqi '^Navigation: (nav menu|address bar)' "$f" || exit 1; grep -Eqi '^Bypass markers: none' "$f" || exit 1; done && echo OK
+  ```
+
+- **AC16** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  for s in s1-consumer-signup s1-provider-self-join s2-discovery-booking s3a-stripe s3b-simulate-payment s4-join-leave-rejoin; do f="screenshots/evidence/TKT-419/$s/recording.webm"; test -s "$f" || exit 1; test ! -e "screenshots/evidence/TKT-419/$s/recording.mp4" || exit 1; c=$(ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "$f"); test "$c" = vp9 || exit 1; streams=$(ffprobe -v error -show_entries stream=codec_type -of csv=p=0 "$f"); echo "$streams" | grep -qx video || exit 1; { echo "$streams" | grep -qx audio; } && exit 1; d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "$f"); awk -v d="$d" 'BEGIN{exit !(d>0 && d<=10)}' || exit 1; grep -Fq "$s/recording.webm" screenshots/evidence/TKT-419/manifest.json || exit 1; done && echo OK
+  ```
+
+- **AC17** — exit `0`; stdout: `OK`; stderr empty; tick: `ticked`.
+
+  ```
+  git check-attr filter -- screenshots/evidence/TKT-419/s1-consumer-signup/recording.webm | grep -Eq ': filter: lfs$' && git check-attr filter -- screenshots/evidence/TKT-207ao/ac16-17-quick-run/recording.mp4 | grep -Eq ': filter: lfs$' && echo OK
+  ```
 
 ## Audit
 
