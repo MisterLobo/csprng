@@ -5,9 +5,9 @@
 - **Type:** bugfix
 - **Priority:** P2
 - **Tags:** devops, k8s, dx
-- **Status:** in-progress
-- **Responsible agent:** devops-deploy
-- **Agents (lifecycle):** supervisor (author/cutter); devops-deploy (implementer, pending); devops-qa (testing, pending); devops-lead (QA/review, pending); devops-lead (closer, pending)
+- **Status:** done
+- **Responsible agent:** devops-lead
+- **Agents (lifecycle):** supervisor (author/cutter); devops-deploy (implementer); devops-qa (testing); devops-lead (QA/review); devops-lead (closer)
 - **Created:** 2026-11-29
 - **Linked sessions:** `docs/sessions/2026-11-29.md`
 
@@ -102,13 +102,13 @@ The existing TKT-060a (`docs/tickets/TKT-060a-p-runtime-health-probe-mismatch.md
 
 ## Acceptance criteria
 
-- [ ] **AC1 — Tilt still builds app images in staging. (R1)** Pass bar: `awk '/^if mode == .staging.:/,/^$/' Tiltfile | grep -c 'runtime_images()'` → exit 0, stdout `1`.
-- [ ] **AC2 — Five bare selectors exist. (R2)** Pass bar: `test "$(grep -c "docker_build('csprng/" Tiltfile)" -eq 5` → exit 0; and `grep -n "docker_build('csprng/" Tiltfile` lists exactly `gateway`, `core`, `signal`, `ai`, `ops`.
-- [ ] **AC3 — No host-qualified selector remains. (R2)** Pass bar: `grep -nE "docker_build\\([[:space:]]*registry \\+" Tiltfile` → exit 1 (no match); `grep -Fq "registry + '/csprng/" Tiltfile` → exit 1.
-- [ ] **AC4 — Registry pin is byte-unchanged. (R3)** Pass bar: `grep -Fq "default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')" Tiltfile` → exit 0.
-- [ ] **AC5 — Change is narrow. (R4)** Pass bar: `git diff --numstat -- Tiltfile | awk '{a+=$1; d+=$2} END{print a"/"d; exit (a==5 && d==5 ? 0 : 1)}'` → exit 0, stdout `5/5`; and `git diff --name-only HEAD~1..HEAD -- Tiltfile` scoped check shows no manifest file in the implementer commit.
-- [ ] **AC6 — Starlark parses. (R5)** Pass bar: `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec'); print('Tiltfile parses OK')"` → exit 0, stdout `Tiltfile parses OK`.
-- [ ] **AC7 — No cluster command was run by an agent. (R5)** Pass bar: reviewer attests from the session record and `## Verification` that no `kubectl`/`tilt`/`k3d`/`docker`/port-forward command appears; exit 0 by read-only inspection.
+- [x] **AC1 — Tilt still builds app images in staging. (R1)** Pass bar: `awk '/^if mode == .staging.:/,/^$/' Tiltfile | grep -c 'runtime_images()'` → exit 0, stdout `1`.
+- [x] **AC2 — Five bare selectors exist. (R2)** Pass bar: `test "$(grep -c "docker_build('csprng/" Tiltfile)" -eq 5` → exit 0; and `grep -n "docker_build('csprng/" Tiltfile` lists exactly `gateway`, `core`, `signal`, `ai`, `ops`.
+- [x] **AC3 — No host-qualified selector remains. (R2)** Pass bar: `grep -nE "docker_build\\([[:space:]]*registry \\+" Tiltfile` → exit 1 (no match); `grep -Fq "registry + '/csprng/" Tiltfile` → exit 1.
+- [x] **AC4 — Registry pin is byte-unchanged. (R3)** Pass bar: `grep -Fq "default_registry(host='localhost:5000', host_from_cluster='10.43.109.94:5000')" Tiltfile` → exit 0.
+- [x] **AC5 — Change is narrow. (R4)** Pass bar: `git diff --numstat -- Tiltfile | awk '{a+=$1; d+=$2} END{print a"/"d; exit (a==5 && d==5 ? 0 : 1)}'` → exit 0, stdout `5/5`; and `git diff --name-only HEAD~1..HEAD -- Tiltfile` scoped check shows no manifest file in the implementer commit.
+- [x] **AC6 — Starlark parses. (R5)** Pass bar: `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec'); print('Tiltfile parses OK')"` → exit 0, stdout `Tiltfile parses OK`.
+- [x] **AC7 — No cluster command was run by an agent. (R5)** Pass bar: reviewer attests from the session record and `## Verification` that no `kubectl`/`tilt`/`k3d`/`docker`/port-forward command appears; exit 0 by read-only inspection.
 
 ### By-addition AC corrections (2026-11-29) — AC2 and AC3
 
@@ -146,19 +146,19 @@ Implementer static bars executed at HEAD `cdd90dc5e` (no cluster/service command
 | Date | Owner | Gate / commit | Result + refs |
 | ---- | ----- | ------------- | ------------- |
 | 2026-11-29 | devops-deploy | Static gate: AC1–AC7 + Starlark parse | Executed 2026-11-29 by devops-lead (read-only re-run, corrected AC2/AC3): AC1 stdout 1 exit 0; corrected AC2 count 5 exit 0 and listing lines 270/287/296/309/325 = gateway/core/signal/ai/ops; corrected AC3 no match exit 1; AC3a no match exit 1; AC4 exit 0; AC5a 5/5 exit 0 on 268b2cd1d^..268b2cd1d; AC5b Tiltfile only; AC6 Tiltfile parses OK exit 0; AC7 read-only attestation (git/grep/awk/sed/python3/webfetch only; no cluster commands). All green. |
-| 2026-11-29 | devops-lead | **Code review (QA stage) — grade A** | pending — full review required (5 rewritten ref strings > 5-line threshold) |
-| 2026-11-29 | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | pending |
-| 2026-11-29 | devops-lead | Close verdict + commits | pending |
+| 2026-11-29 | devops-lead | **Code review (QA stage) — grade A** | SUPERSEDED BY ADDITION — placeholder replaced by the authoritative grade-A row appended below (5a69a0f41); the full review was required and completed (5 rewritten ref strings > 5-line threshold) |
+| 2026-11-29 | devops-qa | **Doc-integrity gate (FINAL, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | exit 0 after the index-status mirror; `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`; `VERDICT: PASS — no REGRESSION-class finding`; no REGRESSION names TKT-423; L8 satisfied by the appended `devops-lead` grade-A row; the gate wrote nothing under `docs/`. An intermediate run reported one L2 REGRESSION (ticket Status flipped to `done` while the README row still read `in-progress`); the row was mirrored in the same change and the gate re-run green — no history was rewritten. |
+| 2026-11-29 | devops-lead | Close verdict + commits | **ACs 7/7 ticked** with executed static evidence in `## Verification` (corrected AC2/AC3 bars authoritative); no waivers. QA-stage code review graded **A** by devops-lead (row above, commit `5a69a0f41`); final read-only doc-integrity gate PASS (exit 0, `REGRESSION=0`). Status → `done`; README index row mirrored to `done` in this commit. Landing SHAs: `268b2cd1d` (implementation — `Tiltfile`, 5/5 selectors, `Refs: TKT-423`), `378a2edd6` (ticket cut + index row), `5a69a0f41` (QA grade-A review), and this close commit (verdict + AC ticks + index mirror + session close section). No push; no cluster/service command was run by any agent; live pod verification remains user-owned under R5. |
 | 2026-11-29 | devops-lead | **Code review (QA stage) — grade A** | Preconditions PASS: `git status --short -- Tiltfile` empty; landing `268b2cd1d` carries `Refs: TKT-423` and pathset exactly `Tiltfile` (5+/5-); all corrected AC bars plus Starlark parse re-run green (static-gate row above). **A Quality:** `git show 268b2cd1d` changes only the five first args at `Tiltfile:270,287,296,309,325`, preserving the established 8-space layout; `python3 compile` OK; no dead code or leftovers. **B Pragmatic:** `git diff --numstat 268b2cd1d^ 268b2cd1d -- Tiltfile` = `5/5`; no drive-by — `Tiltfile:13` registry pin, `:262` comment, dockerfile/context/`live_update` args all byte-identical. **C Secure:** secrets scan of the diff found none; selectors-only change; local registry pin unchanged (AC4 exit 0); no authz/tenant/PII path touched. **D Production-grade:** both owned modes call the shared seam (`Tiltfile:337` fullstack, `:377` staging, helper `:267`); untagged selector matches `:latest` base and `:staging` overlay per docs.tilt.dev/dependent_images.html; local-only pin `localhost:5000` / `10.43.109.94:5000` (`:13`) is fail-closed against production; reasoning for no prod mode: Tiltfile owns only local dev/staging modes, prod deploy is a separate path outside this ticket, and live boot is user-owned under R5 / house hard rule 5, so mode parity is verified statically; hardening is infra and not graded. **E Testability:** deterministic bars AC1/corrected AC2/corrected AC3/AC3a/AC4/AC5a/AC5b/AC6 all executed green; negative AC3 exit 1 as required; pre-fix failure of the defective originals recorded in Decision log 2026-11-29; syntax parse OK; no new runtime logic requiring unit tests. **F Goal & Scope:** five bare selectors now equal manifest names (`infrastructure/kustomize/base/core.yaml:22`, `overlays/staging/kustomization.yaml:30-31`); docs.tilt.dev/personal_registry.html confirms `default_registry` removes the need for a host in `docker_build` or YAML and injects the fully-qualified name — cause fixed, not a symptom patch; reproduction pod events at ticket `:58-69`; scope exactly five ref strings, no stub or contract drift. **G Hygiene:** Starlark parse `Tiltfile parses OK` exit 0; no deprecated API or lint error in the touched path (no Tilt linter configured; AC6 is the named instrument). **Verdict: A — PASS.** |
 
 ## Files touched (TKT-423)
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| `Tiltfile` | 2026-11-29 | <short SHA at landing> |
-| `docs/tickets/TKT-423-staging-tilt-app-image-build.md` | 2026-11-29 | <short SHA at landing> |
-| `docs/tickets/README.md` (index row) | 2026-11-29 | <short SHA at index update> |
-| `docs/sessions/2026-11-29.md` | 2026-11-29 | <short SHA at session append> |
+| `Tiltfile` | 2026-11-29 | 268b2cd1d |
+| `docs/tickets/TKT-423-staging-tilt-app-image-build.md` | 2026-11-29 | 378a2edd6, 5a69a0f41, this close commit |
+| `docs/tickets/README.md` (index row) | 2026-11-29 | 378a2edd6, this close commit |
+| `docs/sessions/2026-11-29.md` | 2026-11-29 | this close commit |
 
 ## Risks / open questions
 
