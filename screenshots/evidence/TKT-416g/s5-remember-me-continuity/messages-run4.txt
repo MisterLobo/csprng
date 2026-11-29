@@ -1,0 +1,37 @@
+VERBATIM UI MESSAGES — TKT-416g / s5-remember-me-continuity / run4 (90s TTL, post-refresh-mode-fix)
+Copied byte-for-byte from the rendered DOM text, accessibility snapshot, network response bodies and navigation result.
+Each line below is an observed string, not a paraphrase. Token values are omitted, never invented.
+
+[dashboard after sign-in with Remember me checked — reqid=67, dashboard-run4.snapshot.txt]
+Protected workspace — authenticated via OPAQUE PAKE
+
+Protected Route Active
+JWT validated via Gateway `/api/v1/auth/validate`. Signed in as f5fc5ba7-eaae-9aa7-2ab6-94594a3ac359.
+
+[session establishment — reqid=67 response body]
+{"stored":true}
+
+[post-expiry protected hop — reqid=87 GET http://localhost:3000/dashboard -> 307, location /auth/login?reason=unauthorized]
+Sun, 29 Nov 2026 15:26:15 GMT
+
+[post-expiry protected session check — reqid=114 GET /api/auth/session 401]
+{"authenticated":false,"code":"access_token_expired","message":"Session expired or invalid. Please sign in again."}
+
+[post-expiry single refresh POST — reqid=115 401]
+{"code":"unauthenticated","message":"Session expired or invalid. Please sign in again."}
+
+[post-expiry session teardown — reqid=116 200]
+{"cleared":true}
+
+[post-expiry UI landing — navigation result and final snapshot after-run4.snapshot.txt]
+http://localhost:3000/auth/login?reason=unauthorized
+Welcome Back
+Sign in to your workspace with OPAQUE authentication
+Email
+Password
+Remember me
+Forgot password?
+Sign In
+
+[evaluate_script after expiry, verbatim JSON return]
+{"href":"http://localhost:3000/auth/login?reason=unauthorized","hasProtectedMarker":false,"hasSignInForm":true,"heading":"Welcome Back"}

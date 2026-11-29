@@ -1,0 +1,68 @@
+[
+  {
+    "msgid": 1,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 2, "type": "log", "text": "[HMR] connected (1 args)" },
+  { "msgid": 3, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 4,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized) (0 args)"
+  },
+  {
+    "msgid": 5,
+    "type": "log",
+    "text": "[Fast Refresh] done in 544ms (1 args)"
+  },
+  {
+    "msgid": 6,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 7, "type": "log", "text": "[HMR] connected (1 args)" },
+  {
+    "msgid": 8,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized) (0 args)"
+  },
+  {
+    "msgid": 9,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)"
+  },
+  { "msgid": 10, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 11,
+    "type": "log",
+    "text": "[Fast Refresh] done in 111ms (1 args)"
+  },
+  {
+    "msgid": 12,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)"
+  },
+  {
+    "msgid": 13,
+    "type": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)"
+  },
+  { "msgid": 14, "type": "log", "text": "[HMR] connected (1 args)" },
+  {
+    "msgid": 15,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized) (0 args)"
+  },
+  { "msgid": 16, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 17,
+    "type": "log",
+    "text": "[Fast Refresh] done in 109ms (1 args)"
+  },
+  {
+    "msgid": 18,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized) (0 args)"
+  }
+]
