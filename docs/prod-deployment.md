@@ -290,7 +290,58 @@ Target shape (self-hosted local variant): **ONE isolated prod cluster** — sepa
 
 Every row above is **self-hosted local**: no cloud provider, managed control plane, cloud LB/DNS, cloud storage class or cloud certificate service is in scope. C9/C9b/C10 are local topology variants of the same isolated prod venue.
 
-## 11. Source notes
+## 11. Local k3s VM capacity on an 8C/16T, 32 GiB desktop (estimate; `verify`)
+
+**Estimate only — not a live measurement.** No capacity test, VM creation or k3s install was performed for this guide; every number below is an assumption to be benchmarked by the operator (`verify` throughout).
+
+| Assumption / consumer                          | Estimated demand                            | Basis                                                                                                                                 |
+| ---------------------------------------------- | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Host + hypervisor                              | ~1 core and ~2-4 GiB reserved               | `verify` sizing assumption; leaves ~7 cores / ~28 GiB for guests on an 8C/16T, 32 GiB desktop                                         |
+| VM guest OS                                    | ~1-1.5 GiB + 1 vCPU per VM                  | `verify` assumption                                                                                                                   |
+| k3s server (embedded etcd)                     | ~2 vCPU / 2 GiB+ baseline per server node   | `verify` assumption                                                                                                                   |
+| k3s agent                                      | ~1-2 vCPU / 1-2 GiB baseline per agent node | `verify` assumption                                                                                                                   |
+| Five apps × 2 replicas                         | 10 small pods; light CPU per pod            | target shape §2; `verify` for actual requests/limits                                                                                  |
+| Postgres/Percona                               | ~4-8 GiB — the largest consumer             | `verify` estimate; storage guidance at [single-tenant-deployment.md §3.2:97-103](./architecture/single-tenant-deployment.md#L97-L103) |
+| Temporal                                       | ~2-4 GiB                                    | `verify` estimate                                                                                                                     |
+| Observability (Loki/Tempo/Mimir/Grafana)       | ~4-8 GiB                                    | `verify` estimate; stack listed at `infrastructure/kustomize/infra/observability/kustomization.yaml:1-19`                             |
+| OpenBao / NATS / Valkey / SeaweedFS / registry | smaller, but not trivial in aggregate       | `verify` estimate                                                                                                                     |
+
+The architecture guide's sizing is **3 nodes minimum / 5+ recommended with 8 cores and 32 GB per service node** ([single-tenant-deployment.md §3.1:89-96](./architecture/single-tenant-deployment.md#L89-L96)). That guidance is for **production service nodes**, not a desktop; a local prod mirror must therefore run a reduced profile.
+
+| Option                                         | Shape                                                     | Verdict (`verify`)                                                                                             |
+| ---------------------------------------------- | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| Single node, k3s directly on the host (no VMs) | one k3s server+agent; entire ~28 GiB budget to workloads  | Most capacity; no node-level HA; acceptable under C10's single-node option.                                    |
+| 2 VMs                                          | 1 server + 1 agent, ~2 vCPU / 8 GiB each                  | Comfortable for a reduced stack; **no etcd HA** (single server/etcd member).                                   |
+| **3 VMs × 2 vCPU / 8 GiB**                     | 6 vCPU / 24 GiB to guests + ~8 GiB host/hypervisor budget | **Practical maximum with workload headroom** for a reduced stack; three server members could form etcd quorum. |
+| 4+ VMs                                         | ≤6 GiB each, heavy CPU overcommit                         | **Not recommended**: little headroom, no HA benefit over 3, and host pressure.                                 |
+
+**Answer to "how many VMs": roughly 3 useful k3s VM nodes on this desktop; a 4th only with reduced per-VM RAM and no HA benefit.** Honest caveats: etcd quorum needs **three server nodes**, not one server plus two agents; the `replicas: 2` app pods on one node give process redundancy only (§2/C10); full stack plus observability will not fit comfortably — drop `pgtest`, `pgadmin` and the observability stack for the local prod mirror (see [the dev PVC/occupancy notes](./local-k8s-setup-and-deploy.md#L54)). Re-benchmark on the actual host before treating any count as a plan.
+
+## 12. Multi-node local cluster: LB and tenant subdomains (target, self-hosted)
+
+Target only. No cloud LB exists in a local k3s/k3d venue; both patterns below are **self-hosted** and use placeholders only. Marking every adoption `verify` pending license-first review.
+
+### 12.1 Two supported front-door patterns
+
+1. **MetalLB in L2/ARP mode** (NEW; `verify` license-first — no registry row is asserted here): reserve a small IP pool on the operator's LAN for `type: LoadBalancer` Services; MetalLB advertises each address via ARP from one node at a time. The operator must reserve those addresses on the LAN; no address is invented here.
+2. **Ingress controller with `hostNetwork: true` or NodePort on each node**, fronted by a **self-hosted reverse-proxy VM** (Envoy/nginx/HAProxy) holding the LAN VIP (`verify` adoption/license review; nginx OSS has a cleared registry row at [license-policy.md:183](./architecture/license-policy.md#L183), but the chosen ingress deployment still needs review; no rows are asserted for MetalLB/HAProxy).
+
+Dev contrast: [`setup-local.sh:182-185`](./../infrastructure/scripts/setup-local.sh#L182-L185) disables k3s traefik and maps `80:80` / `443:443` on the **dev k3d loadbalancer**; the only committed Ingress is nginx-class and path-only ([`base/signal.yaml:93-111`](./../infrastructure/kustomize/base/signal.yaml#L93-L111)) and is inert without a controller ([`signal.yaml:88-91`](./../infrastructure/kustomize/base/signal.yaml#L88-L91)). A multi-node local prod cluster must therefore **explicitly install and configure ONE ingress controller**; a new artifact, not a patch of the dev Ingress. ([license-policy.md](./architecture/license-policy.md) governs all adoptions.)
+
+### 12.2 DNS, TLS and request path
+
+- **DNS:** a local DNS server (or operator-managed hosts entries) resolves `*.prod.<local-domain>` and the apex to the VIP / LB address. Wildcard means a new tenant needs no DNS edit; per-tenant records are the alternative with higher operational cost ([TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32), [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35), [§9.1](#91-dns-target)).
+- **TLS:** wildcard certificate for `*.prod.<local-domain>` plus the apex from a locally managed CA (self-hosted CA or in-cluster cert-manager — `verify` license/adoption), stored as a cluster Secret; SNI-based routing at the front door. No cloud certificate service; the dev `dev-ca.crt` is dev-only ([generate-certs.sh:150,272](./../infrastructure/scripts/generate-certs.sh#L150)).
+- **Request path:** client → local DNS → VIP (MetalLB L2 or proxy VM) → ingress controller (preserve `Host` and `X-Forwarded-*`) → gateway Service whose selector is flipped for blue/green → active color pods. DNS and the VIP stay stable across the cutover; rollback flips the selector back (§3, §9.5). Unknown slug stays fail-closed per [§9.4](#94-proxy--tenant-resolution-contract-source-cited); do not rewrite `Host` to a canonical name.
+
+### 12.3 Operator verification (not executed by agents)
+
+1. DNS: resolve `<slug>.prod.<local-domain>` and the apex to `<vip>` (local DNS or hosts entry).
+2. TLS/SNI: operator-run handshake to `<vip>:443` with `-servername <slug>.prod.<local-domain>`; confirm the wildcard cert chain.
+3. Tenant isolation: a request to `<slug>.prod.<local-domain>` reaches the expected tenant schema; an unknown slug is refused/denied scope (§9.4).
+4. Blue/green: flip the Service selector, confirm the new color serves with DNS/VIP unchanged; flip back to verify rollback; keep the previous color until sign-off.
+
+## 13. Source notes
 
 Read-only anchors used in this guide. Paths are relative to the repo root; links resolve to the file at HEAD.
 
@@ -340,6 +391,11 @@ Read-only anchors used in this guide. Paths are relative to the repo root; links
 | N42 | Multi-cluster phase-2 option (conceptual)                                                      | [tech-stacks.md:149](./architecture/tech-stacks.md#L149), [:152](./architecture/tech-stacks.md#L152); [license-policy.md:175](./architecture/license-policy.md#L175), [:177](./architecture/license-policy.md#L177); [TKT-199:180-185](./tickets/TKT-199-in-cluster-ci-runner.md#L180-L185) — `verify`, no in-tree implementation                                  |
 | N43 | Self-hosted local/on-prem venue; cloud options out of scope                                    | [single-tenant-deployment.md:113-121](./architecture/single-tenant-deployment.md#L113-L121) (§3.4 on-prem + Kubernetes supported), [:126-128](./architecture/single-tenant-deployment.md#L126-L128) (§4.1 local Kustomize, no Helm)                                                                                                                                |
 | N44 | Local k3d single-cluster precedent; Kustomize overlays                                         | `infrastructure/scripts/setup-local.sh:1-13`, `:177-186`; `Tiltfile:1-13`; [single-tenant-deployment.md:126-128](./architecture/single-tenant-deployment.md#L126-L128) — `verify` for prod single-node suitability                                                                                                                                                 |
+| N45 | Per-service-node sizing guidance; reduced desktop profile                                      | [single-tenant-deployment.md:89-96](./architecture/single-tenant-deployment.md#L89-L96) (3 nodes min / 5+ recommended, 8 cores / 32 GB per node), [:97-103](./architecture/single-tenant-deployment.md#L97-L103) — all VM capacity numbers `verify` estimates                                                                                                      |
+| N46 | Observability stack inventory                                                                  | `infrastructure/kustomize/infra/observability/kustomization.yaml:1-19`                                                                                                                                                                                                                                                                                             |
+| N47 | Dev traefik disable / k3d LB ports; nginx-class path Ingress inert without controller          | `infrastructure/scripts/setup-local.sh:182-185`; `infrastructure/kustomize/base/signal.yaml:88-91`, `:93-111`                                                                                                                                                                                                                                                      |
+| N48 | License registry status for self-hosted front door                                             | [license-policy.md:183](./architecture/license-policy.md#L183) (nginx cleared); no MetalLB/HAProxy/cert-manager row asserted — `verify` license-first                                                                                                                                                                                                              |
+| N49 | Wildcard DNS rule for new tenants; subdomain provisioning mapping                              | [TKT-047:26-32](./tickets/TKT-047-subdomain-provisioning-design.md#L26-L32); [TKT-048:28-35](./tickets/TKT-048-subdomain-provisioning-cli.md#L28-L35); [§9.1](#91-dns-target)                                                                                                                                                                                      |
 
 ---
 
