@@ -14,7 +14,7 @@
           "npx",
           "-y",
           "chrome-devtools-mcp@1.14.0",
-          "--autoConnect",
+          "--executablePath=/usr/bin/chromium",
           "--no-usage-statistics",
           "--no-performance-crux"
         ],
