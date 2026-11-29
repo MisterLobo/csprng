@@ -24,6 +24,10 @@ export interface CallTopBarProps {
   onSettings: () => void;
   onMore: () => void;
   onShareInvite?: () => void;
+  /** Whether the global navigation bar is currently visible (session room only). */
+  navVisible?: boolean;
+  /** When provided, renders the show/hide navigation toggle (session room only). */
+  onToggleNav?: () => void;
 }
 
 export default function CallTopBar({
@@ -39,6 +43,8 @@ export default function CallTopBar({
   onSettings,
   onMore,
   onShareInvite,
+  navVisible,
+  onToggleNav,
 }: CallTopBarProps) {
   return (
     <header className={styles.topbar}>
@@ -74,6 +80,16 @@ export default function CallTopBar({
         </span>
       ) : null}
       <QualityBadge level={quality} />
+      {onToggleNav ? (
+        <button
+          type="button"
+          className={styles.inviteButton}
+          aria-label={navVisible ? 'Hide navigation' : 'Show navigation'}
+          onClick={onToggleNav}
+        >
+          {navVisible ? 'Hide navigation' : 'Show navigation'}
+        </button>
+      ) : null}
       {showInvite ? (
         <button
           type="button"

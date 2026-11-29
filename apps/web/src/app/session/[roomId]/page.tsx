@@ -295,9 +295,11 @@ class JoinError extends Error {
 
 const ROOM_CSS = `
 html:has(.cs-room), body:has(.cs-room) { height: 100%; overflow: hidden; }
+body:has(.cs-room) { display: flex; flex-direction: column; }
 body:has(.cs-room) header[role="banner"] { display: none; }
+body:has(.cs-room[data-nav-visible="true"]) header[role="banner"] { display: block; }
 .cs-sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-.cs-room { display: flex; flex-direction: column; position: relative; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
+.cs-room { display: flex; flex-direction: column; position: relative; flex: 1; min-height: 0; overflow: hidden; background: #000; color: #fff; font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; font-size: 14px; }
 .cs-tiles { position: relative; flex: 1; display: flex; gap: 8px; padding: 0 12px; min-height: 0; overflow: hidden; }
 .cs-scrim { position: absolute; inset: 0; background: rgba(0,0,0,0.4); border-radius: 16px; pointer-events: none; z-index: 5; }
 .cs-chat-shell { position: absolute; top: 72px; right: 20px; bottom: 110px; width: 320px; z-index: 30; overflow-y: auto; }
@@ -616,6 +618,7 @@ export function CallScreen({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [navVisible, setNavVisible] = useState(false);
   const [routerId, setRouterId] = useState('');
   const [connectionState, setConnectionState] = useState('');
   const [rtpCounters, setRtpCounters] = useState('');
@@ -1911,7 +1914,7 @@ export function CallScreen({
   const realRemote = remoteParticipants.at(0) ?? null;
 
   return (
-    <main className="cs-room cs-focus-ring">
+    <main className="cs-room cs-focus-ring" data-nav-visible={navVisible}>
       <style>{ROOM_CSS}</style>
       <h1 className="cs-sr-only">{roomTitle}</h1>
 
@@ -1925,6 +1928,8 @@ export function CallScreen({
         onBack={requestEnd}
         onSettings={() => setSettingsOpen(true)}
         onMore={() => setMoreOpen((o) => !o)}
+        navVisible={navVisible}
+        onToggleNav={() => setNavVisible((v) => !v)}
       />
 
       {moreOpen ? (
