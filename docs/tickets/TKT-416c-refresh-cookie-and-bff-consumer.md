@@ -5,7 +5,7 @@
 - **Type:** feature
 - **Priority:** P1
 - **Tags:** frontend, security
-- **Status:** done
+- **Status:** in-progress
 - **Responsible agent:** frontend-lead (implementer accountable once dispatched; pre-flight first)
 - **Agents (lifecycle):** project-manager (author/cutter); frontend-dev (implementer, pending); frontend-qa (testing, pending); frontend-lead (QA + closer, pending)
 - **Created:** 2026-11-29
@@ -42,6 +42,23 @@ The web BFF accepts only a boolean `remember`, plants a distinct server-issued H
   - Client trigger, single-flight, sign-out copy and step-up/limiter negatives — [TKT-416d](TKT-416d-single-flight-refresh-and-signout.md).
   - Any lifetime number, any ADR edit, any deployment manifest.
 - Boundary with consumed interfaces: this child POSTs the refresh credential to the existing Gateway-only `POST /api/v1/auth/refresh` with body `{ token: <base64 string from the csprng_refresh_token cookie> }` — the shape `parseRefreshBody` accepts at `apps/gateway/src/auth/dto.ts:266-284` — and echoes the Gateway status and JSON body. Core rotation belongs to 416a; this child does not mint and never holds a Core credential beyond the proxied exchange. The refresh cookie is consumed by 416d only through the HTTP endpoint — the client never reads it.
+
+## Reproduction
+
+**Steps to reproduce** (live, 2026-11-29):
+
+1. Open the provider self-join wizard with a redemption token (`/provider/join?token=<redemption-token>`).
+2. Complete intake: enter the email, submit the requested evidence, then set the OPAQUE password.
+3. The wizard runs the enroll and login legs, caches the minted JWT with `setCachedToken`, and calls `establishServerSession` before `acceptInvite`.
+4. Inspect the `POST /api/auth/session` request and response in the browser network panel.
+
+**Expected:** the POST body is exactly `{ token, remember: false }`; the route returns 200 and plants the HttpOnly session cookie; the mutation proceeds to `providerApi.acceptInvite` and the wizard advances to the profile stage with a durable session.
+
+**Actual:** the wizard posted `{ token, maxAge: <tokenResult.expires_in> }`; `session/route.ts:154-163` rejected the unknown `maxAge` field with 400 `invalid_request`; `establishServerSession` threw `Session could not be established.`, so `acceptInvite` was skipped and no durable HttpOnly cookie was planted even though the cached token had advanced the UI.
+
+**Reproduces on:** HEAD `96d4d7cd9` (live verification, 2026-11-29); the same defective source was present in this checkout at HEAD `aaf089e88d1926387b3fbb0ef1aabd9a10ff7997`. No live service, Gateway, Core or database venue is needed to reproduce the contract mismatch — a hermetic Jest fetch fake observes the same POST body.
+
+**The fix:** in `apps/web/src/app/provider/join/provider-join-wizard-component.tsx:60-64`, `establishServerSession(token: string)` now posts `JSON.stringify({ token, remember: false })`; the call site at `:464` is `await establishServerSession(tokenResult.token);`. A hermetic regression case at `apps/web/src/app/provider/join/page.wizard.spec.tsx:577` asserts the exact key set, `remember: false`, no `maxAge`, and that a 200 response lets the mutation reach `acceptInvite`. The route's strict contract and the login page are untouched by this repair.
 
 ## Implementation details
 
@@ -85,6 +102,7 @@ The responsible agent must record every material decision here WITH its reasonin
 | 2026-11-29 | Promote TKT-416c from `draft` to `open` on wave-1 dual pre-flight ACCEPT at HEAD `ba4b68a85b49ca90723e11f4d43cbd1a41de7eb8` (frontend-nextjs technical A; devops-qa lifecycle A), under the standing draft-to-open auto-promotion ruling (TKT-258, 2026-11-14 directive). | Both read-only halves ACCEPTed at one HEAD with no fold between them. All AC bars were executed: deliverable-dependent bars RED solely under §2a, no vacuous green, no comment/token self-satisfaction. This flip rides the same commit as its README index row and parent `## Subtickets` status-cell mirror; AC boxes stay unticked because promotion is not close. Implementation dispatch remains the user's explicit ruling. | Promote on one half only (rejected: dual ACCEPT required at one HEAD). Tick ACs at promotion (rejected: AC boxes are close bars and deliverables are absent). Treat this flip as dispatch (rejected: implementation requires the user's explicit ruling). |
 | 2026-11-29 | Record the real basis for the root `eslint.config.mjs` exemption-list change landed in `5dfe24ef0`: the two new auth route specs were added to the existing narrow `projectService: false` list because AC11 requires scoped lint of all four touched paths to pass and `apps/web/tsconfig.json` excludes `src/**/*.spec.ts` — the pre-existing web-spec lint fault documented at TKT-051e and TKT-307b. This follows that established exemption-list pattern; the config change is retained on those merits. The earlier "explicit user ruling after a scope question" authorization attribution in the Delivery-time bars is NOT substantiated in the conversation record and is superseded by this row BY ADDITION — the earlier paragraph stays byte-identical as history. | Measured: before the exemption entries, the verbatim AC11 bar exited 1 with `Parsing error: ... was not found by the project service` on both new specs, while `tsc` and lint of the two route files alone exited 0; after adding only the two spec paths to the narrow list, AC11 exited 0 with `WEB_STATIC_OK`. The decision record must attribute the change to the checkable AC + established pattern, never to an unrecorded authorization. | **Revert the config change** (rejected: AC11 stays red, so an accepted AC cannot pass). **Type-aware lint the new specs via the app tsconfig** (rejected: its `src/**/*.spec.ts` exclusion makes that unsatisfiable without widening a second config path). **Leave the false attribution uncorrected** (rejected: an unsubstantiated authorization claim in the record is a governance defect; correction must be by addition, not a rewrite). |
 | 2026-11-29 | Fold the login-client contract repair into 416c before close after a live `POST /api/auth/session` 400: the client sends a boolean `remember` read from the existing "Remember me" checkbox instead of `maxAge`. | The user ruled to fold the fix into this ticket before close rather than leave login broken or cut a separate ticket. Root cause verified: `apps/web/src/app/auth/login/page.tsx:47,142` still posted `{ token, maxAge }` with `maxAge = tokenResult.expires_in`, while the 416c route accepts only `{ token, remember? }` and refuses every other field, so every live OPAQUE login 400s; the checkbox at `:385` was uncontrolled and unwired. R1 and R7 make the route's strict contract correct, so the CLIENT must carry the boolean flag. This supersedes the original Scope's client exclusion BY ADDITION — the login page and its spec were out of scope at cut — and every earlier decision-log row stays byte-identical as history. No numeric TTL was introduced, the route still refuses `maxAge`, and no token-in-JS-storage path changed beyond the existing `setCachedToken` flow. | **Revert the route's strict validation to accept `maxAge`** (rejected: reintroduces client-chosen lifetime, violating R1/R7). **Leave login broken and close 416c anyway** (rejected: a 400 on every live login is not a deliverable). **Cut a separate ticket for the client repair** (rejected: the user chose fold-in before close). |
+| 2026-11-29 | Reopen TKT-416c (`done` → `in-progress`) for a second client repair in the provider self-join wizard: `establishServerSession(token)` posts exactly `{ token, remember: false }`, with the `maxAge` parameter and the `tokenResult.expires_in` call-site argument dropped. | Verified live 2026-11-29 at HEAD `96d4d7cd9`: `apps/web/src/app/provider/join/provider-join-wizard-component.tsx` posted `{ token, maxAge }` to `/api/auth/session`, while `session/route.ts:154-163` refuses every field except `token`, `remember` and `refresh_token` with generic 400 `invalid_request`. The helper threw `Session could not be established.`, the mutation skipped `acceptInvite`, and no durable HttpOnly cookie was planted even though `setCachedToken` had advanced the UI. R1/R7 pin the route's boolean-only strict contract as correct and untouched; the defective path is the wizard's client call site, mirroring the already-repaired login page. Per the user's standing ruling, client repairs fold into 416c instead of a new ticket; Status returns to `in-progress` for the QA pipeline, with ACs unticked and no Audit grade filed by this lane. | **Accept `maxAge` in the route** (rejected: reintroduces a client-chosen lifetime, violating R1/R7). **Change the route's accepted field set** (rejected: the contract is correct and shared; no route byte touched in this repair). **Cut a new ticket** (rejected: user ruled client repairs fold into 416c). **Ignore the 400 and proceed** (rejected: symptom patch that leaves no durable session cookie). |
 
 ## Acceptance criteria
 
@@ -103,6 +121,7 @@ The responsible agent must record every material decision here WITH its reasonin
 - [x] **AC13 — A valid same-site POST performs the proxied exchange and writes the rotated cookie. (R5)** Pass bar: `bash -c 'test -f apps/web/src/app/api/auth/refresh/route.spec.ts && cd apps/web && npx jest --config jest.config.cts src/app/api/auth/refresh/route.spec.ts --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {f=1} END{exit !f}" && grep -Fq "refresh_valid_same_site_rotates_cookie" src/app/api/auth/refresh/route.spec.ts && echo SAME_SITE_ROTATION_OK'` → exit 0, stdout `SAME_SITE_ROTATION_OK`; the label must be in a spec that actually ran with a nonzero passed count.
 - [x] **AC14 — Errors stay generic with no enumeration. (R6)** Pass bar: `bash -c 'test -f apps/web/src/app/api/auth/refresh/route.spec.ts && cd apps/web && npx jest --config jest.config.cts src/app/api/auth/refresh/route.spec.ts --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {f=1} END{exit !f}" && grep -Fq "generic_errors_no_enumeration" src/app/api/auth/refresh/route.spec.ts && echo GENERIC_ERRORS_OK'` → exit 0, stdout `GENERIC_ERRORS_OK`.
 - [x] **AC15 — Non-expiry 401 and any 403 lack `access_token_expired`. (R6)** Pass bar: `bash -c 'test -f apps/web/src/app/api/auth/session/route.spec.ts && cd apps/web && npx jest --config jest.config.cts src/app/api/auth/session/route.spec.ts --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {f=1} END{exit !f}" && for c in nonexpiry_401_no_code any_403_no_code; do grep -Fq "$c" src/app/api/auth/session/route.spec.ts || exit 1; done && echo NO_EXPIRY_CODE_ON_OTHER_FAILURES'` → exit 0, stdout `NO_EXPIRY_CODE_ON_OTHER_FAILURES`.
+- [ ] **AC16 — Wizard posts only `{ token, remember: false }` and a 200 proceeds to `acceptInvite`. (R1, R7)** Pass bar: `bash -c 'test -f apps/web/src/app/provider/join/provider-join-wizard-component.tsx && grep -Fq "JSON.stringify({ token, remember: false })" apps/web/src/app/provider/join/provider-join-wizard-component.tsx && grep -Fq "establishServerSession(tokenResult.token)" apps/web/src/app/provider/join/provider-join-wizard-component.tsx && ! grep -n "maxAge" apps/web/src/app/provider/join/provider-join-wizard-component.tsx && grep -Fq "session POST carries exactly token and remember:false, then acceptInvite proceeds" apps/web/src/app/provider/join/page.wizard.spec.tsx && cd apps/web && npx jest --config jest.config.cts src/app/provider/join/page.wizard.spec.tsx --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {f=1} END{exit !f}" && echo WIZARD_SESSION_OK'` → exit 0, stdout `WIZARD_SESSION_OK`.
 
 ## Verification
 
@@ -187,6 +206,21 @@ All 15 AC pass bars re-run verbatim at this fold-in HEAD:
 | AC15 | 0 | `NO_EXPIRY_CODE_ON_OTHER_FAILURES` |
 
 AC10's bar is prose-led, so it was run directly: `bash -c 'awk "/^## Verification/{v=1;next} /^## /{v=0} v" docs/tickets/TKT-416c-refresh-cookie-and-bff-consumer.md | grep -Eq "^- Evidence: COMPOSED_416C_OK [0-9a-f]{7,40}$" && echo TOKEN_416C_PRESENT'` → exit 1, empty stdout. AC10 stays RED because it is the close-time composed-evidence bar owned by the lead after all other gates; this fold-in does not fabricate it. `node scripts/gate-doc-integrity.mjs --quiet` → exit 0, `REGRESSION=0` (run after this doc append).
+
+### Wizard call-site repair verification (2026-11-29)
+
+Implementation checkout HEAD `aaf089e88d1926387b3fbb0ef1aabd9a10ff7997`; the live failure was reported at `96d4d7cd9`. `git diff --numstat` on the production file is `3 6` (9 added+removed lines) and the path is an auth/session call site, so the full QA-stage code review (`A` floor, lead reviewer, `## Audit` row) is required. This lane files no grade and leaves AC16 unticked and Status `in-progress` for QA.
+
+| Command | Exit | Output summary |
+| ------- | ---- | -------------- |
+| `NX_CLOUD=false bunx nx run @csprng/web:test --args="src/app/provider/join/page.wizard.spec.tsx --runInBand"` | 0 | `Test Suites: 1 passed, 1 total`; `Tests: 18 passed, 18 total`; `NX   Successfully ran target test for project @csprng/web` |
+| `cd apps/web && npx tsc --noEmit` | 0 | empty; npm emitted only `Unknown project config "package-manager"` |
+| `npx eslint apps/web/src/app/provider/join/provider-join-wizard-component.tsx apps/web/src/app/provider/join/page.wizard.spec.tsx` | 0 | empty; toolchain `.eslintignore` warning only |
+| `bunx tsc --noEmit` (in `apps/web`) and `bunx eslint <the same two paths>` (repo root) | 0 | empty |
+| AC16 verbatim pass bar | 0 | `WIZARD_SESSION_OK` |
+| `node scripts/gate-doc-integrity.mjs --quiet` | 0 | `TOTALS  REGRESSION=0  HISTORICAL-DISCLOSED=308  PLACEHOLDER=1  UNDATED=1`; `VERDICT: PASS` |
+
+The Nx `@csprng/web:test` target is the authoritative scoped suite; AC16 additionally runs the exact Jest command with an `awk` gate on a nonzero `Tests:` passed count. Both are hermetic — global `fetch` fakes only, no Gateway, Core or database venue.
 
 ## Audit (QA result + close-out, binding on new tickets)
 
