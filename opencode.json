@@ -25,6 +25,22 @@
           "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
           "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
         }
+      },
+      "chrome-devtools-nomedia": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "chrome-devtools-mcp@1.14.0",
+          "--executablePath=/usr/bin/chromium",
+          "--chrome-arg=--deny-permission-prompts",
+          "--no-usage-statistics",
+          "--no-performance-crux"
+        ],
+        "environment": {
+          "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
+          "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
+        }
       }
     }
   }
