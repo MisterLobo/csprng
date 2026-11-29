@@ -15,6 +15,9 @@
           "-y",
           "chrome-devtools-mcp@1.14.0",
           "--executablePath=/usr/bin/chromium",
+          "--chrome-arg=--use-fake-device-for-media-stream",
+          "--chrome-arg=--use-fake-ui-for-media-stream",
+          "--chrome-arg=--autoplay-policy=no-user-gesture-required",
           "--no-usage-statistics",
           "--no-performance-crux"
         ],
