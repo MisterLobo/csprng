@@ -1,0 +1,170 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: TKT-418 — Distinct refresh credential leg (Core mint → Gateway emit → BFF cookie plant)
+
+- **Type:** feature
+- **Priority:** P1
+- **Tags:** backend, gateway, security
+- **Status:** draft
+- **Responsible agent:** project-manager (pre-flight routing and dispatch pointer; no implementation in this cut)
+- **Agents (lifecycle):** project-manager (author/cutter); backend-auth (implementer, pending); backend-api (Gateway implementer, pending); frontend-nextjs (BFF/client implementer, pending); backend-qa (testing, pending); frontend-qa (testing, pending); backend-lead (QA + closer, pending)
+- **Created:** 2026-11-29
+- **Linked sessions:** `docs/sessions/2026-11-29.md` (this cut)
+- **Depends on (consumed interfaces only — none is edited by this ticket):** [ADR-017b](../adr/ADR-017b-remembered-session-continuity.md) (`accepted`; D1/D3/D8), [ADR-017 §3](../adr/ADR-017-auth-constructions.md) (OPEN lifetimes), [TKT-416a](TKT-416a-sid-claim-and-refresh-rotation.md) / [416b](TKT-416b-auth-sessions-and-subject-bridge.md) / [416c](TKT-416c-refresh-cookie-and-bff-consumer.md) / [416d](TKT-416d-single-flight-refresh-and-signout.md) / [416e](TKT-416e-durable-auth-session-rows.md) (all `done`; read-only). No ADR edit and no 416-family byte is written here.
+
+## Goal
+
+Core mints a **distinct refresh credential** at session establishment, separate from the access JWT and carrying `sid`, a single-use `jti` and `refresh_family_id`, with its purpose pinned by a named audience seam and validated through `RefreshExchangeConfig.Validate`; the Gateway emits it in the login/refresh response as an explicit `refresh_token` field; the web BFF plants **that value** in the existing `csprng_refresh_token` HttpOnly cookie instead of a copy of the access token. ADR-017b D1's "longer-lived REFRESH session" becomes a real, separately issued credential — structurally separable today, with the numeric lifetime still BLOCKED and no "longer-lived" claim made in code until ratification. Rotation, single-use `jti` and reuse-family revocation remain Core-owned on the 416a seam; cookie attributes and the 416d client trigger remain unchanged.
+
+## Requirements
+
+- **R1 — Distinct refresh credential minted in Core.** At validated session establishment Core mints a refresh credential that is a different JWT from the access token, carrying `sid`, a fresh `jti` and `refresh_family_id`, through the existing `MintForAssertion` contract; the access token's claim profile is unchanged. Supersedes: none.
+- **R2 — Pinned purpose and validation seam.** The credential's shape is fixed by a named audience constant owned by `internal/authz`, and the presented refresh credential is verified by `ValidateClaims` through `RefreshExchangeConfig.Validate` with that audience pinned; an access JWT presented as a refresh credential fails closed. Supersedes: none.
+- **R3 — Additive wire carrier, no new RPC.** The credential crosses Core→Gateway in a new field on the existing `ExchangeAssertionResponse`; `RefreshSession` and every other new RPC, wire message or mint contract are forbidden. Supersedes: none.
+- **R4 — Gateway emits, never initiates.** The Gateway only maps the Core response: `tokenBody` emits `refresh_token` with the same base64url framing as `token` when a credential is present and omits the key when absent; it never mints, validates or revokes. Supersedes: none.
+- **R5 — BFF plants the distinct value.** `POST /api/auth/session` accepts the pinned `refresh_token` field and plants that credential — never the access token — in the existing `csprng_refresh_token` cookie with all ruled attributes unchanged; a `remember` request without a valid refresh credential fails closed with no cookies. Supersedes: none.
+- **R6 — No client JS storage.** The refresh credential is forwarded transiently in the same login POST body as the access token, and is never written by `document.cookie`, read by JS, or placed in `localStorage`, `sessionStorage`, `setCachedToken` or a JS module variable. The 416d expiry-only single-flight trigger is untouched. Supersedes: none.
+- **R7 — Rotation uses the same carrier.** The refresh-exchange branch emits the rotated refresh credential through the same additive field; single-use `jti`, `refresh_family_id` continuity and reuse-family revocation stay Core-owned and byte-identical in behavior to 416a. Supersedes: none.
+- **R8 — Closed surface.** No change to `sid`/`jti` validation, denylist keys, the `session.*` wire subject, schema/migrations, Valkey keys, cookie attributes, NATS subjects or any ADR/416-family byte. Supersedes: none.
+- **R9 — TTL stays BLOCKED; hermetic proof.** No numeric access-JWT, refresh or propagation lifetime may enter a binding section or a new file; values wait on [TKT-239](TKT-239-jwt-validator-rotation-rehearsal.md) / [TKT-243](TKT-243-enrollment-revocation-sizing.md) evidence and an architect-authored, reviewed, user-accepted lettered ADR-017 sibling. All proof is hermetic with a config seam/fixture, and scoped Go build, vet, gofmt, staticcheck and at-least-60-percent coverage gates are green. Supersedes: none.
+
+## Background / context
+
+The user challenged that ADR-017b D1 — *"Remember me" selects a longer-lived REFRESH session only* — is the purpose of the TKT-416 family, yet no distinct refresh credential is issued. Verified at this cut:
+
+- The Gateway's shared response mapper `tokenBody` (`apps/gateway/src/auth/auth.controller.ts:82-92`) emits `token`, `token_type`, `expires_in`, `subject`, `tenant_id`, `roles` — no `refresh_token`; it is the return shape of `/login` (`:133`), `/validate` (`:232`) and `/refresh` (`:275`).
+- `CoreToken` (`apps/gateway/src/auth/backends.ts:328-335`) carries a single `token`, mapped from the one `ExchangeAssertionResponse.token` (`:574-606`); `parseRefreshBody` (`apps/gateway/src/auth/dto.ts:266-284`) accepts `{ token }` only.
+- The BFF plants that **same** access token in the refresh cookie (`apps/web/src/app/api/auth/session/route.ts:192-199`), while its refresh route already anticipates a `refresh_token` response field (`apps/web/src/app/api/auth/refresh/route.ts:160,176`) that the Gateway never emits.
+- No `refresh_token`/`RefreshTTL`/`MintRefresh` symbol exists in Gateway or Core production mint code. Core's `RefreshExchangeResult.RefreshToken` (`apps/core/internal/authz/refresh_exchange.go:31-35,291`) is populated only on rotation, never at login, and has no wire carrier.
+- `MintConfig` already carries `SID`/`JTI`/`RefreshFamilyID` (`apps/core/internal/authz/mint.go:97-107`) and `ValidateConfig.ExpectedAudience` (`claims.go:244-270`) — the credential shape can be pinned without inventing a new mint or validation contract, and without a lifetime value.
+
+The closed family consumed 416a's rotation seam, 416e's durable rows and 416c/416d's cookie/client contract but never closed this establishment leg. This ticket is the missing credential, not a re-decision of that family. The three earlier closed-family gaps (durable row writes, production wiring, refresh leg) are listed in `## Risks / open questions`.
+
+## Scope
+
+- In scope:
+  - Core: a new `apps/core/internal/authz/refresh_issue.go` + colocated hermetic test, the named refresh audience seam, establishment mint wiring, and rotation-result population of the additive proto field.
+  - The additive `bytes refresh_token = 7;` field on `ExchangeAssertionResponse` in `proto/csprng/auth/v1/auth.proto` plus regenerated generated code; no new RPC/message.
+  - Gateway: `CoreToken.refreshToken`, `tokenBody` emission and the auth-controller spec carrier.
+  - Web: the `LoginFinishResponse.refresh_token` type field, the login page's transient pass-through, the BFF session route's field validation and distinct cookie plant, and the two spec carriers.
+  - This ticket file, one README index row and one session-log section.
+- Out of scope / non-goals:
+  - Any numeric lifetime, any "longer-lived" claim in code/config, any production remembered configuration.
+  - Any change to `sid`/`jti` validation, the denylist, the `session.*` subject, schema/migrations, Valkey, ADR-017b, ADR-017 or any 416a–416e byte.
+  - Any change to cookie names, paths, `HttpOnly`/`SameSite`/`Secure` attributes, the clear path, the 416d trigger/single-flight/sign-out logic, or any new client storage surface.
+  - Any dispatch instruction or status flip beyond `draft`.
+- Boundary with consumed interfaces:
+  - **416a owns** the `sid`/`jti` profile, single-use enforcement, reuse-family revocation and the `ExchangeAssertion` refresh mode. This ticket adds an establishment mint and an additive wire field; it never re-validates a JWT or edits 416a's files' contracts.
+  - **416e owns** durable row writes and committed family state; this ticket consumes the minted sid/family as data and writes no store row itself.
+  - **416c owns** the cookie attributes and BFF route shape; this ticket changes only the **value** planted in the existing refresh cookie and extends the request-body allowlist by exactly one field.
+  - **416d owns** the client trigger; this ticket adds no timer, no new trigger and no replay path.
+  - **Gateway is proxy-only** (ADR-017 §0): it maps the field, never mints or revokes. **BFF is the cookie custodian**: it never mints and never exposes the credential to JS.
+
+## Implementation details
+
+- **Core establishment mint:** in `apps/core/internal/authz/refresh_issue.go`, define the exported audience constant `RefreshTokenAudience = "csprng-refresh"` (a purpose marker, not a lifetime), a `RefreshIssueConfig` seam carrying the `ValidateConfig` used by `RefreshExchangeConfig.Validate`, and the function `IssueRefreshCredential(ctx, assertion, mint MintConfig, repo MembershipRepository) (string, error)`. It mints through the existing `MintForAssertion`, with `mint.Audience = RefreshTokenAudience`, `mint.SID` set to the validated session id, a fresh opaque `mint.JTI` and `mint.RefreshFamilyID` seeded from that sid. It applies **no** duration literal and does not read a `remember` flag; `MintConfig.TTL` remains the sole lifetime seam and its value stays fixture-supplied at test time. The access JWT keeps `DefaultCoreAudience` and its existing claim profile. Wire the call into the validated establishment/refresh path so that the returned refresh credential is populated in `ExchangeAssertionResponse.RefreshToken`; the refresh branch reuses `cfg.Result.RefreshToken` instead of dropping the rotated value.
+- **Validation seam:** `RefreshExchangeConfig.Validate` is a `ValidateConfig` whose `ExpectedAudience` is `RefreshTokenAudience`; `exchangeAssertionRefresh` continues to call `ValidateClaims(rawRefresh, cfg.Validate)`. An access JWT (audience `csprng-core`) therefore fails the refresh seam as `ErrRefreshExchangeDenied`; no `sid`/`jti` validation branch is edited.
+- **Additive wire carrier:** add exactly `bytes refresh_token = 7;` to `message ExchangeAssertionResponse` in `proto/csprng/auth/v1/auth.proto` (fields 1–6 untouched), regenerate the Go and TS stubs, and populate the field only with a verified mint/rotation result. No new `rpc`, message, mint entry point or `RefreshSession` symbol.
+- **Gateway mapping:** add `refreshToken?: Buffer` to `CoreToken` in `backends.ts` mapped from `response.refreshToken`; in `tokenBody`, emit `refresh_token: token.refreshToken.toString('base64url')` only when the field is present, with the same framing as `token`. Omit the key entirely when absent — never emit an empty string that would be planted as a credential. `parseRefreshBody` and the refresh endpoint's `{ token }` contract are unchanged.
+- **BFF read and plant:** in `apps/web/src/app/api/auth/session/route.ts`, accept exactly `{ token, remember?, refresh_token? }` (every other field still refused generically), read the body field into a local named `refreshCredential`, require it to be a nonempty string within `MAX_TOKEN_LENGTH` when `remember === true`, and plant **that value** via `response.cookies.set(REFRESH_COOKIE, refreshCredential, {…})` with the unchanged `HttpOnly` / `Path=/api/auth` / `SameSite=Lax` / `Secure`-on-HTTPS / no-`Domain` attributes. When `remember === true` and the field is missing or malformed, return the existing generic 400 and plant no cookie. The `DELETE` clear path is unchanged.
+- **Client carrier (transient only):** extend `LoginFinishResponse` in `apps/web/src/lib/auth/api.ts` with `refresh_token?: string`; `establishServerSession` in `apps/web/src/app/auth/login/page.tsx` forwards the transient value in the same POST body (`{ token, remember, refresh_token }`). There is no `setCachedToken` call for it, no state hook, no `localStorage`/`sessionStorage`/`document.cookie` write, and no change to the 416d refresh trigger. The web refresh route already reads `refresh_token` from the Gateway response and writes the cookie — this ticket supplies the emitter that makes that existing path live.
+- **Spec carriers pinned:** `TestRefreshIssueDistinctCredential`, `TestRefreshCredentialScopedAndDistinct`, `TestRefreshCredentialValidatedAtExchange`, `TestRefreshExchangeEmitsRotatedCredential` in `apps/core/internal/authz/refresh_issue_test.go`; `gateway_emits_distinct_refresh_token` in `apps/gateway/src/auth/auth.controller.spec.ts`; `refresh_cookie_uses_distinct_credential` in `apps/web/src/app/api/auth/session/route.spec.ts`; `forwards_refresh_token_transiently` in `apps/web/src/app/auth/login/page.spec.tsx`. Each bar requires the `--- PASS` / `Tests: N passed` line and forbids `--- FAIL`/`failed`.
+- **Hermetic mode parity:** Core tests inject `MintConfig.Now`/`ValidateConfig.Now` fixtures and a fake membership repo; no DSN, NATS subject, Gateway or browser is started. Production mode uses the existing wired mint/validator config. No dev-mode branch can serve production; no credential is hardcoded.
+
+## Plan
+
+1. Add the Core `refresh_issue.go` seam, the named audience, the additive proto field and the four hermetic Go test carriers; wire establishment mint and rotation-result population.
+2. Map the field through Gateway `CoreToken`/`tokenBody` with the pinned spec carrier; extend the web login type and transient pass-through, then change the BFF to plant the distinct value with the pinned spec carrier.
+3. Run the hermetic suites, negative greps and static gates; paste evidence into `## Verification`.
+4. QA gate (owner: testing + QA agents + team lead): run the scoped suites with coverage (`go test ./internal/authz/ -skip "Live|Census" -coverprofile=…`, `go tool cover -func=…`), run static analysis (`go build ./...`, `go vet`, scoped `gofmt -l` and `go tool staticcheck -checks SA1019`, `npx tsc --noEmit`, `npx eslint <touched paths>`), and have the team lead perform the code review — seven criteria, `A` floor, grade + per-criterion findings recorded in `## Audit`.
+5. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits landed, QA green cited from `## Audit`; record the close verdict + commit SHAs in `## Audit` and flip `Status` in the same commit.
+
+## Decision log (reasoning required)
+
+The responsible agent must record every material decision here WITH its reasoning. A decision without reasoning is incomplete.
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-29 | Cut a standalone `feature` at `draft`, NOT a sixth letter under TKT-416. | The five-child parent is being re-closed on its five-child composed proof; a sixth child would churn AC2/AC3/AC6/AC7 and invalidate the five evidence-line composition. This is a distinct, independently landable credential leg with its own lane and close bar. | **Sixth 416 child** (rejected: churns the parent's closed/reclosed proof). **Reopen 416c** (rejected: `done` with a grade-A audit and a closed cookie contract). **Edit the ADR** (rejected: accepted ADRs are byte-frozen; architect owns amendments). |
+| 2026-11-29 | No ADR edit and no ticket ID written into any ADR. | ADR-017b and ADR-017 are accepted and byte-frozen; the architect authors any lettered amendment and acceptance is user-only. Naming a build ticket in an ADR breaks that authorship boundary. | **Amend ADR-017b to name TKT-418** (rejected: no ticket IDs in ADRs). **Cut a new top-level ADR** (rejected: fragments one auth policy; not this lane's authority). |
+| 2026-11-29 | Numeric lifetime stays BLOCKED; build the distinct credential with a config/fixture seam and no numeric value. | Both owners blocked ADR-017 §3/§7 values; prerequisites TKT-239/TKT-243 and an architect-authored, reviewed, user-accepted lettered ADR-017 sibling are named in the closed family's record. A distinct credential can be built and validated without a duration, and the ADR gates production configuration, not build and test. | **Invent a day/week/month figure** (rejected: forbidden by the accepted ADR and contradicted by the interim code value). **Reuse the interim one-hour access value as a refresh value** (rejected: interim fallback, not a ratified override; would falsely claim "longer-lived"). **Hold the whole ticket until ratification** (rejected: no production configuration is requested here). |
+| 2026-11-29 | Hold the ownership boundaries: Core mints/validates/rotates on the 416a seam, Gateway emits only, BFF plants/clears cookies, client triggers on the 416d expiry code. | A consumed interface without a stated boundary is how the media plane went unbuilt under green ACs. Naming which half is owned prevents a proxy from minting or a BFF from re-validating a JWT. | **Gateway-side mint or revoke** (rejected: ADR-017 §0 proxy-only, ADR-023 forbids Gateway-initiated revoke). **BFF-side rotation** (rejected: second owner on the 416a seam). **New client timer** (rejected: ADR-017b D9). |
+| 2026-11-29 | Pin the credential shape: named `RefreshTokenAudience`, `sid`/fresh `jti`/`refresh_family_id` through `MintForAssertion`, validated by `RefreshExchangeConfig.Validate`. | `MintConfig.SID`/`JTI`/`RefreshFamilyID` and `ValidateConfig.ExpectedAudience` already exist; a purpose marker needs no new crypto or lifetime decision and makes "access token in the refresh cookie" fail closed. | **Embed a refresh claim in the access JWT** (rejected: not distinct and JS-readable through the cached token). **Leave the shape to the implementer** (rejected: contract drift from the ticket's own ACs). |
+| 2026-11-29 | Carry the credential additively as field 7 of the existing `ExchangeAssertionResponse`; no new RPC. | The existing response has exactly fields 1–6; an additive field is backward-compatible and keeps one mint authority and one wire surface, which is what ADR-017b D8 rules. | **New `RefreshSession` RPC** (rejected: explicitly rejected by ADR-017b D8). **Second mint contract** (rejected: no benefit over `MintForAssertion`). |
+| 2026-11-29 | BFF reads the pinned `refresh_token` field from the login POST body and plants it; the client forwards it transiently. | The login page already holds the Gateway response in the same function frame and already posts the access token to the BFF; adding one pass-through field is the smallest carrier that keeps the credential out of persistent JS storage and leaves 416d's trigger untouched. | **BFF re-fetch via a new server endpoint** (rejected: new surface and a bearer secret re-echoed on every validation). **Client timer/storage** (rejected: R6 and ADR-017b D9). **Keep planting the access token** (rejected: the reported defect survives). |
+| 2026-11-29 | P1; every AC is an exact `bash -c` bar with file guards, positive `--- PASS`/`Tests: N passed` evidence and FAIL guards, recorded at draft per bar. | A committed product path returns the wrong credential to a real caller; P1 orders selection only and waives no gate. Draft pre-flight executes every bar; a vacuous green or `--- FAIL`-satisfied bar would let an unbuilt slice pass. | **P0/P2** (rejected: no active breach asserted / this is a live-path correctness defect). **Blanket RED claim** (rejected: false of the tree — metadata bars can be green; actual exits are recorded). **Bare `! grep` without `test -f`** (rejected: vacuum-green on absent files). |
+
+## Acceptance criteria
+
+- [ ] **AC1 — Core refresh-issue seam exists and the establishment mint test passes. (R1)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue.go || exit 1; grep -Fq "RefreshTokenAudience" apps/core/internal/authz/refresh_issue.go && grep -Fq "RefreshFamilyID" apps/core/internal/authz/refresh_issue.go && cd apps/core && go test ./internal/authz/ -run "^TestRefreshIssueDistinctCredential$" -count=1 -v 2>&1 | awk "/--- FAIL/{f=1} /--- PASS: TestRefreshIssueDistinctCredential/{a=1} END{exit (f || !a)}" && echo REFRESH_ISSUE_SEAM_OK'` → exit 0, stdout `REFRESH_ISSUE_SEAM_OK`; at draft exit 1 at the first `test -f`.
+- [ ] **AC2 — The credential is distinct and carries sid, jti and family. (R1, R2)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue_test.go || exit 1; cd apps/core && go test ./internal/authz/ -run "^TestRefreshCredentialScopedAndDistinct$" -count=1 -v 2>&1 | awk "/--- FAIL/{f=1} /--- PASS: TestRefreshCredentialScopedAndDistinct/{a=1} END{exit (f || !a)}" && echo REFRESH_CREDENTIAL_SCOPED_OK'` → exit 0, stdout `REFRESH_CREDENTIAL_SCOPED_OK`; draft exit 1 (file absent).
+- [ ] **AC3 — The refresh credential validates through the pinned refresh audience. (R2)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue_test.go || exit 1; grep -Fq "ExpectedAudience" apps/core/internal/authz/refresh_issue.go && cd apps/core && go test ./internal/authz/ -run "^TestRefreshCredentialValidatedAtExchange$" -count=1 -v 2>&1 | awk "/--- FAIL/{f=1} /--- PASS: TestRefreshCredentialValidatedAtExchange/{a=1} END{exit (f || !a)}" && echo REFRESH_VALIDATION_OK'` → exit 0, stdout `REFRESH_VALIDATION_OK`; draft exit 1 at the file guard.
+- [ ] **AC4 — Gateway emits `refresh_token` from `tokenBody` with a running spec carrier. (R4)** Pass bar: `bash -c 'test -f apps/gateway/src/auth/auth.controller.spec.ts || exit 1; grep -Fq "refresh_token" apps/gateway/src/auth/auth.controller.ts && cd apps/gateway && npx jest --config jest.config.ts src/auth/auth.controller.spec.ts --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {p=1} END{exit !p}" && grep -Fq "gateway_emits_distinct_refresh_token" src/auth/auth.controller.spec.ts && echo GATEWAY_REFRESH_FIELD_OK'` → exit 0, stdout `GATEWAY_REFRESH_FIELD_OK`; draft exit 1 (no `refresh_token` in the controller).
+- [ ] **AC5 — Additive wire carrier exists end to end and no new RPC is introduced. (R3, R7)** Pass bar: `bash -c 'grep -Fq "bytes refresh_token = 7;" proto/csprng/auth/v1/auth.proto && grep -Fq "refreshToken" apps/gateway/src/auth/backends.ts && grep -Fq "RefreshToken:" apps/core/internal/server/auth_grpc.go && ! grep -rniE "rpc RefreshSession|message RefreshSession" proto/ && echo ADDITIVE_CARRIER_OK'` → exit 0, stdout `ADDITIVE_CARRIER_OK`; draft exit 1 (first grep absent).
+- [ ] **AC6 — BFF plants the distinct credential, not the access token, with a running spec carrier. (R5)** Pass bar: `bash -c 'test -f apps/web/src/app/api/auth/session/route.spec.ts || exit 1; grep -Fq "refreshCredential" apps/web/src/app/api/auth/session/route.ts && grep -Fq "REFRESH_COOKIE, refreshCredential" apps/web/src/app/api/auth/session/route.ts && cd apps/web && npx jest --config jest.config.cts src/app/api/auth/session/route.spec.ts --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {p=1} END{exit !p}" && grep -Fq "refresh_cookie_uses_distinct_credential" src/app/api/auth/session/route.spec.ts && echo BFF_DISTINCT_PLANT_OK'` → exit 0, stdout `BFF_DISTINCT_PLANT_OK`; draft exit 1 at the first NEW-symbol grep.
+- [ ] **AC7 — No client JS storage path for the refresh credential. (R6)** Pass bar: `bash -c 'test -f apps/web/src/app/auth/login/page.spec.tsx || exit 1; for f in apps/web/src/app/auth/login/page.tsx apps/web/src/app/api/auth/session/route.ts; do sed -E "s/^[[:space:]]*//" "$f" | grep -Ev "^([ *]*\\*|/\\*|\\*/|//)" | grep -nE "setCachedToken\\([^)]*refresh|localStorage|sessionStorage|document\\.cookie" && exit 1; done; cd apps/web && npx jest --config jest.config.cts src/app/auth/login/page.spec.tsx --silent 2>&1 | awk "/^Tests: / && /[1-9][0-9]* passed/ && !/failed/ {p=1} END{exit !p}" && grep -Fq "forwards_refresh_token_transiently" src/app/auth/login/page.spec.tsx && echo NO_JS_STORAGE_OK'` → exit 0, stdout `NO_JS_STORAGE_OK`; draft exit 1 (label absent; comments are stripped before the storage grep).
+- [ ] **AC8 — Rotation emits the rotated credential through the same carrier. (R7)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue_test.go || exit 1; cd apps/core && go test ./internal/authz/ -run "^TestRefreshExchangeEmitsRotatedCredential$" -count=1 -v 2>&1 | awk "/--- FAIL/{f=1} /--- PASS: TestRefreshExchangeEmitsRotatedCredential/{a=1} END{exit (f || !a)}" && echo ROTATED_CREDENTIAL_EMITTED_OK'` → exit 0, stdout `ROTATED_CREDENTIAL_EMITTED_OK`; draft exit 1 (test absent).
+- [ ] **AC9 — No numeric lifetime in binding sections or new files. (R9)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue.go || exit 1; f=docs/tickets/TKT-418-refresh-credential-leg.md; awk "/^## (Scope|Requirements|Implementation details|Acceptance criteria|Risks)/{v=1;next} /^## /{v=0} v" "$f" | grep -niE "[0-9]+[[:space:]]*(minute|hour|min|sec|h|m)\b" && exit 1; grep -niE "time\.(Second|Minute|Hour)|[0-9]+[[:space:]]*(minute|hour|min|sec|h|m)\b" apps/core/internal/authz/refresh_issue.go apps/core/internal/authz/refresh_issue_test.go apps/gateway/src/auth/auth.controller.ts apps/web/src/app/api/auth/session/route.ts && exit 1; echo NO_NUMERIC_TTL'` → exit 0, stdout `NO_NUMERIC_TTL`; draft exit 1 at the file guard (the binding sections carry no digit-plus-time-unit today).
+- [ ] **AC10 — Closed surface: no ADR/416 byte, Valkey key, cookie-attribute, denylist or NATS/schema change. (R8)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue.go || exit 1; ! git diff --name-only HEAD -- docs/adr/ADR-017-auth-constructions.md docs/adr/ADR-017b-remembered-session-continuity.md docs/tickets/TKT-416*.md | grep -q . && ! grep -rniE "RefreshSession|session:token:" apps/core/internal/authz/refresh_issue.go proto/ && grep -Fq "path: '\''/api/auth'\''" apps/web/src/app/api/auth/session/route.ts && grep -Fq "httpOnly: true" apps/web/src/app/api/auth/session/route.ts && ! grep -qi "domain:" apps/web/src/app/api/auth/session/route.ts && ! grep -qE "IsRevoked\(|Revoke\(" apps/core/internal/authz/refresh_issue.go && echo CLOSED_SURFACE_OK'` → exit 0, stdout `CLOSED_SURFACE_OK`; draft exit 1 at the file guard.
+- [ ] **AC11 — Scoped Go build, vet, gofmt and staticcheck are green. (R9)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue.go || exit 1; cd apps/core && go build ./... && go vet ./internal/authz/ && test -z "$(gofmt -l internal/authz/refresh_issue.go internal/authz/refresh_issue_test.go)" && go tool staticcheck -checks SA1019 ./internal/authz/ && echo SCOPED_GATES_OK'` → exit 0, stdout `SCOPED_GATES_OK`; draft exit 1 at the file guard. Gofmt is scoped to this ticket's own new Go files; a pre-existing diagnostic in untouched code is a follow-up, not this ticket's finding.
+- [ ] **AC12 — Hermetic coverage floor met for the touched internal package. (R9)** Pass bar: `bash -c 'test -f apps/core/internal/authz/refresh_issue.go || exit 1; cd apps/core && go test ./internal/authz/ -count=1 -skip "Live|Census" -coverprofile=tmp/tkt-418-cover.out >/dev/null && go tool cover -func=tmp/tkt-418-cover.out | tail -1 | awk "{print; exit (\$3+0 < 60)}"'` → exit 0 with a `total:` line of at least 60 percent; draft exit 1 at the file guard. The venue-dependent census/live tests are excluded by name; no venue is used.
+
+## Verification
+
+Commands run and their **actual** exits at draft (executed verbatim from the AC lines above, 2026-11-29, repo root unless a bar changes directory). Recorded per bar; a metadata-negative that is green is not relabeled RED.
+
+| AC | Draft exit | Observed stdout / reason |
+| -- | ---------- | ------------------------ |
+| AC1 | 1 | *(empty — `apps/core/internal/authz/refresh_issue.go` absent, first `test -f` fails)* |
+| AC2 | 1 | *(empty — `apps/core/internal/authz/refresh_issue_test.go` absent, first `test -f` fails)* |
+| AC3 | 1 | *(empty — new test file absent, first `test -f` fails)* |
+| AC4 | 1 | *(empty — the auth-controller spec exists, but `refresh_token` is absent from `apps/gateway/src/auth/auth.controller.ts`)* |
+| AC5 | 1 | *(empty — `bytes refresh_token = 7;` absent from `auth.proto`, first grep fails)* |
+| AC6 | 1 | *(empty — session route spec exists, but the new `refreshCredential` symbol is absent from `session/route.ts`)* |
+| AC7 | 1 | *(empty — the comment-stripped storage grep found no violation and the login spec ran, but the pinned `forwards_refresh_token_transiently` label is absent)* |
+| AC8 | 1 | *(empty — new test file absent, first `test -f` fails)* |
+| AC9 | 1 | *(empty — new Core file absent, first `test -f` fails; the binding-section digit-plus-time-unit awk was executed separately and exits 1 with no match)* |
+| AC10 | 1 | *(empty — new Core file absent, first `test -f` fails; the ADR/416 `git diff` guard was clean)* |
+| AC11 | 1 | *(empty — new Core file absent, first `test -f` fails)* |
+| AC12 | 1 | *(empty — new Core file absent, first `test -f` fails)* |
+
+No box is ticked and `Status` stays `draft`. A bare `bash -c 'true'`, a `--- FAIL` line, an absent file or a token merely mentioned in this ticket does not satisfy any bar.
+
+## Audit (QA result + close-out, binding on new tickets)
+
+| Date | Owner | Gate / commit | Result + refs |
+| ---- | ----- | ------------- | ------------- |
+| <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
+| <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
+| <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `node scripts/gate-doc-integrity.mjs --quiet`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten> |
+| <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Files touched (TKT-418)
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| docs/tickets/TKT-418-refresh-credential-leg.md | 2026-11-29 | <short SHA> |
+| docs/tickets/README.md (TKT-418 row) | 2026-11-29 | <short SHA> |
+| docs/sessions/2026-11-29.md (cut section) | 2026-11-29 | <short SHA> |
+| apps/core/internal/authz/refresh_issue.go (planned) | — | <short SHA> |
+| apps/core/internal/authz/refresh_issue_test.go (planned) | — | <short SHA> |
+| proto/csprng/auth/v1/auth.proto (planned, field 7 only) | — | <short SHA> |
+| apps/gateway/src/auth/backends.ts (planned) | — | <short SHA> |
+| apps/gateway/src/auth/auth.controller.ts (planned) | — | <short SHA> |
+| apps/gateway/src/auth/auth.controller.spec.ts (planned) | — | <short SHA> |
+| apps/web/src/lib/auth/api.ts (planned) | — | <short SHA> |
+| apps/web/src/app/auth/login/page.tsx (planned) | — | <short SHA> |
+| apps/web/src/app/auth/login/page.spec.tsx (planned) | — | <short SHA> |
+| apps/web/src/app/api/auth/session/route.ts (planned) | — | <short SHA> |
+| apps/web/src/app/api/auth/session/route.spec.ts (planned) | — | <short SHA> |
+
+## Risks / open questions
+
+- **Reproduction (user challenge, verified at cut).** Steps: (1) perform a normal OPAQUE login with "Remember me" checked; (2) read the Gateway `/api/v1/auth/login` JSON body; (3) inspect the value planted in the `csprng_refresh_token` cookie by `POST /api/auth/session`. **Expected:** a refresh-leg credential distinct from the access token, with its own `sid`/`jti`/family and a longer-lived configuration once ratified. **Actual:** the login response carries one token — `tokenBody` has no `refresh_token`; the BFF plants that same access JWT in `csprng_refresh_token` (`session/route.ts:193`); so "remember me" expires with the interim one-hour access TTL and a browser-session cookie, and there is no separate refresh leg at establishment. Reproduces at HEAD `909f4002aa7e9ea11b3f784a9fa26984a01a94bc` in the current tree; no live service was started to observe it.
+- **Numeric lifetime BLOCKED.** ADR-017 §3 access-JWT and §7 remembered-refresh values are OPEN; prerequisites TKT-239/TKT-243 and an architect-authored, reviewed, user-accepted lettered ADR-017 sibling are required before any numeric lifetime is configured. This ticket builds the structural leg with a config/fixture seam and must not claim "longer-lived" in code until ratification.
+- **Earlier closed-family gap 1 — row writes.** TKT-416e's grade-A review found the live login wrote zero `tenant.auth_sessions` rows; the fold landed the validated-tenant-mint write, but this ticket does not re-open that path.
+- **Earlier closed-family gap 2 — production wiring.** The same fold wired real Pg writer/family constructors from the loaded DSN into the server; this ticket consumes that wiring, adds no store write and no deployment manifest.
+- **Earlier closed-family gap 3 — refresh leg.** This ticket is that gap: the distinct credential, its wire carrier and its cookie plant. With no ratified TTL, the benefit is structural (a separable, rotatable credential with a fail-closed purpose) until values land.
+- **Closed-surface discipline.** No ADR byte, no 416a–416e byte, no schema/NATS/Valkey/cookie-attribute change; the additive proto field is the only wire change and it is backward-compatible.
+- **Draft posture.** Both pre-flight halves and implementation dispatch remain owed; this cut changes no status beyond `draft` and ticks no AC.
