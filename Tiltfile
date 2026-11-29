@@ -285,10 +285,10 @@ def runtime_images():
     # core (Go) — rebuild image on source change
     docker_build(
         'csprng/core',
-        context='.',
+        context='apps/core',
         dockerfile='infrastructure/dockerfiles/core.Dockerfile',
         target='development',
-        only=['apps/core', 'go.mod', 'go.sum'],
+        only=['.'],
     )
 
     # signal (Rust) — rebuild image on source change
