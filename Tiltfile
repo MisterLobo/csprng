@@ -264,8 +264,9 @@ k8s_resource(
 # drift between them.
 # =============================================================================
 
-def runtime_images():
+def runtime_images(staging=False):
     # gateway (NestJS) — live sync
+    lu = [] if staging else [sync('apps/gateway/src', '/app/src')]
     docker_build(
         'csprng/gateway',
         context='.',
@@ -277,9 +278,7 @@ def runtime_images():
             'apps/gateway/tsconfig.json',
             'apps/gateway/tsconfig.app.json',
         ],
-        live_update=[
-            sync('apps/gateway/src', '/app/src'),
-        ],
+        live_update=lu,
     )
 
     # core (Go) — rebuild image on source change
@@ -305,6 +304,7 @@ def runtime_images():
     )
 
     # ai (Python) — live sync
+    lu = [] if staging else [sync('apps/ai/src', '/app/src')]
     docker_build(
         'csprng/ai',
         context='.',
@@ -315,9 +315,7 @@ def runtime_images():
             'apps/ai/pyproject.toml',
             'apps/ai/uv.lock',
         ],
-        live_update=[
-            sync('apps/ai/src', '/app/src'),
-        ],
+        live_update=lu,
     )
 
     # ops (.NET) — rebuild image on source change
@@ -374,7 +372,7 @@ if mode == 'fullstack':
 if mode == 'staging':
     # The staging overlay (loaded above) already contains base + infra, so
     # only the runtime image builds and the app resources are added here.
-    runtime_images()
+    runtime_images(staging=True)
 
     # STAGING MODE RESOURCES
     k8s_resource(workload='gateway')
