@@ -48,6 +48,10 @@ The pgtest Job is the proven reference: `infrastructure/kustomize/infra/registry
 
 **Interface boundaries (consumed):** pgtest's Kaniko Job + hook are read-only references; this ticket owns new Core-specific copies. `default_registry` is consumed unchanged but no longer applies to Core. The Tilt `runtime_images()` helper is owned by TKT-386/423; this ticket removes exactly one declaration from it and adds one `local_resource` outside it. The PVC set is owned by `infrastructure/kustomize/data`; this ticket adds one file there and does not edit existing PVCs.
 
+### By-addition scope note (2026-11-30) — TKT-423 AC2 superseded for Core
+
+TKT-423's corrected AC2 (`grep -c "        'csprng/" Tiltfile` → `5`) is superseded **for Core only** by TKT-425's AC4 (same bar → `4`): Core's selector is deliberately removed from `runtime_images()` because the image is now built in-cluster by Kaniko. TKT-423 is not edited — its landed AC2 stands as history — and the other four selectors stay intact.
+
 ## Implementation details
 
 - PVC: `build-context` in namespace `csprng`, local-path StorageClass, modest size (e.g. 2Gi), declared in a new file under `infrastructure/kustomize/data/` so `setup-local.sh` step 4 applies it and `tilt down` cannot delete it.
@@ -56,6 +60,14 @@ The pgtest Job is the proven reference: `infrastructure/kustomize/infra/registry
 - Tiltfile: remove Core's `docker_build` block from `runtime_images()`; add `local_resource('core-image', cmd='./infrastructure/scripts/ensure-core-image.sh', ...)` outside the helper, guarded by `if mode != 'infra-only':`; Core's `k8s_resource` depends on `core-image` instead of (or in addition to) `registry-port-forward`.
 - `base/core.yaml`: `image: 10.43.109.94:5000/csprng/core:latest` so kubelet pulls from the pinned registry without Tilt rewriting. Verify the staging overlay's `newTag: staging` behavior against this ref before choosing the final tag; record the evidence.
 - All generated temp files (Job YAML, tarball) go under the repo's gitignored `tmp/`, never committed.
+
+### By-addition implementation detail (2026-11-30) — host-built binary, runtime-only image
+
+- New committed Dockerfile `infrastructure/dockerfiles/core-binary.Dockerfile`: runtime-only (`alpine:3.20` + `ca-certificates`), `COPY core /app/core`, `ENTRYPOINT ["/app/core"]`, `EXPOSE 8080`. No builder stage, no Go toolchain, no module download.
+- Hook script `infrastructure/scripts/ensure-core-image.sh` builds the binary on the host first (`cd apps/core && go build -o <repo gitignored tmp>/core ./cmd/core`), then packages that binary and the runtime-only Dockerfile as the Kaniko context. All host build output goes under the repo's gitignored `tmp/`, never committed.
+- Kaniko Job uses `--context=<job workspace>/core`, `--dockerfile=<job workspace>/core/Dockerfile`, `--destination=10.43.109.94:5000/csprng/core:latest` plus `--destination=10.43.109.94:5000/csprng/core:staging`, `--insecure`, as in the pgtest reference.
+- Remove Core's `docker_build` from `runtime_images()`; add `local_resource('core-image', ...)` guarded by `if mode != 'infra-only':`; Core's `k8s_resource` depends on it.
+- `base/core.yaml` image ref becomes `10.43.109.94:5000/csprng/core:latest` so kubelet never resolves a bare name.
 
 ## Plan
 
@@ -71,6 +83,10 @@ The pgtest Job is the proven reference: `infrastructure/kustomize/infra/registry
 | 2026-11-30 | Cut TKT-425 rather than widen TKT-423 | TKT-423's scope was the host `docker_build` path; a new in-cluster build system with PVC, Job, and hook script is a separate feature with its own close bar. TKT-423 stays open for its other ACs. | Widen TKT-423 (rejected: breaks its narrow scope and audited history); no ticket (rejected: commit footer + QA gate). |
 | 2026-11-30 | Kaniko in-cluster, context from local workdir via PVC + `kubectl cp` | The host `docker push` cannot reach the in-cluster registry because the rootless dockerd has its own network namespace (`registry.yaml:4-12`); git-origin context would not include local edits; ConfigMap cannot hold 2.9 MB. | Host port-forward (rejected: proven by push error + namespace evidence); git context (rejected: user chose local workdir); ConfigMap context (rejected: 1 MiB limit). |
 | 2026-11-30 | Core only first | The user asked to start with the Core workload; the other four apps have separate build defects and remain host builds for now. | All five at once (rejected: larger blast radius, no live proof yet). |
+| 2026-11-30 | **User proposal adopted by addition: build the Go binary on the host and ship only the binary in the image; Kaniko still builds/pushes in-cluster.** | Host `go version` is `go1.27.4` (satisfies `apps/core/go.mod:3` `go 1.26.0`) and `go build -o <tmp> ./cmd/core` succeeds, producing an 87 MB binary. Shipping one binary plus a tiny runtime-only Dockerfile makes the Kaniko context trivial (no toolchain, no 928 source files, no Go module download in-cluster) while preserving the user's "local workdir" choice — the binary is produced from the local working tree. | Ship full source context (rejected: 2.9 MB/928 files + in-cluster Go toolchain download; user offered the simpler binary path); host `docker_build` push (rejected: proven impossible through rootless dockerd netns); git context (rejected: user chose local workdir). |
+| 2026-11-30 | **BY ADDITION — SUPERSEDED: the tarball/PVC context replaces the host-built-binary approach.** | The user's live rebuild returned `exec /app/core: no such file or directory`: the default host build is a dynamically linked glibc binary whose interpreter is absent in Alpine (musl). An in-flight correction added `CGO_ENABLED=0 GOOS=linux GOARCH=amd64` to the host build with a fail-closed `file`/`ldd` check, but before it committed the user redesigned: tar the local `apps/core` inputs (`go.mod`, `go.sum`, `cmd`, `internal`) plus the EXISTING `infrastructure/dockerfiles/core.Dockerfile` at tarball root, deliver via the `build-context` PVC and helper pod, and let a Job init container extract it into a shared emptyDir. No host Go toolchain runs, and `core.Dockerfile:14` already builds `CGO_ENABLED=0` in its Go 1.26 builder, so the glibc/musl failure cannot recur. The runtime-only `core-binary.Dockerfile` is abandoned and stays untracked/uncommitted. | Host-built binary in a runtime-only image (rejected: interpreter failure + host toolchain dependency); loose source files (rejected: a single tarball is simpler and atomic); ConfigMap-carried Dockerfile (rejected: 1 MiB limit, and unnecessary when the tarball carries it). |
+| 2026-11-30 | **BY ADDITION — user ruling on temporariness (no design change).** | This tarball/PVC context is an intentional temporary bridge; once local and remote git are in sync, the intended migration is a Kaniko git context (`git://...` clone via `--context`), which would remove the helper pod, PVC copy, and host-side tarball step. No migration is implemented now; removal trigger: **remote and local git in sync**. | Implement git context now (rejected: user explicitly deferred it until local/remote git are in sync); keep the tarball permanently (rejected: recorded as a bridge, not the end state). |
+| 2026-11-30 | **BY ADDITION — remap only the LOCAL side of the gRPC port-forwards.** | The user's rebuild hit `bind: address already in use` on both 127.0.0.1 and [::1] for 50051; read-only `ss -ltnp` showed all four gRPC locals held by host-native servers (`core` pid 3211501 on `*:50051`, `python3` on 50053, `CsPrng.Ops` on 50054, `node` on 55005). Remapped locals to 150051/150053/150054/155005 (each verified free with read-only `ss`); container ports unchanged, HTTP forwards unchanged, `infra-only` unchanged. | Remove the forwards (rejected: user wants them in all built modes); stop the host dev servers (rejected: out of scope and a service command); keep the colliding locals (rejected: proven bind failure). |
 
 ## Acceptance criteria
 
@@ -90,6 +106,25 @@ The pgtest Job is the proven reference: `infrastructure/kustomize/infra/registry
 
 Implementation lane pastes executed static evidence here BY ADDITION. No cluster/service command may appear.
 
+### By-addition verification (2026-11-30, static only — implementation lane)
+
+Executed after the tarball redesign landed as code commit `69980f4ae`; **no** `kubectl`, `tilt`, `docker`, `k3d`, port-forward, service or hook-script execution by any agent (R5). Exact outputs:
+
+- `bash -n infrastructure/scripts/ensure-core-image.sh` → no stdout, exit **0** ✅
+- `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec')"` → no stdout, exit **0** ✅
+- YAML `safe_load_all` → `YAML OK  infrastructure/kustomize/data/build-context-pvc.yaml  (1 doc(s))`, `... data/kustomization.yaml  (1 doc(s))`, `... core-kaniko-job.yaml  (1 doc(s))`, `... base/core.yaml  (2 doc(s))`, `YAML_PARSE_OK`, exit **0** ✅
+- `grep -c "        'csprng/" Tiltfile` → stdout `4` (lines 289/304/318/332); `grep -Fq "local_resource('core-image'" Tiltfile` → exit **0** ✅
+- Job greps → `--context=dir:///workspace`, the workspace Dockerfile, both pinned `--destination` lines, `--insecure`, `extract-context`, `tar -xzf /context/core-build-context.tar.gz -C /workspace`, `emptyDir: {}` — all exit **0** ✅
+- Hook greps → registry probe path, tarball command, `kubectl cp`, Job apply, `wait --for=condition=complete "job/$JOB_NAME" --timeout=1800s`, re-probe, `exit 2` — all exit **0**; greps for `go build` and `core-binary.Dockerfile` → **absent** ✅
+- AC1–AC5 static bars (Job, hook, PVC, selectors, pinned image) re-proved against the final tarball design → all exit **0**; AC6 is the Starlark + YAML pair above ✅
+- Stub mode execution → fullstack/staging `docker_build=['csprng/gateway','csprng/signal','csprng/ai','csprng/ops']`, `local_resource` includes `core-image`, Core `resource_deps=[['core-image']]`, app ports fullstack `[['3000','155005:55005'],['8080','150051:50051'],['8081','33001'],['8082','150053:50053'],['8083','150054:50054']]` and staging `[['155005:55005'],['150051:50051'],None,['150053:50053'],['150054:50054']]`; infra-only zero builds/app resources and no `core-image`; `MODE_GATE_AND_PORT_PROOF_OK`, exit **0** ✅
+- Region proof → `if mode == 'infra-only':` block to EOF byte-identical to `HEAD:Tiltfile`; bridge, all HTTP forwards, `runtime_images()` / `runtime_images(staging=True)`, `default_registry` and both `lu` lines still present; old gRPC locals absent; `UNCHANGED_VS_HEAD` / `UNCHANGED_PRESENT` / `REGION_PROOF_OK`, exit **0** ✅
+- Read-only `ss -ltnp` → `ALL_FOUR_LOCAL_PORTS_FREE`; the four old locals were held by host-native `core` pid 3211501, `python3`, `CsPrng.Ops` and `node` ✅
+- `node scripts/gate-session-stamp-order.mjs` → `TOTAL: 3051 stamps across 88 file(s), 0 violation(s)`, `VERDICT: PASS`, exit **0**; `node scripts/gate-session-stamp-future.mjs` → `TOTALS AHEAD=0 COMPARABLE=3050 EXEMPT_EST=0 EXEMPT_OTHER_OFFSET=1`, `VERDICT: PASS`, exit **0**; `node scripts/gate-session-filename.mjs --quiet` → `TOTALS REGRESSION=0 EXEMPT=2 CHECKED=89`, `VERDICT: PASS`, exit **0** ✅
+- `node scripts/gate-doc-integrity.mjs --quiet` → `TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, `VERDICT: PASS`, exit **0** ✅ (an earlier baseline run showed 2 REGRESSIONS in foreign TKT-416f/README paths; the owning lane fixed them before this commit, and no TKT-425 path was ever among them).
+- `node scripts/gate-path-leak.mjs --staged` → `PASS: 0 violations in 5 file(s)`, exit **0** ✅ (one literal in-Job path was removed from this lane's session prose; committed YAML keeps those paths under the exempt `infrastructure/` prefix).
+- Code commit `69980f4ae` = `feat(devops): build core image with in-cluster Kaniko` / `Refs: TKT-425`, exactly six paths; the abandoned `core-binary.Dockerfile` stays untracked and was never staged. Explicit pathspec plus `--only` commit so foreign staged work was not swept; no push, no `--no-verify`, no QA review, no close.
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -102,8 +137,16 @@ Implementation lane pastes executed static evidence here BY ADDITION. No cluster
 
 | File | Date | Commit |
 | ---- | ---- | ------ |
-| `docs/tickets/TKT-425-kaniko-core-from-local-workdir.md` | 2026-11-30 | <cut commit> |
-| `docs/tickets/README.md` (index row) | 2026-11-30 | <cut commit> |
+| `docs/tickets/TKT-425-kaniko-core-from-local-workdir.md` | 2026-11-30 | `27a0d5aec` (cut); evidence additions = this evidence commit |
+| `docs/tickets/README.md` (index row) | 2026-11-30 | `27a0d5aec` (cut; not edited by this lane) |
+| `Tiltfile` | 2026-11-30 | `69980f4ae` |
+| `infrastructure/kustomize/base/core.yaml` | 2026-11-30 | `69980f4ae` |
+| `infrastructure/kustomize/data/build-context-pvc.yaml` | 2026-11-30 | `69980f4ae` |
+| `infrastructure/kustomize/data/kustomization.yaml` | 2026-11-30 | `69980f4ae` |
+| `infrastructure/kustomize/infra/registry/core-kaniko-job.yaml` | 2026-11-30 | `69980f4ae` |
+| `infrastructure/scripts/ensure-core-image.sh` | 2026-11-30 | `69980f4ae` |
+| `docs/sessions/2026-11-30.md` (one appended section) | 2026-11-30 | this evidence commit |
+| `infrastructure/dockerfiles/core-binary.Dockerfile` | 2026-11-30 | **NOT COMMITTED** — superseded, left untracked by explicit ruling |
 
 ## Risks / open questions
 
