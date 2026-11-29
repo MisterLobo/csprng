@@ -1,0 +1,143 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
+# Ticket: Live two-peer proof run — findings and blockers (2026-11-29)
+
+- **Type:** research
+- **Priority:** P1
+- **Tags:** dx, backend, frontend
+- **Status:** draft
+- **Responsible agent:** backend-lead
+- **Agents (lifecycle):** supervisor (author/cutter, live-run conductor); backend-lead (read-only discovery investigation); (QA pending); (closer pending)
+- **Created:** 2026-11-29
+- **Linked sessions:** `docs/sessions/2026-11-29.md`
+
+## Goal
+
+One ticket that records every defect, blocker, and disproved hypothesis found during the 2026-11-29 live two-peer video proof run, with row-level and HTTP/code evidence that another engineer can re-run without repeating the venue session. No fix is dispatched from this ticket until the user rules on each finding; the three active call tickets (`TKT-207ao`, `TKT-207an`, `TKT-207ap`) stay open and unverified.
+
+## Requirements
+
+- **R1 — Evidence standard.** Every finding must carry re-runnable evidence: an explicit-column SQL probe with its actual output, an HTTP method/URL with status and body, a `file:line` code pin, or verbatim console text. Expected and actual must both be stated. Supersedes: none.
+- **R2 — Causality discipline.** A finding may be called causal only where code or row evidence proves the path. A hypothesis that is disproved must be recorded as disproved with the disproving evidence, not silently dropped. Supersedes: none.
+- **R3 — Row-verification standard.** Row claims must name the tenant, schema, table, exact row ID, and the values actually read. "Absent" means the probe was run and returned zero rows; it never means "not queried". Supersedes: none.
+- **R4 — Report-only.** This ticket authorizes no code change, service start, DB write, or ticket close. Each finding is a triage input for an owner lane chosen by the user. Supersedes: none.
+
+## Background / context
+
+The user asked to prove, in the live venue, that Alice and Bob see each other's real camera feed after the fixes landed under `TKT-207ao` (Signal consumer retention + RTC announced address), `TKT-207an` (camera/mic toggle echo + shared-track re-enable), and `TKT-207ap` (rejoin/membership/carrier/render). The run was conducted in Chromium with fake-media flags (`--use-fake-device-for-media-stream`, `--use-fake-ui-for-media-stream`, `--autoplay-policy=no-user-gesture-required`); fake camera and mic were confirmed live in the device preview. The run never reached a two-peer connected call.
+
+Investigation HEAD: `96d4d7cd9e841b51d1c320ae158ef4402fab62ea`. Live tenant: `adc32ffc-236a-4265-a403-32f1fbc3e3b5` → public row `slug=ggwp`, `schema_name=tenant_ggwp`. Durable DB reached read-only at `localhost:5432/csprng` (tilt port-forward already listening); no service was started, no DB row was written.
+
+## Scope
+
+- In scope:
+  - The findings, their evidence, the disproved hypotheses, and the row-verification record from the 2026-11-29 live run.
+  - Triage pointers naming the owning lane for each finding.
+  - The Chromium fake-media MCP config that made device preview possible.
+- Out of scope / non-goals:
+  - Any code fix, schema change, migration, or DB write.
+  - Starting or restarting gateway/core/signal/AI/NATS or the Postgres port-forward.
+  - Closing or ticking ACs on `TKT-207ao`, `TKT-207an`, `TKT-207ap`, or any other ticket.
+  - Declaring the two-peer video behavior verified — only the user can do that.
+
+Interface boundaries consumed by this report (no implementation here):
+
+- Availability audit timestamps: owned by the database/backend lane; this ticket only records the values read and the fact that no discovery query reads them.
+- Discovery Stage 4/5 composition: owned by the search/backend lane; this ticket pins the observed counts and the code path, without prescribing a fix.
+- Provider-join session POST: owned by the frontend/auth lane (`TKT-416c` contract); this ticket records the observed 400 and the skipped call.
+- Booking read for room join: owned by the booking/backend lane; this ticket records the observed 401/502 only.
+- Next.js dynamic `params` handling: owned by the frontend/Next.js lane; this ticket records the verbatim console warning.
+
+## Reproduction (findings report — both halves recorded)
+
+**Steps to reproduce (discovery blocker)**
+
+1. Sign in as consumer `alice.live.1795933153604@example.com` (password `LiveProof!2026`) on `http://localhost:3000/`.
+2. Enter `consultation today 14:00` in "Describe your needs..." and submit.
+3. Observe the result area and `POST /api/discovery/ranked`.
+
+**Expected:** the freshly self-joined active provider `Live Provider` appears as a selectable card.
+**Actual:** "No providers are available right now"; `POST /api/discovery/ranked` → `200 {"providers":[]}`; `GET /api/discovery/providers` → `200 {"providers":[]}`.
+**Reproduces on:** `96d4d7cd9`, live venue 2026-11-29, tenant `ggwp`.
+
+**Steps to reproduce (direct-room workaround)**
+
+1. In two Chromium isolated contexts (`alice-live`, `bob-live`), navigate both to `http://localhost:3000/conference/live-proof-room`.
+2. Click **Join** on the device-preview page in each.
+3. Observe the call screen and `GET /api/booking/bookings/q4-planning`.
+
+**Expected:** both peers enter the room and each sees the other's real (fake-device) camera stream.
+**Actual:** both show "Couldn't join the call. Check your connection and try again."; the booking GET returns `502` with cookie, `401 {"code":"unauthenticated",...}` without cookie; console also warns about direct `params.roomId` access.
+**Reproduces on:** same HEAD/venue.
+
+**The fix:** none in this ticket (R4). Triage pointers are in Implementation details.
+
+## Implementation details
+
+- Evidence artifacts kept in this ticket, not in code: SQL probe outputs, HTTP statuses/bodies, console strings, and `file:line` pins listed under Acceptance criteria.
+- Row-verification target: tenant `ggwp` / schema `tenant_ggwp`; provider id `04e6bf74-a9d4-499f-a452-8c4bdd10da6f`; availability block id `c1664cbe-6096-4b45-a6a6-389c9fa3c996`.
+- DB access used: `DATABASE_URL` from `apps/core/.env`, stripped of psql-rejected query params, with `sslmode=disable` for the local tilt forward. No secret value is reproduced here.
+- MCP config: `opencode.json` gains three `--chrome-arg=` flags for the `chrome-devtools` server so fake camera/mic and autoplay work in Chromium.
+
+## Prerequisites
+
+- Live venue (already running, not provisioned by this ticket): web `:3000`, gateway `:3001`, core gRPC `:50051`, AI `:8082`/`:50053`, NATS `:4222`, Postgres durable cluster forwarded at `localhost:5432` (tilt pid 66669).
+- STOP LINE: if a venue path is unreachable, record the exact missing host/port/response and stop; never start a service, never retarget the RLS scratch venue (`localhost:15432`, disposable) as a substitute for the durable venue.
+
+## Plan
+
+1. Record all findings, evidence, and disproved hypotheses in this ticket (done at cut time).
+2. User triage: for each finding, name the owning lane and either open a scoped child ticket or fold the finding into an existing owner ticket. No lane starts from this ticket alone (R4).
+3. QA gate (owner: testing + QA agents + team lead): each owner lane runs its own scoped suite with coverage, `go vet`/lint as applicable, and a team-lead code review at the `A` floor; verdicts are filed in that lane's ticket, not here.
+4. Lead close-out (owner: team lead): once every owner lane has landed and the user has verified live behavior, record the close verdict and commit SHAs in `## Audit` and flip `Status`.
+
+## Decision log (reasoning required)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-29 | Cut one report ticket (`TKT-418`) instead of one ticket per finding | The user explicitly asked for "a ticket" reporting "the issues found during the run"; scattering would lose the shared evidence and the run narrative | Per-issue tickets — rejected as contrary to the direct instruction and duplicative of active call tickets |
+| 2026-11-29 | Set `Status: draft` and `R4` report-only | No fix was authorized; a draft keeps the findings triageable without dispatching an implementation lane or triggering draft pre-flight | `open/in-progress` — rejected because it would imply a lane was dispatched against evidence the user has not ruled on |
+| 2026-11-29 | Record the availability `0001-01-01` timestamps as a real data defect but **not** as the discovery cause | The row genuinely carries Go zero timestamps (schema is `NOT NULL DEFAULT now()` but the insert path sends the zero value); however no discovery/slot query reads those columns (`bun_store.go:101-106`, `slots.go:15-155`), so it cannot exclude a provider | "NULL timestamps break discovery" — rejected: `NOT NULL` makes literal NULL impossible, and no predicate reads them |
+| 2026-11-29 | Disprove the "same-UTC-date window yields zero slots" claim | `schedule.ParseTimeWindow` uses `time.Parse(RFC3339)` which preserves the `+08:00` offset; `calendarDateUTC` (`availability/validation.go:371`) takes the date in the value's own zone, so start→`2026-11-29`, end→`2026-11-30`, and the `!endDay.After(startDay)` guard at `slots.go:33-36` does not fire | Subagent's UTC-collapse hypothesis — rejected by the actual parse path and the captured request body |
+| 2026-11-29 | Correct the "live provider has no graph vertex" reading | The first Cypher probe matched AGE's internal `v.id`, not the `provider_id` property; a corrected probe returns exactly one vertex for the live provider. Its edge count is zero | "No graph node" — rejected as a query mistake, not a data defect; recorded the zero-edge observation instead |
+| 2026-11-29 | Use a direct conference room as the discovery workaround | Both `/conference/[roomId]` and `/session/[roomId]` mint join tickets from the durable cookie, so discovery need not be involved | Re-running discovery — already proven empty three times; modifying the DB to force a result — forbidden by R4 and venue discipline |
+
+## Acceptance criteria
+
+- [ ] **AC1 — availability row carries Go zero timestamps (R1, R3).** Pass bar: `PGCONNECT_TIMEOUT=5 psql "$URL" -X -Atc "select id,created_at,updated_at from tenant_ggwp.availability_blocks where id::text='c1664cbe-6096-4b45-a6a6-389c9fa3c996';"` → one row whose `created_at` and `updated_at` are both `0001-01-01 00:00:00+00`. Observed 2026-11-29.
+- [ ] **AC2 — row-level data otherwise correct (R3).** Pass bar: provider `04e6bf74-...` in `tenant_ggwp.providers` reads `status=active`, `service_types=["consultation"]`, `timezone=Asia/Manila`, `session_price_minor=0`; block reads `day_of_week=6`, `06:00:00–08:00:00`, `Europe/London`, `buffer_minutes=0`, `is_active=t`. Observed 2026-11-29.
+- [ ] **AC3 — activation outbox processed (R3).** Pass bar: `select * from tenant_ggwp.provider_activation_outbox where provider_id::text='04e6bf74-...';` → one row, `event_type=provider.activated`, `processed=t`, `attempts=0`, `processed_at` set, `dead_letter=f`. Observed 2026-11-29.
+- [ ] **AC4 — embedding present and usable (R3).** Pass bar: `select model_version,model_dimension,is_stale,vector_dims(embedding) from tenant_ggwp.provider_embeddings where provider_id::text='04e6bf74-...';` → `bge-base-en-v1.5@fastembed/Qdrant/bge-base-en-v1.5-onnx-Q`, `768`, `f`, `768`. Observed 2026-11-29.
+- [ ] **AC5 — graph vertex present, no edges (R1, R3).** Pass bar: AGE Cypher `MATCH (v) WHERE v.provider_id='04e6bf74-...' RETURN v` → exactly 1; `MATCH (a)-[e]->(b) WHERE a.provider_id='...' OR b.provider_id='...' RETURN e` → 0, while the graph has 144 edges total. Observed 2026-11-29.
+- [ ] **AC6 — search pipeline reports 10→0 (R1).** Pass bar: `select candidate_count_in,candidate_count_out,fallback_used,graph_fallback,index_stale from tenant_ggwp.search_audit_log order by created_at desc limit 3;` → three rows `10,0,f,f,f`. Observed 2026-11-29.
+- [ ] **AC7 — only 5 of 17 providers have active blocks (R1, R3).** Pass bar: `select (select count(*) from tenant_ggwp.providers), (select count(distinct provider_id) from tenant_ggwp.availability_blocks where is_active), (select count(*) from tenant_ggwp.provider_embeddings);` → `17,5,15`. Observed 2026-11-29.
+- [ ] **AC8 — ranked request window parses without collapsing (R2).** Pass bar: `apps/core/internal/server/engine.go` `ParseTimeWindow` uses `time.Parse(time.RFC3339,...)` and `apps/core/internal/availability/validation.go:371` `calendarDateUTC` uses the value's own date; the captured request body carries `"start":"2026-11-29T14:32:00+08:00","end":"2026-11-30T00:00:00+08:00"`, so the `slots.go:33-36` guard does not fire. Observed 2026-11-29.
+- [ ] **AC9 — wizard session POST contract mismatch (R1).** Pass bar: `apps/web/src/app/provider/join/provider-join-wizard-component.tsx:60-72` sends `{token,maxAge}`; `apps/web/src/app/api/auth/session/route.ts:129-163` accepts only `{token,remember?,refresh_token?}` and rejects unknown fields → observed `400 invalid_request`; `acceptInvite` at the wizard's `:469-473` is consequently skipped. Observed 2026-11-29.
+- [ ] **AC10 — fallback discovery endpoint is a stub (R1).** Pass bar: `apps/gateway/src/discovery/discovery.controller.ts:111-125` returns `{providers:[]}` unconditionally; live `GET /api/discovery/providers` → `200 {"providers":[]}`. Observed 2026-11-29.
+- [ ] **AC11 — booking read fails in the live venue (R1).** Pass bar: `curl -sS -o /dev/null -w '%{http_code}' http://localhost:3000/api/booking/bookings/q4-planning` → `401` without cookie; browser request with cookie → `502`. Observed 2026-11-29.
+- [ ] **AC12 — Next.js dynamic params warning (R1).** Pass bar: console on both conference tabs contains verbatim `A param property was accessed directly with \`params.roomId\`. \`params\` is a Promise and must be unwrapped with \`React.use()\`...`. Observed 2026-11-29.
+- [ ] **AC13 — report-only posture (R4).** Pass bar: this ticket's `Status` is `draft`, no child ticket was dispatched, and no production file is committed under its `Refs:` footer.
+
+## Risks / follow-ups
+
+- The eliminating pipeline stage (Stage 5 availability vs a later stage) is not pinned by a live per-stage survivor log; `buildSearchResponse` sets `candidates_out` from `len(result.Ranking.Ranked)` (`pipeline_wiring.go:517`), and Stage 7 `ranking.Rank` appends every survivor, which points to Stage 5 — but a live stage-count log does not exist. Recommend adding one in the search owner lane.
+- The live provider is one of only 5 providers with active blocks and 15 embeddings; a top-10 ANN result can contain none of those 5. Whether that is intended behavior or a ranking defect needs the search owner's ruling.
+- No ticket may close until the user confirms the two-peer live behavior; `TKT-207ao`, `TKT-207an`, and `TKT-207ap` remain open regardless of the code-level ACs already green.
+
+## Verification
+
+Commands run while filing this report (all read-only, 2026-11-29):
+
+```
+node scripts/gate-doc-integrity.mjs
+  → VERDICT: PASS; TOTALS REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1
+node scripts/gate-session-stamp-order.mjs → exit 0
+node scripts/gate-session-stamp-future.mjs → exit 0
+git diff -- docs/sessions/2026-11-29.md → 12 added, 0 removed (clean append; no existing content rewritten)
+```
+
+The AC probes above are re-run instructions, not claimed passes: this is a `draft` report ticket (R4) and no owner lane has been dispatched to tick them.
+
+## Audit
+
+Report-only ticket — no code change delivered, no QA-stage code review filed, no grade issued (R4). Owner lanes will file their own `## Audit` rows when they land fixes.
