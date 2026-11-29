@@ -1,0 +1,98 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:37:04Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (pre-login, reqid=52)",
+    "payload_or_excerpt": "401; response body {\"code\":\"unauthenticated\",\"message\":\"Session expired or invalid. Please sign in again.\"} — generic denial, NOT the expiry discriminator.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=52; response header date Sun, 29 Nov 2026 12:37:04 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:05Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (stale S1 credential attempt, reqid=28)",
+    "payload_or_excerpt": "200 at transport; client rejected the final OPAQUE step — UI rendered 'Authentication failed. Please check your credentials and try again.'; console msgid=4 'client.finishLogin result: undefined'.",
+    "source": "chrome-devtools-nomedia list_network_requests/get_network_request reqid=28; console.json msgid 4"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:40Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (fresh test account, step 1, reqid=55)",
+    "payload_or_excerpt": "200; OPAQUE registration request accepted for the fresh test/dev account.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=55"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:40Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (fresh test account, step 2, reqid=56)",
+    "payload_or_excerpt": "200; OPAQUE record stored; browser redirected to /auth/login.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=56"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:47Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (fresh test account, step 1, reqid=67)",
+    "payload_or_excerpt": "200; OPAQUE login step 1.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=67"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:47Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (fresh test account, step 2, reqid=68)",
+    "payload_or_excerpt": "200; Gateway issued the Core access JWT for sub 5370d4a7-2b37-5b9e-af21-4265e463916b.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=68"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:37:47Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/auth/session (remember-me sign-in, reqid=69)",
+    "payload_or_excerpt": "200; request body {\"token\":\"<Core JWT omitted>\",\"remember\":true,\"refresh_token\":\"<refresh JWT omitted>\"}; response body {\"stored\":true}. Set-Cookie response headers: csprng_auth_token=<JWT omitted>; Path=/; HttpOnly; SameSite=lax AND csprng_refresh_token=<JWT omitted>; Path=/api/auth; HttpOnly; SameSite=lax — refresh cookie present and HttpOnly because remember=true. JWT iat and exp were observed in the cookie value and are separated by the ratified dev override; no shorter dev override was observed in the running venue. No duration figure is recorded in captures.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=69; response header date Sun, 29 Nov 2026 12:37:47 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T12:37:47Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/validate (dashboard JWT validation, reqid=85, reqid=86)",
+    "payload_or_excerpt": "200; Gateway validated the access JWT and returned subject 5370d4a7-2b37-5b9e-af21-4265e463916b with role c.consumer.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=85,86; after.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:37:47Z",
+    "endpoint_or_event": "GET http://localhost:3000/dashboard (authenticated landing, reqid=75)",
+    "payload_or_excerpt": "200; rendered 'Protected Route Active' and the authenticated subject — signed-in marker present.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=75; after.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:38:17Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (post-reload protected rehydration, reqid=115)",
+    "payload_or_excerpt": "200; response body {\"authenticated\":true,\"subject\":\"5370d4a7-2b37-5b9e-af21-4265e463916b\",\"roles\":[\"c.consumer\"]}. The access JWT was NOT expired at this boundary: no expiry-discriminator 401 was returned and no single-flight token-refresh POST followed. This is the decisive observation of this run — the genuine expiry trigger did not occur.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=115; response header date Sun, 29 Nov 2026 12:38:17 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:38:17Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (post-reload second rehydration, reqid=116)",
+    "payload_or_excerpt": "200; response body {\"authenticated\":true,\"subject\":\"5370d4a7-2b37-5b9e-af21-4265e463916b\",\"roles\":[\"c.consumer\"]}. Still authenticated; no expiry-discriminator 401 and no token-refresh POST observed after the real reload.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=116; response header date Sun, 29 Nov 2026 12:38:17 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T12:38:17Z",
+    "endpoint_or_event": "ABSENCE OBSERVATION — decisive window (real dashboard reload)",
+    "payload_or_excerpt": "The network list for the reload contained exactly two session GETs, both 200 authenticated. No 401 carrying the expiry discriminator was observed, and no token-refresh POST was observed anywhere in the run. Nothing in this transcript is synthesized: only exchanges that actually occurred are listed. Because the running venue's access JWT had not reached server-side expiry, the expiry->refresh->rehydration sequence could not be produced within this run.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=115,116 (resourceTypes xhr/fetch)"
+  }
+]

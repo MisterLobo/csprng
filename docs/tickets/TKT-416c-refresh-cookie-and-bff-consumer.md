@@ -281,3 +281,11 @@ TKT-419 one-shot run (2026-11-29); artifact root `screenshots/evidence/TKT-419/`
 | `s3a-stripe` | `screenshots/evidence/TKT-419/s3a-stripe/` — `notes.md`, `recording.webm`, `network.json`, `payment-context-404.response.network-response` | Context only: S3a BLOCKED at `/payment/context` 404. |
 | `s3b-simulate-payment` | `screenshots/evidence/TKT-419/s3b-simulate-payment/` — `notes.md`, `network.json`, `recording.webm`, `simulate.response.network-response` | Context only: simulated payment; no cookie or refresh claim. |
 | `s4-join-leave-rejoin` | `screenshots/evidence/TKT-419/s4-join-leave-rejoin/` — `notes.md`, `network.json`, `recording.webm`, `consumer-join-ticket.request.network-request`, `provider-join-ticket.request.network-request` | Context only: join tickets minted from the established session; no refresh-route claim. |
+
+## Evidence index (TKT-416g remember-me run delivery — by addition)
+
+By addition at run delivery (2026-11-29): a pointer to the TKT-416g continuity proof, whose cookie and BFF-consumer observations back this ticket's AC1–AC7. This section adds an index only — no Status, AC box, Audit row or composed-evidence byte is changed here; the table above and all earlier bytes stay byte-identical.
+
+| Stage | Artifacts | What this ticket gains |
+| ----- | --------- | ---------------------- |
+| `s5-remember-me-continuity` | `screenshots/evidence/TKT-416g/s5-remember-me-continuity/` — `notes.md`, `network.json`, `console.json`, `messages.txt`, `before.png`, `after.png`, `before.snapshot.txt`, `after.snapshot.txt`, `recording.webm`; root `screenshots/evidence/TKT-416g/manifest.json` | Observed (reqid=69): `POST /api/auth/session` with `remember:true` planted `csprng_auth_token` (Path=/, HttpOnly, SameSite=lax) and `csprng_refresh_token` (Path=/api/auth, HttpOnly, SameSite=lax) — refresh cookie present and HttpOnly. Post-reload `GET /api/auth/session` (reqids 115/116) returned 200 authenticated. Delivered verdict is FAIL: no genuine expiry/discriminator/refresh exchange occurred in this run, so no AC is ticked from it. |

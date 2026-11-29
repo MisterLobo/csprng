@@ -1,0 +1,29 @@
+VERBATIM UI MESSAGES — TKT-416g / s5-remember-me-continuity
+Copied byte-for-byte from the rendered DOM text and accessibility snapshot.
+Each line below is an observed string, not a paraphrase.
+
+[login page, stale TKT-419 s1 test credential attempt — reqid 28 / console msgid 4]
+Authentication failed.
+ Please check your credentials and try again.
+
+[dashboard after sign-in with Remember me checked — reqid 75, snapshot 87_0..88_41]
+Protected workspace — authenticated via OPAQUE PAKE
+
+Protected Route Active
+JWT validated via Gateway `/api/v1/auth/validate`. Signed in as 5370d4a7-2b37-5b9e-af21-4265e463916b.
+
+Username
+5370d4a7-2b37-5b9e-af21-4265e463916b
+
+Roles
+c.consumer
+
+Auth Source
+WASM OPAQUE → Gateway proxy → Core JWT
+
+[dashboard after real reload — snapshot 88_0..88_41]
+Protected Route Active
+JWT validated via Gateway `/api/v1/auth/validate`. Signed in as 5370d4a7-2b37-5b9e-af21-4265e463916b.
+
+[no expiry banner was observed in this run: the access JWT had not reached its
+server-side expiry, so no expiry/discriminator message was rendered]

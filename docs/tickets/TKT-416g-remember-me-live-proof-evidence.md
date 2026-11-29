@@ -135,6 +135,9 @@ These bars strengthen AC8 and AC1/AC12 without rewriting any original AC byte; t
 | Stage | Artifacts | ACs supported |
 | ----- | --------- | ------------- |
 | s5-remember-me-continuity | `screenshots/evidence/TKT-416g/s5-remember-me-continuity/before.png`, `after.png`, `before.snapshot.txt`, `after.snapshot.txt`, `network.json`, `console.json`, `messages.txt`, `notes.md`, `recording.webm`; root `screenshots/evidence/TKT-416g/manifest.json` | AC1–AC12 |
+| s5-remember-me-continuity | `screenshots/evidence/TKT-416g/s5-remember-me-continuity/` (all nine stage artifacts) + root `screenshots/evidence/TKT-416g/manifest.json` | AC1–AC14 |
+
+By addition (run delivery, 2026-11-29): the second row above is the run-delivery index; the first row is retained byte-identically as landed history. The delivered verdict is `FAIL` — the genuine access-token expiry could not be produced in this run (no shorter dev override pinned in the running venue; no wait or config change made), so AC3/AC4/AC6 are honestly RED and no AC box is ticked. Artifacts, hashes, verbatim transcript and the port/media probes are under the named stage path; `manifest.json` is generated from raw bytes.
 
 ## Verification
 

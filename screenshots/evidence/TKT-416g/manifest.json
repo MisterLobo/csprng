@@ -1,0 +1,56 @@
+[
+  {
+    "path": "s5-remember-me-continuity/before.png",
+    "sha256": "f8dbb7a97810b640b724a75b428d561f318d5dcf588eac45f904545e4a864e32",
+    "bytes": 396382,
+    "size": 396382
+  },
+  {
+    "path": "s5-remember-me-continuity/after.png",
+    "sha256": "883144b2cc8cf12072458fe153e3ab286d5dc4611828a3b3d1b795be4a146836",
+    "bytes": 225842,
+    "size": 225842
+  },
+  {
+    "path": "s5-remember-me-continuity/before.snapshot.txt",
+    "sha256": "f89cfcb9ffa8aa3051e511bc26d638b0ca97018f4fdd7798340c43645758f0e3",
+    "bytes": 1407,
+    "size": 1407
+  },
+  {
+    "path": "s5-remember-me-continuity/after.snapshot.txt",
+    "sha256": "d11a8a605177005cb72923c5e8ceab2468dc26c5481796e978db90aa2254d7fc",
+    "bytes": 1834,
+    "size": 1834
+  },
+  {
+    "path": "s5-remember-me-continuity/network.json",
+    "sha256": "e5c09867f43a8842d0f0279d5323e68d5b9fa89d25809194eeed7b849c171780",
+    "bytes": 6594,
+    "size": 6594
+  },
+  {
+    "path": "s5-remember-me-continuity/console.json",
+    "sha256": "719edf0846b0bdc94a6923a28702f7f81b39bfcfc49f0b222faf330e0d66ba81",
+    "bytes": 1118,
+    "size": 1118
+  },
+  {
+    "path": "s5-remember-me-continuity/messages.txt",
+    "sha256": "24b14176a812ea1b54bcee477f29b73eb366051d9b73b8a73a86b56ee4b00483",
+    "bytes": 1069,
+    "size": 1069
+  },
+  {
+    "path": "s5-remember-me-continuity/notes.md",
+    "sha256": "d112ffc0ffa531ec044613a993ee695e3e761170f18f08fae41a8ef54e866e3e",
+    "bytes": 9207,
+    "size": 9207
+  },
+  {
+    "path": "s5-remember-me-continuity/recording.webm",
+    "sha256": "564c3520e5dd8b0f1e2961ee23ad3e21ffc635e83bdc31458af44a79a7c48fac",
+    "bytes": 43348,
+    "size": 43348
+  }
+]
