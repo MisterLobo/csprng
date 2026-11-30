@@ -180,6 +180,10 @@ Live Kaniko build failed: `rustc 1.94.1 is not supported by ... lock_api@0.5.0 /
 
 Live Kaniko build failed at `mediasoup-sys v0.24.1` build script: `Failed to generate Rust code from flatbuffers: Unable to write the file to rustfmt — Broken pipe (os error 32)` (planus-codegen pipes generated Rust through `rustfmt`). The `rust:1.95-alpine` builder lacks that component. Added `rustup component add rustfmt` to the builder stage in commit `1ef7d4e01` (`Refs: TKT-427`); apk dependencies are unchanged. A forced rebuild is required to replace the stale tarball in the build-context PVC.
 
+### By-addition correction (2026-11-30) — Python invoke for mediasoup-sys
+
+Live Kaniko build failed: `/usr/bin/python3: No module named pip` → `mediasoup-sys` build.rs panicked with `Failed to install Python invoke package`. Added `py3-pip` to the builder apk set and `python3 -m pip install --no-cache-dir --break-system-packages invoke` in commit `9cdf28af3` (`Refs: TKT-427`). The rustfmt component from the previous fix is retained. A forced rebuild is required so the packaged tarball contains this Dockerfile.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
