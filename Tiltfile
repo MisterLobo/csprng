@@ -120,7 +120,7 @@ if mode != 'infra-only':
 # APP_CONTEXT_FILES is an allowlist so gitignored .env / local binaries never
 # enter the tarball. Guarded off infra-only, which builds no images.
 if mode != 'infra-only':
-    local_resource('signal-image', cmd='APP_EXTRA_PATHS=proto APP_CONTEXT_FILES="Cargo.toml build.rs src config" ./infrastructure/scripts/ensure-app-image.sh signal apps/signal', labels=['apps'], resource_deps=['registry'])
+    local_resource('signal-image', cmd='./infrastructure/scripts/ensure-app-image.sh signal apps/signal', labels=['apps'], resource_deps=['registry'])
     # Read-only build-log watcher: no deps by design (the Job is applied on
     # demand by signal-image; a warm tilt up has no Job to gate on).
     local_resource('signal-kaniko-logs', cmd='JOB_NAME=signal-kaniko ./infrastructure/scripts/watch-app-kaniko-logs.sh', labels=['apps'])

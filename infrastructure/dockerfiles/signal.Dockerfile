@@ -12,11 +12,11 @@ RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++ py3-pip \
     && python3 -m pip install --no-cache-dir --break-system-packages invoke
 
 # Copy manifests, shared contracts and source, then build directly
-COPY Cargo.toml build.rs ./
+COPY Cargo.toml Cargo.lock build.rs ./
 COPY config ./config
 COPY src ./src
 COPY proto /proto
-RUN cargo build --release
+RUN cargo build --release --locked
 
 # Runtime env (TKT-427) is supplied by the POD via envFrom (csprng-app-env,
 # signal-config, signal-secrets), never baked into this image. The dev CA

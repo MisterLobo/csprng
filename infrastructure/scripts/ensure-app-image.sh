@@ -75,7 +75,7 @@ fi
 case "$APP" in
   signal)
     APP_CONTEXT_FILES="${APP_CONTEXT_FILES:-Cargo.toml build.rs src config}"
-    APP_EXTRA_PATHS="${APP_EXTRA_PATHS:-proto}"
+    APP_EXTRA_PATHS="${APP_EXTRA_PATHS:-proto Cargo.lock}"
     ;;
 esac
 
