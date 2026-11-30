@@ -65,6 +65,13 @@ Core's pattern (`TKT-425`) is the reference: ConfigMap + Secret created by a use
 | 2026-11-30 | Cut TKT-427 rather than widen TKT-425/TKT-426 | Those tickets are scoped to Core and gateway respectively; signal has its own build and env inputs. | Fold into another app ticket (rejected: separate close bar and scope). |
 | 2026-11-30 | `in-progress` at cut | User directly reported the build failure and ordered the next app. | Draft pre-flight (rejected: user-dispatched fix). |
 | 2026-11-30 | P1 | Signal cannot start; it is required for RTC/auth. | Lower band (rejected: dead workload). |
+| 2026-11-30 | Generalise Core's Kaniko assets instead of a host `docker_build` | User ruled "same way as core build the images via kaniko"; the rootless dockerd cannot push to the ClusterIP-only registry (`registry.yaml:4-12`), while Kaniko pushes in-cluster. Core's proven assets stay byte-identical. | Host `docker_build` to localhost:5000 (proven unreachable); refactor Core onto the generic assets now (deferred follow-up). |
+| 2026-11-30 | Stage `apps/signal` allowlist plus repo-root `proto/` at `/proto` | `apps/signal/build.rs:7-10` anchors `../../proto` on `CARGO_MANIFEST_DIR`, so the builder needs `/proto`; the allowlist `Cargo.toml build.rs src config` keeps gitignored `.env` and `opaque-setup.bin` out of the tarball. `ensure-app-image.sh` exposes `APP_CONTEXT_FILES` / `APP_EXTRA_PATHS` for reuse. | Whole-repo context (original `context='.'` had no `src/` and carries secrets); copying a lockfile (none exists under `apps/signal`). |
+| 2026-11-30 | Copy `/app/target/release/signal-cli` to `/app/signal` | `apps/signal/Cargo.toml:255-258` declares bins `signal-cli` and `issue-dev-ticket`, never `signal`; the original Dockerfile's `COPY /app/target/release/signal` could not succeed. | Renaming the established `ENTRYPOINT ["/app/signal"]` contract. |
+| 2026-11-30 | Classify all 23 `.env` keys by runtime evidence | R3 requires every key placed or explicitly recorded: 7 credential-shaped to `signal-secrets`, 13 non-secret app-specific to `signal-config` (including the existing `PORT`), 2 shared to read-only `csprng-app-env`, 1 Core-owned unused key recorded and omitted. | Duplicating shared values into `signal-config` (drift); putting any credential in a ConfigMap. |
+| 2026-11-30 | Override five host-dev values with in-cluster equivalents | `.env` holds host values: `PORT=53002`, `GRPC_PORT=61666`, `CSPRNG_CORE_RECORD_ENDPOINT` on localhost, `SIGNAL_JETSTREAM_URL=${NATS_URL}` (shell-expanded by `apps/signal/scripts/dev.sh:80`), and a host-relative `NATS_TLS_CA`; pod probes pin 8080 and shared ConfigMap supplies `nats://nats:4222`. | Copying verbatim (pod would listen on 53002 while probes target 8080; unresolved `${NATS_URL}` fails closed). |
+| 2026-11-30 | Move `CSPRNG_JOIN_TICKET_SECRET` out of `signal-config` | Credential-shaped and read at `initializers/initialize_socketio.rs:22`; the old `base/signal.yaml:39-43` sourced it from a ConfigMap key that `signal-config` never defined (CreateContainerConfigError). | Leaving it in the ConfigMap (credential in cleartext plus a boot failure). |
+| 2026-11-30 | Defer convergence of Core onto the generic assets | Core is confirmed Up and Running; no Core path was touched by this ticket. | Refactoring a verified workload in the same slice (regression risk). |
 
 ## Acceptance criteria
 
@@ -82,6 +89,59 @@ Core's pattern (`TKT-425`) is the reference: ConfigMap + Secret created by a use
 ## Verification
 
 Implementation lane pastes executed static evidence here BY ADDITION. No cluster/service command may appear.
+
+### BY ADDITION (2026-11-30) — implementation slice evidence, static only
+
+No `kubectl`, `tilt`, `docker`, port-forward, `cargo`, `go`, `npm` or other service/build command was run by this lane. Landed slices:
+
+| Slice | Commit SHA | Files |
+| ----- | ---------- | ----- |
+| Generic reusable Kaniko assets | `389e645351ed3e143e3d4ec3fdead2c6486bf3da` | `app-kaniko-job.yaml`, `ensure-app-image.sh`, `watch-app-kaniko-logs.sh` |
+| Signal Kaniko build plus two-tier env | `cdb897087caa20649fa54956aa7026608946e913` | `Tiltfile`, `signal.Dockerfile`, `base/signal.yaml`, `base/kustomization.yaml` signal-config hunk, `ensure-signal-secrets.sh` |
+
+Executed checks and exact output markers:
+
+- `bash -n infrastructure/scripts/ensure-app-image.sh` → exit 0; `bash -n infrastructure/scripts/watch-app-kaniko-logs.sh` → exit 0; `bash -n infrastructure/scripts/ensure-signal-secrets.sh` → exit 0.
+- Python `yaml.safe_load_all` → `signal.yaml` docs=3, `base/kustomization.yaml` docs=1, `app-kaniko-job.yaml` docs=1. Rendered deployment fields: image `10.43.109.94:5000/csprng/signal:latest`; envFrom `['csprng-app-env', 'signal-config', 'signal-secrets']`; probes `/healthz` and `/readyz`; mount `/app/certs` read-only from ConfigMap `csprng-dev-ca`; explicit env names `['PORT','SOCKETIO_PORT']` only.
+- `python3 -c "compile(open('Tiltfile').read(),'Tiltfile','exec')"` → `STARLARK_COMPILE_OK`.
+- Dockerfile greps → `ENV lines: 0`, `COPY cert lines: 0`, `Cargo.lock: 0`, `healthz: 1`, `signal-cli: 3`; no dummy-main cache trick remains.
+- Env registry → `ENV_KEY_COUNT=23`, `SIGNAL_CONFIG_KEYS=13`, `SECRET_SCRIPT_KEYS=7`, `NO_CREDENTIAL_IN_ANY_CONFIGMAP=True`, `ALL_ENV_KEYS_CLASSIFIED=True` (unclassified=[]). Only key names are logged by the hook; no `.env` value is printed or committed.
+- Tiltfile invariants vs HEAD → gateway/ai/ops `docker_build` blocks `BUILD_BLOCK_BYTE_IDENTICAL=True`; all 24 `port_forwards` expressions identical; `docker_build` count 4 to 3 (Signal removed); three guarded Signal `local_resource`s added; signal deps `['registry-port-forward','signal-image','signal-secrets']` in both fullstack and staging.
+- Core hard constraint → no change to `core-kaniko-job.yaml`, `ensure-core-image.sh`, `watch-core-kaniko-logs.sh`, Core's Dockerfile/manifests or Core Tiltfile lines (verified by staged pathspec: 3 then 5 paths, none a Core path).
+- `node scripts/gate-path-leak.mjs --staged` → `PASS: 0 violations in 5 file(s)`; `node scripts/gate-doc-integrity.mjs` in the pre-commit hook → `TOTALS REGRESSION=0`, `VERDICT: PASS`; atomic-commit gate → `PASS staged=3 roots=infrastructure` and `PASS staged=5 roots=infrastructure,TOP` with the foreign dirt reported only.
+- Interleave handled: `base/kustomization.yaml` carried a foreign `ENV=staging` edit; only my signal-config hunk was staged via `git add -p`, and the foreign line remains unstaged in the working tree.
+- AC1's original `context='apps/signal'` bar remains superseded by the by-addition Kaniko decision; AC6 remains user-owned. No AC ticked, no Status flip, no close verdict by this slice.
+
+### BY ADDITION (2026-11-30) — full env-source map
+
+Every one of the 23 keys in gitignored `apps/signal/.env` is classified below. Values are never printed here; where a host-dev value cannot work in-cluster, the in-cluster replacement is named.
+
+| Key | Destination | Evidence / note |
+| --- | --- | --- |
+| `PORT` | `signal-config` (kept at 8080) | `base/signal.yaml:30-34` explicit env and probes; `config/development.yaml:19`. `.env` host value 53002 not used in-cluster. |
+| `GRPC_PORT` | `signal-config` (50051) | `src/initializers/initialize_grpc_server.rs:36,39`; `config/development.yaml:8`. `.env` host value 61666 not used. |
+| `DEBUG` | `signal-config` | `src/bin/main.rs:37`; `src/rtc/signaling/debug_cause.rs:58-63` — fatal only with `LOCO_ENV=production`, not set in the pod. |
+| `CSPRNG_CORE_RECORD_ENDPOINT` | `signal-config` (`http://core:50051`) | `src/auth/records.rs:62-69`. `.env` localhost endpoint would dial the signal pod itself. |
+| `CSPRNG_DEV_ISSUER` | `signal-config` | `src/initializers/initialize_socketio.rs:12,15,117`; dev-only mint gate. |
+| `CSPRNG_SIGNAL_OPAQUE_SETUP_FILE` | `signal-config` | `src/auth/opaque.rs:155,343-370`; `src/auth/service.rs:101,118`. Path only; absent file is minted once in-container, so it is not durable (no PVC) — follow-up. |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE` | `signal-config` | `apps/signal/scripts/dev.sh:83,91`; non-secret issuer metadata. |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER` | `signal-config` | `apps/signal/scripts/dev.sh:81,91`; `base/kustomization.yaml:48` Core counterpart. |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS` | `signal-config` | `apps/signal/scripts/dev.sh:84,91`; `base/kustomization.yaml:49` Core counterpart. |
+| `NATS_TLS_CA` | `signal-config` (`/app/certs/dev-ca.crt`) | `src/rtc/signaling/jetstream_lifecycle.rs:71,81`; path replaced because `.env` value is host-relative `../../infrastructure/...`. |
+| `SIGNAL_JETSTREAM_URL` | `signal-config` (`nats://nats:4222`) | `src/initializers/initialize_socketio.rs:178,190`; `.env` value is `${NATS_URL}`, expanded only by `dev.sh:80`, so the literal cluster URL is supplied. |
+| `USE_JETSTREAM_STORE_DEFAULT` | `signal-config` | `src/rtc/signaling/store_selector.rs:14,116-120`; requires the URL above when true. |
+| `OPENBAO_TOKEN` | `signal-secrets` Secret | `src/auth/openbao.rs:47,159-168` — bearer token, credential-shaped. |
+| `CSPRNG_JOIN_TICKET_SECRET` | `signal-secrets` Secret | `src/initializers/initialize_socketio.rs:22,57` — minting secret; removed from ConfigMap source. |
+| `CSPRNG_JWT_SECRET` | `signal-secrets` Secret | No Signal Rust read site; Core-owned HS256 mint secret (`apps/core/internal/server/server.go:711`). Credential-shaped by name; mirrored defensively, never in a ConfigMap. |
+| `CSPRNG_TENANT_ADMIN_ASSERTION_SECRET` | `signal-secrets` Secret | `apps/signal/scripts/dev.sh:82,91`; `apps/core/internal/authz/tenant_session.go:79` — signing secret. |
+| `CSPRNG_TURN_SECRET` | `signal-secrets` Secret | `src/rtc/signaling/mod.rs:407` — TURN credential. |
+| `REDIS_URL` | `signal-secrets` Secret | `config/development.yaml:46,52` — DSN embeds a password. |
+| `CSPRNG_SIGNAL_ASSERTION_KEY` | `signal-secrets` Secret | No Signal Rust read site found; 32-character credential-shaped value in `.env`; mirrored defensively. |
+| `NATS_URL` | read-only `csprng-app-env` | `infrastructure/kustomize/infra/env/csprng-app-env.yaml:20` supplies in-cluster DNS; `.env` host `localhost` variant is native-dev only. |
+| `OPENBAO_ADDR` | read-only `csprng-app-env` | `infrastructure/kustomize/infra/env/csprng-app-env.yaml:22`; `src/auth/openbao.rs:148`. `.env` host `localhost` variant is native-dev only. |
+| `CSPRNG_MINT_TRANSIT` | unused by Signal — recorded and omitted | No read site under `apps/signal/src`; Core-owned (`apps/core/internal/server/server.go:526,743`). `core-config` already carries it. |
+
+The map covers 13 + 7 + 2 + 1 = 23 keys. No credential key or credential value exists in any ConfigMap.
 
 ## Audit (QA result + close-out)
 
@@ -107,6 +167,10 @@ The user first asked to drop gRPC host forwards (apps use in-cluster Service DNS
 The user ruled: "same way as core build the images via kaniko dont you think". The host `docker_build` push to `localhost:5000` was proven impossible (rootless dockerd runs in its own network namespace; `registry.yaml:4-12`), and Core now works only because Kaniko builds and pushes inside the cluster. Therefore Signal's image MUST be built by a Kaniko Job from a tarball of the local working tree, using `csprng-dev-ca`-style shared infrastructure. The earlier AC1 (`context='apps/signal'` in a `docker_build`) is SUPERSEDED by this decision; the Dockerfile/context fix and the two-tier env work remain.
 
 Implementation shape: generalise Core's on-demand assets into reusable, parameterised ones so later apps (gateway, ops, ai, web, admin) can reuse them: a shared `build-context` PVC (already exists), a Job template parameterised by app name, `ensure-app-image.sh <app> <context-dir>` (probe → tarball → helper pod `kubectl cp` → Job → wait → re-probe), and `watch-app-kaniko-logs.sh` (read-only log stream). Core's currently-working `core-kaniko-job.yaml` / `ensure-core-image.sh` / `watch-core-kaniko-logs.sh` stay byte-identical — do not refactor a verified workload. Tiltfile: remove Signal's `docker_build`; add guarded `local_resource('signal-image', ...)` (resource_deps keep registry) and `signal-kaniko-logs`; Signal's `k8s_resource` depends on `signal-image` plus the existing deps. Keep bare selector contract for other apps and all port-forwards untouched. Record that convergence of Core onto the generic assets is a follow-up after all apps are verified.
+
+### By-addition correction (2026-11-30) — Signal context env was lost; now intrinsic
+
+Live Kaniko build failed at `COPY proto /proto`: `proto: no such file or directory` (inside the Job workspace). Inspection of `tmp/signal-build-context.tar.gz` showed `gen/`, `scheduler.txt` and no `proto/` — i.e. neither `APP_CONTEXT_FILES` nor `APP_EXTRA_PATHS` from the Tilt `local_resource` cmd string reached `ensure-app-image.sh`. Fix in commit `2f4a6ebb7` (`Refs: TKT-427`): the script now sets app-specific defaults by name (`signal` → `APP_CONTEXT_FILES="Cargo.toml build.rs src config"`, `APP_EXTRA_PATHS=proto`) when those env vars are unset, so the context contract cannot be lost in Tilt cmd quoting. A read-only re-packaging probe produced a tarball with `./proto/` and no stray `gen/`/`scheduler.txt`. The Tilt cmd string keeps its explicit assignments as documented overrides.
 
 ## Risks / open questions
 
