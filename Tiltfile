@@ -299,10 +299,17 @@ def runtime_images(staging=False):
         dockerfile='infrastructure/dockerfiles/gateway.Dockerfile',
         target='production',
         only=[
+            'package.json',
+            'bun.lock',
+            'tsconfig.base.json',
+            'apps/admin/package.json',
+            'apps/admin-e2e/package.json',
             'apps/gateway/src',
             'apps/gateway/package.json',
             'apps/gateway/tsconfig.json',
             'apps/gateway/tsconfig.app.json',
+            'apps/web/package.json',
+            'apps/web-e2e/package.json',
         ],
         live_update=lu,
     )

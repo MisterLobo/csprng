@@ -60,6 +60,10 @@ TKT-423's corrected AC2 (`grep -c "        'csprng/" Tiltfile` → `5`) is super
 
 The dev CA bytes now have exactly one source: the setup-generated gitignored file consumed by `configMapGenerator.files`. Images are env- and cert-agnostic; the pod supplies both through ConfigMaps/Secrets. The ConfigMap name is hashed by kustomize and the nameReference transformer rewrites the volume reference, the same pattern already used for `postgres-role-init`. No new secret is committed and no host-specific path remains in the env literals.
 
+### By-addition scope note (2026-11-30) — gateway remains a host build
+
+TKT-425's Kaniko/PVC path is Core-only. Gateway stays a Tilt host `docker_build` with `context='.'` and the bare selector `'csprng/gateway'`; TKT-426 owns the gateway image and only edits its Dockerfile plus its `only=[...]` list. Nothing in this ticket changes gateway's build mode, registry bridge dependency, port-forwards, or manifest. If the host push later fails for gateway the way it did for Core, that is a separate slice, not a widening of this one.
+
 ## Implementation details
 
 - PVC: `build-context` in namespace `csprng`, local-path StorageClass, modest size (e.g. 2Gi), declared in a new file under `infrastructure/kustomize/data/` so `setup-local.sh` step 4 applies it and `tilt down` cannot delete it.
