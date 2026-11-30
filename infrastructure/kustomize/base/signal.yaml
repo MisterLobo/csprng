@@ -22,8 +22,10 @@ spec:
           image: 10.43.109.94:5000/csprng/signal:latest
           imagePullPolicy: Always
           ports:
-            - containerPort: 8080
+            - containerPort: 58088
               name: http
+            - containerPort: 61666
+              name: grpc
             - containerPort: 33001
               name: socketio-port
           # Two-tier env (TKT-427): shared non-secret + signal non-secret
@@ -54,13 +56,13 @@ spec:
           livenessProbe:
             httpGet:
               path: /healthz
-              port: 8080
+              port: 8081
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /readyz
-              port: 8080
+              port: 8081
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -90,9 +92,12 @@ spec:
       name: socketio
       port: 33001
       targetPort: socketio-port
-    - port: 8080
-      targetPort: 8080
+    - port: 8081
+      targetPort: 8081
       name: http
+    - port: 61666
+      targetPort: 61666
+      name: grpc
   selector:
     app: signal
 ---
@@ -122,4 +127,4 @@ spec:
               service:
                 name: signal
                 port:
-                  number: 8080
+                  number: 8081

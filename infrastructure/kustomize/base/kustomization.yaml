@@ -68,14 +68,16 @@ configMapGenerator:
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
       - 'DEBUG=1'
       - 'GRACE_PERIOD_DURATION_SECONDS=3600'
-      - 'GRPC_PORT=50051'
+      - 'GRPC_PORT=61666'
       - 'NATS_TLS_CA=/app/certs/dev-ca.crt'
-      - 'PORT=8080'
+      - 'PORT=8081'
       - 'SIGNAL_JETSTREAM_URL=nats://nats:4222'
       - 'USE_JETSTREAM_STORE_DEFAULT=true'
   - name: ai-config
     literals:
-      - PORT=8080
+      - PORT=8082
+      - GRPC_PORT=50053
   - name: ops-config
     literals:
-      - PORT=8080
+      - PORT=8083
+      - GRPC_PORT=50054
