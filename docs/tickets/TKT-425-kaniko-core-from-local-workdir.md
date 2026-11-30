@@ -314,6 +314,10 @@ Live Tilt startup failed: `accumulating resources from '../../infra': file '/inf
 
 The same load-restrictor failure then appeared from `setup-local.sh` step 6 (`kubectl apply -k infrastructure/kustomize/overlays/infra --force`), which does not go through the Tiltfile's `kustomize()` flags. Added `--load-restrictor=LoadRestrictionsNone` to that invocation in commit `4cbe5aa72` (`Refs: TKT-425`); `bash -n` clean. The manual `kubectl apply -k overlays/staging` path documented in the staging guide needs the same flag until the CA is relocated inside the kustomize root.
 
+### By-addition correction (2026-11-30) — the apply flag was invalid; render+pipe is the fix
+
+The just-landed note above is SUPERSEDED: `kubectl apply -k ... --load-restrictor=...` is not a valid flag (`error: unknown flag: --load-restrictor`); the flag belongs to `kubectl kustomize`, not `kubectl apply`. Commit (next) changes step 6 to `kubectl kustomize --load-restrictor=LoadRestrictionsNone infrastructure/kustomize/overlays/infra | kubectl apply -f - --force`, with `set -euo pipefail` propagating either stage's failure. Read-only render probe exits 0; `bash -n` clean. The manual `kubectl apply -k overlays/staging` path in the staging guide similarly needs `kubectl kustomize ... | kubectl apply -f -`, a documented follow-up.
+
 ## Risks / open questions
 
 - The hook script runs `kubectl` on the host and is invoked by Tilt (user-owned runtime); agents never run it.
