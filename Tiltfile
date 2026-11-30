@@ -112,6 +112,23 @@ if mode != 'infra-only':
     # tilt up with no Job. Absent Job = prompt no-op, exit 0 always.
     local_resource('core-kaniko-logs', cmd='./infrastructure/scripts/watch-core-kaniko-logs.sh', labels=['apps'])
 
+# Signal image (TKT-427): same in-cluster Kaniko path as Core, using the
+# generic parameterised assets. ensure-app-image.sh packages apps/signal's
+# Cargo.toml/build.rs/src/config plus repo-root proto/ (build.rs:7-10 anchors
+# ../../proto) into the shared build-context PVC; the rendered
+# signal-kaniko Job pushes :latest and :staging to the pinned registry.
+# APP_CONTEXT_FILES is an allowlist so gitignored .env / local binaries never
+# enter the tarball. Guarded off infra-only, which builds no images.
+if mode != 'infra-only':
+    local_resource('signal-image', cmd='APP_EXTRA_PATHS=proto APP_CONTEXT_FILES="Cargo.toml build.rs src config" ./infrastructure/scripts/ensure-app-image.sh signal apps/signal', labels=['apps'], resource_deps=['registry'])
+    # Read-only build-log watcher: no deps by design (the Job is applied on
+    # demand by signal-image; a warm tilt up has no Job to gate on).
+    local_resource('signal-kaniko-logs', cmd='JOB_NAME=signal-kaniko ./infrastructure/scripts/watch-app-kaniko-logs.sh', labels=['apps'])
+    # Two-tier env: mirror Signal-only credentials from gitignored
+    # apps/signal/.env into the cluster-only signal-secrets Secret. Names
+    # only are logged; the pod reads non-secret keys from ConfigMaps.
+    local_resource('signal-secrets', cmd='./infrastructure/scripts/ensure-signal-secrets.sh', labels=['apps'])
+
 # pgtest image repopulation: no-op when csprng/pgtest:latest is already in
 # the registry (probe 200); Kaniko rebuild only when absent (404). If a
 # manual rebuild Job is already Running, the script waits for it instead
@@ -314,18 +331,10 @@ def runtime_images(staging=False):
         live_update=lu,
     )
 
-    # signal (Rust) — rebuild image on source change
-    docker_build(
-        'csprng/signal',
-        context='.',
-        dockerfile='infrastructure/dockerfiles/signal.Dockerfile',
-        target='development',
-        only=[
-            'apps/signal/src',
-            'apps/signal/Cargo.toml',
-            'apps/signal/Cargo.lock',
-        ],
-    )
+    # signal (Rust) has NO host docker_build (TKT-427): the rootless dockerd
+    # cannot push to the in-cluster registry. Its image is built by the
+    # in-cluster Kaniko Job via the guarded `signal-image` local_resource
+    # above (same two-tier pattern as Core).
 
     # ai (Python) — live sync
     lu = [] if staging else [sync('apps/ai/src', '/app/src')]
@@ -382,7 +391,7 @@ if mode == 'fullstack':
     k8s_resource(
         workload='signal',
         port_forwards=['8081', '33001'],
-        resource_deps=['registry-port-forward'],
+        resource_deps=['registry-port-forward', 'signal-image', 'signal-secrets'],
     )
 
     k8s_resource(
@@ -410,7 +419,7 @@ if mode == 'staging':
     k8s_resource(workload='gateway', port_forwards=['13000:3000', '15505:55005'], resource_deps=['registry-port-forward'])
     # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
     k8s_resource(workload='core', port_forwards=['8080', '15051:50051'], resource_deps=['core-image', 'openbao-token'])
-    k8s_resource(workload='signal', port_forwards=['8081:8080'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='signal', port_forwards=['8081:8080'], resource_deps=['registry-port-forward', 'signal-image', 'signal-secrets'])
     k8s_resource(workload='ai', port_forwards=['8082:8080', '15053:50053'], resource_deps=['registry-port-forward'])
     k8s_resource(workload='ops', port_forwards=['8083:8080', '15054:50054'], resource_deps=['registry-port-forward'])
 

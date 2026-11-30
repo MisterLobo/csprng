@@ -19,13 +19,24 @@ spec:
     spec:
       containers:
         - name: signal
-          image: csprng/signal:latest
-          imagePullPolicy: IfNotPresent
+          image: 10.43.109.94:5000/csprng/signal:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8080
               name: http
             - containerPort: 33001
               name: socketio-port
+          # Two-tier env (TKT-427): shared non-secret + signal non-secret
+          # ConfigMaps, then the cluster-only Signal credential Secret.
+          # CSPRNG_JOIN_TICKET_SECRET used to come from signal-config here;
+          # it is credential-shaped and now arrives via secretRef below.
+          envFrom:
+            - configMapRef:
+                name: csprng-app-env
+            - configMapRef:
+                name: signal-config
+            - secretRef:
+                name: signal-secrets
           env:
             - name: PORT
               valueFrom:
@@ -36,20 +47,19 @@ spec:
               # TKT-207k AC7 pins double quotes here; prettier must not normalize.
               # prettier-ignore
               value: "33001"
-            - name: CSPRNG_JOIN_TICKET_SECRET
-              valueFrom:
-                configMapKeyRef:
-                  name: signal-config
-                  key: CSPRNG_JOIN_TICKET_SECRET
+          volumeMounts:
+            - name: dev-ca
+              mountPath: /app/certs
+              readOnly: true
           livenessProbe:
             httpGet:
-              path: /health
+              path: /healthz
               port: 8080
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
-              path: /health
+              path: /readyz
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -60,6 +70,10 @@ spec:
             limits:
               cpu: 1000m
               memory: 1Gi
+      volumes:
+        - name: dev-ca
+          configMap:
+            name: csprng-dev-ca
 ---
 apiVersion: v1
 kind: Service
