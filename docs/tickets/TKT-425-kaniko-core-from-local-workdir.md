@@ -318,6 +318,10 @@ The same load-restrictor failure then appeared from `setup-local.sh` step 6 (`ku
 
 The just-landed note above is SUPERSEDED: `kubectl apply -k ... --load-restrictor=...` is not a valid flag (`error: unknown flag: --load-restrictor`); the flag belongs to `kubectl kustomize`, not `kubectl apply`. Commit (next) changes step 6 to `kubectl kustomize --load-restrictor=LoadRestrictionsNone infrastructure/kustomize/overlays/infra | kubectl apply -f - --force`, with `set -euo pipefail` propagating either stage's failure. Read-only render probe exits 0; `bash -n` clean. The manual `kubectl apply -k overlays/staging` path in the staging guide similarly needs `kubectl kustomize ... | kubectl apply -f -`, a documented follow-up.
 
+### By-addition correction (2026-11-30) — prod-shaped boot gates
+
+Live Core log showed two fatal gates under the committed `ENV=staging`: `market_mint skipped: database unreachable … 127.0.0.1:5432` and `server: refusing production boot with DEBUG=1` (`debug_logging.go:118-124`, `server.go:1035`). Commit `7357d22f7` (`Refs: TKT-425`) sets `DEBUG=0` in `core-config` (keeping `ENV=staging` as the user ruled) and translates the host `.env` DSN from `localhost:5432`/`[::1]:5432` to the in-cluster `postgres:5432` before mirroring it into Secret `core-openbao`. Other production boot gates found by grep (`server.go:477,486,494,574,591,607,1071,1742`) remain as live follow-ups; no agent can satisfy them without the user's run.
+
 ## Risks / open questions
 
 - The hook script runs `kubectl` on the host and is invoked by Tilt (user-owned runtime); agents never run it.
