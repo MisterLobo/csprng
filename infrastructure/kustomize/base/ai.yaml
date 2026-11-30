@@ -26,12 +26,39 @@ spec:
               name: http
             - containerPort: 50053
               name: grpc
+          # Two-tier env (TKT-428): shared non-secret + AI non-secret
+          # ConfigMaps, then the cluster-only AI credential Secret. No
+          # credential is baked into the image or a ConfigMap.
+          envFrom:
+            - configMapRef:
+                name: csprng-app-env
+            - configMapRef:
+                name: ai-config
+            - secretRef:
+                name: ai-secrets
           env:
             - name: PORT
               valueFrom:
                 configMapKeyRef:
                   name: ai-config
                   key: PORT
+          volumeMounts:
+            # csprng-app-env exposes OPENBAO_CACERT / VALKEY_TLS_CA at this
+            # path (env/csprng-app-env.yaml:22,24); mount the shared dev CA.
+            - name: dev-ca
+              mountPath: /app/certs
+              readOnly: true
+          # apps/ai/src/app.py:14-17: /healthz answers 503 while the model
+          # is loading. A startupProbe gates liveness until the model is
+          # up (60 x 5s = 300s budget), so a slow model load cannot restart
+          # the pod. Readiness stays on /readyz.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8082
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             httpGet:
               path: /healthz
@@ -51,6 +78,10 @@ spec:
             limits:
               cpu: 2000m
               memory: 4Gi
+      volumes:
+        - name: dev-ca
+          configMap:
+            name: csprng-dev-ca
 ---
 apiVersion: v1
 kind: Service

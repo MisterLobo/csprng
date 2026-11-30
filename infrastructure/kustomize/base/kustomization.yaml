@@ -75,6 +75,15 @@ configMapGenerator:
       - 'USE_JETSTREAM_STORE_DEFAULT=true'
   - name: ai-config
     literals:
+      # Deployment config moved out of ai.Dockerfile (TKT-428); PATH is
+      # replaced by the absolute venv interpreter in the ENTRYPOINT.
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - UV_SYSTEM_PYTHON=1
+      # Production backend: the local .env's fastembed is dev-only
+      # (apps/ai/env.example:33-40, src/embedding_service.py:22-28).
+      - EMBEDDING_BACKEND=vllm
+      - CSPRNG_MINT_TRANSIT=1
       - PORT=8082
       - GRPC_PORT=50053
   - name: ops-config
