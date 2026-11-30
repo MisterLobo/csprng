@@ -63,9 +63,9 @@ if mode not in ('fullstack', 'infra-only', 'staging'):
 if mode == 'staging':
     # Staging overlay already contains base + infra: load it INSTEAD of
     # overlays/infra, never both (allow_duplicates for the shared objects).
-    k8s_yaml(kustomize('infrastructure/kustomize/overlays/staging'), allow_duplicates=True)
+    k8s_yaml(kustomize('infrastructure/kustomize/overlays/staging', flags=['--load-restrictor=LoadRestrictionsNone']), allow_duplicates=True)
 else:
-    k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra'))
+    k8s_yaml(kustomize('infrastructure/kustomize/overlays/infra', flags=['--load-restrictor=LoadRestrictionsNone']))
 
 # Ordering: postgres -> nats/openbao/valkey (all gate on postgres).
 # Port-forwards expose the host endpoints native apps dial by default.
@@ -370,7 +370,7 @@ if mode == 'fullstack':
     # Apply runtime app manifests from base/ (gateway, core, signal, ai, ops).
     # infra (postgres, nats, valkey, openbao) is already loaded via overlays/infra.
     # Images are set by docker_build, not kustomize image transforms.
-    k8s_yaml(kustomize('infrastructure/kustomize/base'), allow_duplicates=True)
+    k8s_yaml(kustomize('infrastructure/kustomize/base', flags=['--load-restrictor=LoadRestrictionsNone']), allow_duplicates=True)
 
     # Runtime port-forwards
     k8s_resource(
