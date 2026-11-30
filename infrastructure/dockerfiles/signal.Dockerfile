@@ -7,7 +7,8 @@ FROM rust:1.95-alpine AS builder
 WORKDIR /app
 
 # Install build dependencies
-RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++ py3-pip \
+ENV PIP_ROOT_USER_ACTION=ignore
+RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++ py3-pip linux-headers \
     && rustup component add rustfmt \
     && python3 -m pip install --no-cache-dir --break-system-packages invoke
 
