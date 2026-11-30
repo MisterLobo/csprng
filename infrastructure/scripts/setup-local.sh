@@ -248,7 +248,7 @@ MTLS="$MTLS" bash "${SCRIPT_DIR}/generate-certs.sh" ${MTLS:+"--mtls"}
 # --force: needed when migrating from Helm or when live objects were created
 # by a prior kustomize run with different transforms.
 echo "[6/9] Applying infra overlay..."
-kubectl apply -k infrastructure/kustomize/overlays/infra --force
+kubectl apply -k infrastructure/kustomize/overlays/infra --force --load-restrictor=LoadRestrictionsNone
 
 # Step 6b: Re-assert the dev app role (TKT-196 durability L2) — NON-BLOCKING.
 # L1 (the ConfigMap-mounted init script) fires only on empty PGDATA, so it
@@ -322,6 +322,8 @@ fi
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
 DOCKER_HOST="unix:///run/user/1001/docker.sock"
+FORCE_CORE_IMAGE=1
+CORE_KANIKO_WATCH_SECONDS=900
 if [ "${EUID:-$(id -u)}" -eq 0 ]; then
   INVOKING_USER="${SUDO_USER:-}"
   if [ -z "$INVOKING_USER" ] || [ "$INVOKING_USER" = "root" ]; then
