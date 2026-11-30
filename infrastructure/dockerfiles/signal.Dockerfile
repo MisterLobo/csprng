@@ -3,7 +3,7 @@
 # CARGO_MANIFEST_DIR, so proto/ must be present at /proto in the builder).
 # No lockfile exists in apps/signal (the workspace lock is at repo root):
 # Cargo resolves inside the builder and there is no dummy-main cache trick.
-FROM rust:1.94-alpine AS builder
+FROM rust:1.95-alpine AS builder
 WORKDIR /app
 
 # Install build dependencies
