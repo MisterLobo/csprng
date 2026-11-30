@@ -40,6 +40,8 @@ The staging guide (`docs/local-k8s-setup-and-deploy.md:51,79`) must be updated: 
 
 **Interface boundaries:** the k3d cluster is owned by `setup-local.sh`; this ticket rewrites its creation. Tilt is consumed unchanged except for host-port alignment. The in-cluster registry pin and Kaniko assets are read-only here.
 
+**Implementation-slice scope note (2026-11-30).** Only four paths changed: `infrastructure/scripts/setup-local.sh`, `docs/local-k8s-setup-and-deploy.md`, `docs/architecture/ports.md`, and this ticket. `infrastructure/scripts/k3d-registries.yaml` is untouched — its mirror pins the in-cluster ClusterIP `10.43.109.94:5000`, while the host-port remap is a k3d load-balancer binding, so no mirror entry follows the changed host ports. `Tiltfile` is untouched — no app port-forward derives from the LB host ports. Other tickets with historical sudo setup references were discovered by grep but deliberately not edited (out of scope, append-only discipline). No AC was ticked, no Status flipped, no close verdict filed.
+
 ## Implementation details
 
 - Replace the sudo header/usage with rootless invocation; add a fail-closed preflight: `id -u != 0`, `DOCKER_HOST` non-empty and socket exists/owned by the user, `docker info` contains `rootless`. Exit 2 with a class-only message before any cluster command on failure.
@@ -64,6 +66,11 @@ The staging guide (`docs/local-k8s-setup-and-deploy.md:51,79`) must be updated: 
 | 2026-11-30 | `in-progress` at cut | User directly instructed "lets setup a rootless infra and Tilt". | Draft pre-flight (rejected: user-dispatched work). |
 | 2026-11-30 | P2 | Without rootless, agents cannot run the setup (house rule 1) and the daemon split forces Kaniko complexity. | P4 (rejected: blocks automation and portability). |
 | 2026-11-30 | Keep Kaniko despite rootless daemon | The Kaniko build/push path is verified; reintroducing host `docker_build` would be an untested parallel path. | Host Docker builds (rejected: unverified, reopens the namespace split). |
+| 2026-11-30 | Run one fail-closed preflight before any cluster command | R1/R5: root refusal, `DOCKER_HOST` socket existence + owner check, and the `docker info` rootless check live in one function that exits 2 with a class-only `Error:` line; machine-specific socket paths and usernames stay out of committed bytes. | Inline checks after cluster create (rejected: would already have touched infra). |
+| 2026-11-30 | Inherit `DOCKER_HOST`; delete the hardcoded socket literal and the user-switch handoff | The old handoff overrode `DOCKER_HOST` with a uid-specific literal and re-exec'd Tilt through a user switch, contradicting R2 and making the validated socket irrelevant. A direct `exec tilt up` keeps one authority and the current user's environment. | Keep the user-switch re-exec (rejected: `sudo`/`runuser` path is forbidden by R2 and house rule 1). |
+| 2026-11-30 | High load-balancer host ports with env overrides only | Rootless hosts cannot bind privileged 80/443; defaults `30080`/`30443` with `HTTP_HOST_PORT`/`HTTPS_HOST_PORT` keep the venue flexible. This is a local host binding, not a prod ingress value, and no in-cluster Service port follows it. | Keep `80:80`/`443:443` (rejected: privileged bind fails on this venue). |
+| 2026-11-30 | Correct the guide's image-build section rather than leave the five-`docker_build` claim | At this HEAD `runtime_images()` has only gateway + ops host builds; core/signal/ai/pgtest build in-cluster through the Kaniko hooks (TKT-425/427/428). Five host builds would contradict the tree and the rootless rationale. | Leave the stale text (rejected: contract drift). |
+| 2026-11-30 | No edits to other tickets, the registry mirror, or the Tiltfile | A grep discovered historical sudo setup references in other tickets, but the hard scope binds this slice to four paths and R5 forbids live checks; there is no evidence a mirror or app port must change. The mirror pins the in-cluster ClusterIP, not a host port. | Edit those tickets / `k3d-registries.yaml` (rejected: out of scope, no evidence). |
 
 ## Acceptance criteria
 
@@ -82,6 +89,21 @@ The staging guide (`docs/local-k8s-setup-and-deploy.md:51,79`) must be updated: 
 
 Implementation lane pastes executed static evidence here BY ADDITION. No cluster/service command may appear.
 
+### Static evidence (implementation lane, 2026-11-30)
+
+No agent ran `sudo`, `k3d`, `docker`, `tilt`, `kubectl`, a port-forward or any service; AC6 stays user-owned and unticked.
+
+| Bar | Command | Result |
+| --- | --- | --- |
+| Syntax | `bash -n infrastructure/scripts/setup-local.sh` | exit 0, no output |
+| AC1 | `grep -nE 'sudo\|runuser\|SUDO_USER' infrastructure/scripts/setup-local.sh` | exit 1, no match |
+| AC2 | grep of `setup-local.sh:170-209` | `id -u` root refusal, `DOCKER_HOST` non-empty + `unix://` socket + `stat -c '%u'` owner check, `docker info --format '{{.SecurityOptions}}'` piped to `grep -qi rootless`, `rootless_preflight \|\| exit 2` — all before Step 1 at `:218` |
+| AC3 | grep of `setup-local.sh:229-230` | `--port "${HTTP_HOST_PORT:-30080}:80@loadbalancer"` and `--port "${HTTPS_HOST_PORT:-30443}:443@loadbalancer"`; no privileged-literal mapping remains |
+| AC4 | grep of `setup-local.sh:339-360` | `exec tilt up -- --mode="$TILT_MODE"` as the current user; no user-switch branch and no hardcoded socket assignment; `FORCE_CORE_IMAGE=1` / `CORE_KANIKO_WATCH_SECONDS=900` retained |
+| AC5 | grep of `docs/local-k8s-setup-and-deploy.md` | no `sudo`/`SUDO_USER`/`runuser` (exit 1); `30080`/`30443`, the rootless preflight and the Kaniko builds are documented; `docs/architecture/ports.md:70-73` adds the local-only host rows |
+| Doc gate | `node scripts/gate-doc-integrity.mjs --quiet` | exit 0, `REGRESSION=0 HISTORICAL-DISCLOSED=308 PLACEHOLDER=1 UNDATED=1`, before and after the doc edits |
+| Path leak | `node scripts/gate-path-leak.mjs --staged` | PASS on each committed slice (see session for exact per-commit results) |
+
 ## Audit (QA result + close-out)
 
 | Date | Owner | Gate / commit | Result + refs |
@@ -96,6 +118,9 @@ Implementation lane pastes executed static evidence here BY ADDITION. No cluster
 | ---- | ---- | ------ |
 | `docs/tickets/TKT-429-rootless-local-setup.md` | 2026-11-30 | <cut commit> |
 | `docs/tickets/README.md` (index row) | 2026-11-30 | <cut commit> |
+| `infrastructure/scripts/setup-local.sh` | 2026-11-30 | `e986113c5` |
+| `docs/local-k8s-setup-and-deploy.md` | 2026-11-30 | `8d0931740` |
+| `docs/architecture/ports.md` | 2026-11-30 | `6a9074852` |
 
 ## Risks / open questions
 
