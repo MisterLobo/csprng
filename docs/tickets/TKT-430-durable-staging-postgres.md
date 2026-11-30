@@ -100,6 +100,10 @@ Implementation lane pastes executed static evidence here BY ADDITION. No cluster
 | `docs/tickets/TKT-430-durable-staging-postgres.md` | 2026-11-30 | <cut commit> |
 | `docs/tickets/README.md` (index row) | 2026-11-30 | <cut commit> |
 
+### By-addition ruling (2026-11-30) — pgtest format, durable, same cluster
+
+User: "staging should follow the pgtest format but durable ... keep in same instance". Pin: clone `infra/pgtest/pgtest.yaml`'s shape — a **separate Deployment/pod** with init SQL declaring a `NOSUPERUSER NOBYPASSRLS` role that owns its database, no namePrefix, plain dev posture — but swap `emptyDir` for a durable PVC in `kustomize/data/`, and run it in the **same k3d cluster** as dev and pgtest (no second cluster, registry or namespace). `pgtest` remains the disposable venue on 15432; dev `postgres` remains on 5432. This supersedes the earlier "TLS/staging cert" detail in Implementation details: staging follows pgtest's plain/no-TLS form unless a later live check shows Core requires TLS, recorded as a follow-up rather than assumed.
+
 ## Risks / open questions
 
 - Cluster recreation wipes local-path PVC data (same boundary as dev); document, don't pretend otherwise.
