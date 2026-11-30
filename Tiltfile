@@ -394,7 +394,7 @@ if mode == 'fullstack':
 
     k8s_resource(
         workload='signal',
-        port_forwards=['8081', '33001'],
+        port_forwards=['58088', '33001'],
         resource_deps=['registry-port-forward', 'signal-image', 'signal-secrets'],
     )
 
@@ -423,7 +423,7 @@ if mode == 'staging':
     k8s_resource(workload='gateway', port_forwards=['13000:3000', '15505:55005'], resource_deps=['registry-port-forward'])
     # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
     k8s_resource(workload='core', port_forwards=['8080', '15051:50051'], resource_deps=['core-image', 'openbao-token'])
-    k8s_resource(workload='signal', port_forwards=['8081:8081', '33001'], resource_deps=['registry-port-forward', 'signal-image', 'signal-secrets'])
+    k8s_resource(workload='signal', port_forwards=['58088:58088', '33001'], resource_deps=['registry-port-forward', 'signal-image', 'signal-secrets'])
     k8s_resource(workload='ai', port_forwards=['8082:8082', '15053:50053'], resource_deps=['registry-port-forward', 'ai-image', 'ai-secrets'])
     k8s_resource(workload='ops', port_forwards=['8083:8083', '15054:50054'], resource_deps=['registry-port-forward'])
 

@@ -44,10 +44,10 @@ RUN apk add --no-cache ca-certificates tzdata
 COPY --from=builder /app/target/release/signal-cli /app/signal
 COPY config ./config
 
-EXPOSE 8081
+EXPOSE 58088
 EXPOSE 61666
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD wget -qO- http://localhost:8081/healthz || exit 1
+  CMD wget -qO- http://localhost:58088/healthz || exit 1
 
 ENTRYPOINT ["/app/signal"]

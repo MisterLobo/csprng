@@ -48,7 +48,7 @@ configMapGenerator:
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops'
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
       - 'DEBUG=1'
-      - 'ENV=development'
+      - 'ENV=staging'
       - 'GRACE_PERIOD_DURATION_SECONDS=3600'
       - 'GRPC_PORT=50051'
       - 'LOG_LEVEL=debug'
@@ -70,7 +70,7 @@ configMapGenerator:
       - 'GRACE_PERIOD_DURATION_SECONDS=3600'
       - 'GRPC_PORT=61666'
       - 'NATS_TLS_CA=/app/certs/dev-ca.crt'
-      - 'PORT=8081'
+      - 'PORT=58088'
       - 'SIGNAL_JETSTREAM_URL=nats://nats:4222'
       - 'USE_JETSTREAM_STORE_DEFAULT=true'
   - name: ai-config

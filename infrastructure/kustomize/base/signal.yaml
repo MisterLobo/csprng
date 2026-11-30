@@ -56,13 +56,13 @@ spec:
           livenessProbe:
             httpGet:
               path: /healthz
-              port: 8081
+              port: 58088
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
               path: /readyz
-              port: 8081
+              port: 58088
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -92,8 +92,8 @@ spec:
       name: socketio
       port: 33001
       targetPort: socketio-port
-    - port: 8081
-      targetPort: 8081
+    - port: 58088
+      targetPort: 58088
       name: http
     - port: 61666
       targetPort: 61666
@@ -127,4 +127,4 @@ spec:
               service:
                 name: signal
                 port:
-                  number: 8081
+                  number: 58088
