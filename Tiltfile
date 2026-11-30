@@ -365,7 +365,7 @@ if mode == 'fullstack':
 
     # Core pulls the pinned in-cluster ref built by core-image; it needs no
     # host push bridge (TKT-425). HTTP forward unchanged; gRPC local side
-    # remapped to 150051 because host core dev owns 50051.
+    # remapped to 15051 because host core dev owns 50051.
     k8s_resource(
         workload='core',
         port_forwards=['8080', '15051:50051'],
