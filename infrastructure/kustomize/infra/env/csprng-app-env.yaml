@@ -1,10 +1,11 @@
-# Shared in-cluster runtime env for dev apps (TKT-425): the non-secret values
-# previously baked into infrastructure/dockerfiles/core.Dockerfile, moved to
-# ONE ConfigMap consumed via envFrom by every app that needs them. Per-app
-# values (PORT, GRPC_PORT, OTEL_SERVICE_NAME) stay in each app's own
-# manifest/ConfigMap; secrets (OPENBAO_TOKEN, CSPRNG_AVAILABILITY_CURSOR_SECRET)
-# stay in Secrets. Values below are byte-identical to the former Dockerfile
-# ENV lines (core.Dockerfile:34-43 and :55-64 at the removal commit).
+# Shared in-cluster runtime env for dev apps (TKT-425): NON-SECRET values
+# only, consumed via envFrom by every app that needs them. Core-specific
+# non-secret values live in core-config; credential-bearing values
+# (DATABASE_URL, VALKEY_URL — both embed the repo's dev password) were moved
+# to the cluster-only Secret core-openbao, along with OPENBAO_TOKEN and every
+# minting/assertion credential (join-ticket, tenant-admin assertion, Stripe
+# secret/webhook, booking signing, availability cursor, Vault token). None of
+# those keys belong in any shared ConfigMap.
 # This ConfigMap lives in infra/ (Tilt-managed, not data/): no PVC concern;
 # it is loaded by overlays/infra (fullstack) and overlays/staging (staging).
 apiVersion: v1
@@ -16,12 +17,11 @@ metadata:
     environment: dev
     runtime: infra
 data:
-  DATABASE_URL: 'postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8'
   NATS_URL: 'nats://nats:4222'
   OPENBAO_ADDR: 'https://openbao:8200'
   OPENBAO_CACERT: '/app/certs/dev-ca.crt'
   VALKEY_ADDR: 'valkey:6380'
-  VALKEY_URL: 'rediss://default:valkey-dev-password@valkey:6380'
   VALKEY_TLS_CA: '/app/certs/dev-ca.crt'
   OTEL_EXPORTER_OTLP_ENDPOINT: 'otel-collector:4317'
   TEMPORAL_ADDRESS: 'temporal:7233'
+  SEAWEEDFS_MASTER: 'seaweedfs-master:9333'
