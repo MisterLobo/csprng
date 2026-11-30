@@ -196,6 +196,10 @@ Live build failed inside `socketioxide 0.18.7` (`E0284`/`E0283` on `engine_svc.p
 
 Added `--cache=true`, `--cache-repo=10.43.109.94:5000/csprng/build-cache` and `--cache-ttl=336h` to the generic Job template in `6c30a473a` (`Refs: TKT-427`), and the same to Core's Job in `9531f41c9` (`Refs: TKT-425`). Kaniko caches RUN/COPY layers in the in-cluster registry (`--cache-run-layers` defaults true per the Kaniko README), so crate/uv downloads in stable early layers are reused on rebuilds. Limiting rule from the docs: after a cache miss, later layers are built without consulting the cache — keep base/toolchain steps stable to preserve hits.
 
+### By-addition correction (2026-11-30) — kernel headers + pip warning
+
+Live build failed in `mediasoup-sys 0.24.0`'s bundled OpenSSL: `fatal error: linux/mman.h: No such file or directory` while compiling `crypto_mem_sec.c`. Added `linux-headers` to the alpine builder apk set in commit `2d6f851b3` (`Refs: TKT-427`). The repeated `WARNING: Running pip as the 'root' user …` lines were noise from build-script pip calls; `ENV PIP_ROOT_USER_ACTION=ignore` in the **builder stage only** suppresses them without touching runtime config (the two-tier env rule concerns deployment values, not tool behaviour). Forced rebuild required.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
