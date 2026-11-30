@@ -188,6 +188,10 @@ Live Kaniko build failed: `/usr/bin/python3: No module named pip` → `mediasoup
 
 User ruling: "fix app yaml each has grpc, http ports must use same port as dev", with gateway/admin/web excluded (no gRPC ports). Chosen values are the dev.sh numbers: core `8080`/`50051`, signal `8081`/`61666`, ai `8082`/`50053`, ops `8083`/`50054`. Commit `51a6f9508` (`Refs: TKT-427`) adds `name: grpc` containerPort + Service port to core/signal/ai/ops, changes signal's HTTP from stale 58088 to 8081 (probes + Ingress backend + staging Tilt forward updated), changes ai/ops HTTP from 8080 to 8082/8083 with probes corrected to `/healthz`/`/readyz`, and sets the matching PORT/GRPC_PORT literals in `core-config`/`signal-config`/`ai-config`/`ops-config`. A foreign uncommitted `ENV=staging` hunk in `base/kustomization.yaml` was deliberately left out of the staged patch (filtered via `git apply --cached`) and remains in the working tree for its owner.
 
+### By-addition correction (2026-11-30) — pin the workspace Cargo.lock for Signal
+
+Live build failed inside `socketioxide 0.18.7` (`E0284`/`E0283` on `engine_svc.poll_ready`) because the lockless Kaniko context resolved `engineioxide 0.17.9` (published 2026-11-01), which adds a second `tower_service::Service` impl; root `Cargo.lock:2172` pins the known-good `0.17.7`. Commit `466780fcc` (`Refs: TKT-427`) stages repo-root `Cargo.lock` into the Signal tarball via the intrinsic `APP_EXTRA_PATHS`, adds `COPY Cargo.lock ./` and `cargo build --release --locked` to the Dockerfile, and removes the ineffective env assignments from the Tilt `local_resource` cmd (the intrinsic defaults now own the context). Read-only staging probe: tarball contains `Cargo.lock` + `./proto/`, no stray `gen/`/`scheduler.txt`. Forced rebuild required.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
