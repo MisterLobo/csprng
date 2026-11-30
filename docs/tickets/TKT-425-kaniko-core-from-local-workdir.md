@@ -322,6 +322,10 @@ The just-landed note above is SUPERSEDED: `kubectl apply -k ... --load-restricto
 
 Live Core log showed two fatal gates under the committed `ENV=staging`: `market_mint skipped: database unreachable … 127.0.0.1:5432` and `server: refusing production boot with DEBUG=1` (`debug_logging.go:118-124`, `server.go:1035`). Commit `7357d22f7` (`Refs: TKT-425`) sets `DEBUG=0` in `core-config` (keeping `ENV=staging` as the user ruled) and translates the host `.env` DSN from `localhost:5432`/`[::1]:5432` to the in-cluster `postgres:5432` before mirroring it into Secret `core-openbao`. Other production boot gates found by grep (`server.go:477,486,494,574,591,607,1071,1742`) remain as live follow-ups; no agent can satisfy them without the user's run.
 
+### By-addition correction (2026-11-30) — RLS venue gate for prod-shaped boot
+
+Live log: `server: live.session boot refused — relaxed venue opt-in refused in production` (`live_session_trigger.go:1095-1097`). Commit `158fac951` (`Refs: TKT-425`) removes `CSPRNG_LIVE_SESSION_RELAXED_VENUE=1` from `core-config`, sets `CSPRNG_RECORD_ALLOW_PLAINTEXT=0`, and points the mirrored DSN at the sanctioned `csprng_app` role (`NOSUPERUSER NOBYPASSRLS`, `role-init.sql:34,41`) instead of the superuser `csprng`, translating host `.env` DSNs accordingly. With the relaxed opt-in gone, the live session lane measures the real RLS venue and refuses if the role is superuser/BYPASSRLS — which is the intended production posture.
+
 ## Risks / open questions
 
 - The hook script runs `kubectl` on the host and is invoked by Tilt (user-owned runtime); agents never run it.
