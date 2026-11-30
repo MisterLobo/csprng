@@ -25,13 +25,39 @@ configMapGenerator:
       - PORT=3000
   - name: core-config
     literals:
-      - PORT=8080
-      - GRPC_PORT=50051
-      - OTEL_SERVICE_NAME=csprng-core
-      - LOG_LEVEL=info
-      - CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops
-      - CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey
-      - CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180
+      - 'AI_GRPC_URL=localhost:50053'
+      - 'BOOKING_READ_AUDIT=1'
+      - 'CONSUMER_PAYMENT_BACKEND=stripe'
+      - 'CSPRNG_APP_BASE_URL=csprng.io:3002'
+      - 'CSPRNG_AUTO_MIGRATE=1'
+      - 'CSPRNG_AVAILABILITY_CURSOR_EPHEMERAL=1'
+      - 'CSPRNG_BOOKING_PAYMENT_NOOP=1'
+      - 'CSPRNG_DEFAULT_APP_SLUG=ggwp'
+      - 'CSPRNG_EMBEDDING_SERVICE_ADDR=localhost:50053'
+      - 'CSPRNG_LIVE_SESSION_RELAXED_VENUE=1'
+      - 'CSPRNG_LIVE_VALKEY=$VALKEY_URL'
+      - 'CSPRNG_MARKET_MINT_CONSUMER=1'
+      - 'CSPRNG_MINT_TRANSIT=1'
+      - 'CSPRNG_PII_READ_SWITCH=1'
+      - 'CSPRNG_RECORD_ALLOW_PLAINTEXT=1'
+      - 'CSPRNG_RECORD_PEER_IDS="signal,gateway"'
+      - 'CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1'
+      - 'CSPRNG_STRIPE_DEV_WIRE=1'
+      - 'CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS=spiffe://mesh/gateway'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
+      - 'DEBUG=1'
+      - 'ENV=development'
+      - 'GRACE_PERIOD_DURATION_SECONDS=3600'
+      - 'GRPC_PORT=50051'
+      - 'LOG_LEVEL=debug'
+      - 'NATS_TLS_CA=../../infrastructure/certs/dev-ca.crt'
+      - 'OPAQUE_GRPC_HOST='
+      - 'OTEL_SERVICE_NAME=csprng-core'
+      - 'PAYMENTS_BACKEND=stripe'
+      - 'PORT=8080'
+      - 'STRIPE_PUBLISHABLE_KEY=pk_test_51UbVdIHMAa8GfovObdQ7xa2agXDFzWI9BglBV8VqDCaT7I6Ow6gF3L6i6tB2kCHz78WKXZdAFml4jztNyhK7JmqX00vbVhTBWX'
   - name: signal-config
     literals:
       - PORT=8080

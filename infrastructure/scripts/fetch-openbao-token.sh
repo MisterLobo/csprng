@@ -134,15 +134,16 @@ sync_secret() {
   add_secret_from_env DATABASE_URL "$DEV_DATABASE_URL"
   add_secret_from_env VALKEY_URL "$DEV_VALKEY_URL"
   local key
-  # VAULT_TOKEN is deliberately NOT mirrored: no cmd/core read site exists;
-  # the OpenBao client uses OPENBAO_TOKEN (transit.go:104). It is host residue.
+  # VAULT_TOKEN IS mirrored: credential-shaped by name, even though cmd/core
+  # uses OPENBAO_TOKEN (transit.go:104). It must never land in a ConfigMap.
   for key in \
     CSPRNG_JOIN_TICKET_SECRET \
     CSPRNG_TENANT_ADMIN_ASSERTION_SECRET \
     STRIPE_SECRET_KEY \
     STRIPE_WH_SECRET \
     CSPRNG_BOOKING_NOOP_SIGNING_KEY \
-    CSPRNG_AVAILABILITY_CURSOR_SECRET; do
+    CSPRNG_AVAILABILITY_CURSOR_SECRET \
+    VAULT_TOKEN; do
     add_secret_from_env "$key"
   done
   if [ "${#SECRET_ARGS[@]}" -eq 0 ]; then
