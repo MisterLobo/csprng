@@ -1,6 +1,8 @@
 #!/bin/bash
 # setup-local.sh - Set up local k3d cluster for csprng development
-# Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
+# ROOTLESS: run as the current non-root user with DOCKER_HOST pointing at your
+#          own rootless Docker socket. No privilege escalation, no privileged ports.
+# Usage: ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
 #          [--observability (deprecated — always on)] [--mtls] [-h|--help]
 #   --infra-only   Native-dev mode: hand off to Tilt in `infra-only` mode
 #                  (infra in k8s, apps natively on the host reaching infra via
@@ -65,10 +67,13 @@ MTLS="false"
 
 print_usage() {
   cat <<'USAGE'
-Usage: sudo ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
+Usage: ./infrastructure/scripts/setup-local.sh [--infra-only] [--staging] [--recreate]
          [--observability (deprecated — always on)] [--mtls] [-h|--help]
 
 Set up local k3d cluster for csprng development, then hand off to Tilt.
+Runs entirely as the invoking non-root user (rootless). Before any cluster
+command the script refuses root, requires DOCKER_HOST to point at an existing
+socket owned by you, and requires the daemon to report rootless.
 Dev always runs through Tilt: this script provisions the cluster + data-plane
 infra (Kustomize static manifests, no Helm) and execs into `tilt up`.
 
@@ -94,12 +99,12 @@ Options:
   -h, --help
       Show this help and exit.
 
-Examples:
-  sudo ./infrastructure/scripts/setup-local.sh                           # fullstack (default)
-  sudo ./infrastructure/scripts/setup-local.sh --infra-only              # native dev via Tilt
-  sudo ./infrastructure/scripts/setup-local.sh --infra-only --observability  # deprecated flag; stack is always on
-  sudo ./infrastructure/scripts/setup-local.sh --staging                  # staging on the local cluster
-  sudo ./infrastructure/scripts/setup-local.sh --mtls                     # mutual TLS
+Examples (run as your normal user, with DOCKER_HOST exported):
+  ./infrastructure/scripts/setup-local.sh                           # fullstack (default)
+  ./infrastructure/scripts/setup-local.sh --infra-only              # native dev via Tilt
+  ./infrastructure/scripts/setup-local.sh --infra-only --observability  # deprecated flag; stack is always on
+  ./infrastructure/scripts/setup-local.sh --staging                  # staging on the local cluster
+  ./infrastructure/scripts/setup-local.sh --mtls                     # mutual TLS
 USAGE
 }
 
@@ -162,6 +167,47 @@ else
   TILT_MODE="fullstack"
 fi
 
+# Rootless preflight — fail closed BEFORE any cluster command. Machine-specific
+# socket paths and usernames are deliberately not hardcoded here: DOCKER_HOST
+# is inherited from the invoking environment and validated, never rewritten.
+rootless_preflight() {
+  if [ "$(id -u)" -eq 0 ]; then
+    echo "Error: setup-local.sh must run as a non-root user (rootless); refusing." >&2
+    return 2
+  fi
+  if [ -z "${DOCKER_HOST:-}" ]; then
+    echo "Error: DOCKER_HOST is not set; export it to your rootless Docker socket." >&2
+    return 2
+  fi
+  case "$DOCKER_HOST" in
+    unix://*)
+      ROOTLESS_SOCKET="${DOCKER_HOST#unix://}"
+      ;;
+    *)
+      echo "Error: DOCKER_HOST must be a unix:// socket for the rootless preflight." >&2
+      return 2
+      ;;
+  esac
+  if [ ! -S "$ROOTLESS_SOCKET" ]; then
+    echo "Error: DOCKER_HOST socket does not exist; start your rootless Docker daemon." >&2
+    return 2
+  fi
+  ROOTLESS_SOCKET_UID="$(stat -c '%u' "$ROOTLESS_SOCKET" 2>/dev/null || true)"
+  if [ -z "$ROOTLESS_SOCKET_UID" ] || [ "$ROOTLESS_SOCKET_UID" != "$(id -u)" ]; then
+    echo "Error: DOCKER_HOST socket is not owned by the invoking user; refusing." >&2
+    return 2
+  fi
+  if ! command -v docker >/dev/null 2>&1; then
+    echo "Error: 'docker' binary not found in PATH; cannot verify a rootless daemon." >&2
+    return 2
+  fi
+  if ! docker info --format '{{.SecurityOptions}}' 2>/dev/null | grep -qi 'rootless'; then
+    echo "Error: Docker daemon is not rootless; refusing (rootful daemon unsupported)." >&2
+    return 2
+  fi
+}
+rootless_preflight || exit 2
+
 echo "=== csprng local cluster setup ==="
 echo "Cluster: $CLUSTER_NAME"
 echo "Registry: $REGISTRY_NAME"
@@ -180,8 +226,8 @@ create_cluster() {
     --registry-create "$REGISTRY_NAME" \
     --registry-config "$REGISTRIES_CONFIG" \
     --k3s-arg "--disable=traefik@server:0" \
-    --port "80:80@loadbalancer" \
-    --port "443:443@loadbalancer" \
+    --port "${HTTP_HOST_PORT:-30080}:80@loadbalancer" \
+    --port "${HTTPS_HOST_PORT:-30443}:443@loadbalancer" \
     --k3s-arg "--disable=metrics-server@server:0"
 }
 if [ "$RECREATE" = "true" ]; then
@@ -208,24 +254,9 @@ kubectl cluster-info
 # (e.g. k3d-dispatch-dev). Tilt and kubectl must target this cluster.
 kubectl config use-context "k3d-$CLUSTER_NAME" >/dev/null
 
-# Share cluster access with the invoking (non-root) user: merge this
-# kubeconfig into theirs so plain (non-sudo) kubectl/Tilt target k3d-csprng too.
-# (No-op when run as root directly.)
-if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
-  USER_HOME="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
-  if [ -n "$USER_HOME" ]; then
-    SRC_KUBE="${KUBECONFIG:-$HOME/.kube/config}"
-    USER_KUBE="$USER_HOME/.kube/config"
-    mkdir -p "$USER_HOME/.kube"
-    [ -f "$USER_KUBE" ] || install -o "$SUDO_USER" -m 600 /dev/null "$USER_KUBE"
-    KUBECONFIG="$SRC_KUBE:$USER_KUBE" kubectl config view --flatten > "$USER_KUBE.merged"
-    kubectl --kubeconfig="$USER_KUBE.merged" config use-context "k3d-$CLUSTER_NAME" >/dev/null
-    mv "$USER_KUBE.merged" "$USER_KUBE"
-    chown -R "$SUDO_USER:$(id -gn "$SUDO_USER")" "$USER_HOME/.kube"
-    chmod 600 "$USER_KUBE"
-    echo "Shared kubeconfig with $SUDO_USER ($USER_KUBE → k3d-$CLUSTER_NAME)."
-  fi
-fi
+# Kubeconfig: k3d writes the cluster entry into the invoking user's KUBECONFIG
+# (the same non-root user that creates the cluster). No user-switch merge and no
+# HOME rewrite: the rootless run owns its kubeconfig directly.
 
 # Step 3: Namespace. Postgres is applied by the overlay in step 6 (after certs).
 echo "[3/9] Installing namespace..."
@@ -307,11 +338,9 @@ echo "OpenBao token is manual: run infrastructure/scripts/openbao-status.sh, the
 
 # Step 9: Hand off to Tilt. Tilt UI shows live status for all infra workloads —
 # no need to wait sequentially here. Tilt blocks by design so it replaces this
-# script via exec. Tilt must never run as root: under sudo it is re-executed
-# as the invoking user ($SUDO_USER).
+# script via exec. Tilt runs as the current (non-root) user; DOCKER_HOST is
+# inherited from the environment and was validated by the preflight above.
 # --staging → `staging`, --infra-only → `infra-only`, otherwise `fullstack`.
-# Tilt blocks by design, so it replaces this script via exec. Tilt must never
-# run as root: under sudo it is re-executed as the invoking user ($SUDO_USER).
 if ! command -v tilt >/dev/null 2>&1; then
   echo "Error: 'tilt' binary not found in PATH; cannot hand off to Tilt." >&2
   echo "Install Tilt (https://docs.tilt.dev/install.html), then run: tilt up -- --mode=$TILT_MODE" >&2
@@ -321,39 +350,11 @@ fi
 # Tiltfile lives at the repo root; this script may be invoked from any CWD.
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 
-DOCKER_HOST="unix:///run/user/1001/docker.sock"
 FORCE_CORE_IMAGE=1
 CORE_KANIKO_WATCH_SECONDS=900
-if [ "${EUID:-$(id -u)}" -eq 0 ]; then
-  INVOKING_USER="${SUDO_USER:-}"
-  if [ -z "$INVOKING_USER" ] || [ "$INVOKING_USER" = "root" ]; then
-    echo "Error: refusing to run Tilt as root (no invoking non-root user found)." >&2
-    echo "Re-run this script via 'sudo' as a normal user, or launch Tilt manually:" >&2
-    echo "  tilt up -- --mode=$TILT_MODE" >&2
-    exit 1
-  fi
-  # Under sudo, HOME is typically /root, which would mis-resolve the invoking
-  # user's kubeconfig (~/.kube). Restore the invoking user's HOME instead.
-  TILT_HOME="${HOME:-/root}"
-  if [ "$TILT_HOME" = "/root" ]; then
-    RESOLVED_HOME="$(getent passwd "$INVOKING_USER" 2>/dev/null | cut -d: -f6 || true)"
-    if [ -n "$RESOLVED_HOME" ]; then
-      TILT_HOME="$RESOLVED_HOME"
-    fi
-  fi
-  echo ""
-  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $INVOKING_USER)..."
-  echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
-  cd "$REPO_ROOT" || exit 1
-  if command -v runuser >/dev/null 2>&1; then
-    exec runuser -u "$INVOKING_USER" -- env "HOME=$TILT_HOME" env "DOCKER_HOST=$DOCKER_HOST" tilt up -- --mode="$TILT_MODE"
-  else
-    exec sudo -u "$INVOKING_USER" env "HOME=$TILT_HOME" tilt up -- --mode="$TILT_MODE"
-  fi
-else
-  echo ""
-  echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
-  echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
-  cd "$REPO_ROOT" || exit 1
-  exec tilt up -- --mode="$TILT_MODE"
-fi
+
+echo ""
+echo "[9/9] Handing off to Tilt (mode: $TILT_MODE, user: $(id -un))..."
+echo "Running from $REPO_ROOT: tilt up -- --mode=$TILT_MODE"
+cd "$REPO_ROOT" || exit 1
+exec tilt up -- --mode="$TILT_MODE"
