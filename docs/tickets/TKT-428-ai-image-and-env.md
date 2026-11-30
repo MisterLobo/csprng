@@ -159,6 +159,10 @@ User-reported failure: Kaniko `uv sync --frozen --no-dev` → `hatchling.build.b
 | `infrastructure/dockerfiles/ai.Dockerfile` (README build input) | 2026-11-30 | 40031aa1a |
 | `infrastructure/scripts/ensure-app-image.sh` (`ai)` intrinsic allowlist only) | 2026-11-30 | 40031aa1a |
 
+### By-addition correction (2026-11-30) — Dockerfile EXPOSE follows bound ports
+
+Commit `53787fe44` (`Refs: TKT-428`) sets AI `EXPOSE 8082` + `EXPOSE 50053` and points HEALTHCHECK at `8082/healthz`. Deployment env/config ports are unchanged.
+
 ## Risks / open questions
 
 - AI still uses the generic Kaniko hook (host-side tarball) — temporary until remote/local git are in sync (TKT-425/427 ruling).

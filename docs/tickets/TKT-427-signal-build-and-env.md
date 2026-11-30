@@ -200,6 +200,10 @@ Added `--cache=true`, `--cache-repo=10.43.109.94:5000/csprng/build-cache` and `-
 
 Live build failed in `mediasoup-sys 0.24.0`'s bundled OpenSSL: `fatal error: linux/mman.h: No such file or directory` while compiling `crypto_mem_sec.c`. Added `linux-headers` to the alpine builder apk set in commit `2d6f851b3` (`Refs: TKT-427`). The repeated `WARNING: Running pip as the 'root' user …` lines were noise from build-script pip calls; `ENV PIP_ROOT_USER_ACTION=ignore` in the **builder stage only** suppresses them without touching runtime config (the two-tier env rule concerns deployment values, not tool behaviour). Forced rebuild required.
 
+### By-addition correction (2026-11-30) — Dockerfile EXPOSE follows bound ports
+
+User ruling: "Dockerfiles should expose the bound ports". Commit `d5eaeffbf` (`Refs: TKT-427`) sets Signal `EXPOSE 8081` + `EXPOSE 61666` and its HEALTHCHECK to `8081/healthz`, and adds Core `EXPOSE 50051` with `/healthz`, plus Ops `EXPOSE 8083`/`50054` with `/healthz`. These are metadata/health lines only; no bound port or Kustomize Service changed.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
