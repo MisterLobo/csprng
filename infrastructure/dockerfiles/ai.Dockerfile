@@ -5,8 +5,8 @@ WORKDIR /app
 # Install uv for fast package management
 RUN pip install uv
 
-# Copy requirements
-COPY pyproject.toml uv.lock ./
+# Copy requirements (README.md is a hatchling build input, pyproject.toml:5)
+COPY pyproject.toml uv.lock README.md ./
 RUN uv sync --frozen --no-dev
 
 # Copy source

@@ -131,11 +131,11 @@ if mode != 'infra-only':
 
 # AI image (TKT-428): same in-cluster Kaniko path as Signal, using the
 # generic parameterised assets. ensure-app-image.sh packages the Python
-# project's allowlisted inputs (pyproject.toml, uv.lock, src) into the shared
-# build-context PVC; the rendered ai-kaniko Job pushes :latest and :staging
+# project's intrinsic allowlist (pyproject.toml, uv.lock, src, README.md) into
+# the shared build-context PVC; the rendered ai-kaniko Job pushes :latest and :staging
 # to the pinned registry. Guarded off infra-only, which builds no images.
 if mode != 'infra-only':
-    local_resource('ai-image', cmd='APP_CONTEXT_FILES="pyproject.toml uv.lock src" ./infrastructure/scripts/ensure-app-image.sh ai apps/ai', labels=['apps'], resource_deps=['registry'])
+    local_resource('ai-image', cmd='./infrastructure/scripts/ensure-app-image.sh ai apps/ai', labels=['apps'], resource_deps=['registry'])
     # Read-only build-log watcher: no deps by design (the Job is applied on
     # demand by ai-image; a warm tilt up has no Job to gate on).
     local_resource('ai-kaniko-logs', cmd='JOB_NAME=ai-kaniko ./infrastructure/scripts/watch-app-kaniko-logs.sh', labels=['apps'])

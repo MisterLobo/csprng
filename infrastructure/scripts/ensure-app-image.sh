@@ -77,6 +77,12 @@ case "$APP" in
     APP_CONTEXT_FILES="${APP_CONTEXT_FILES:-Cargo.toml build.rs src config}"
     APP_EXTRA_PATHS="${APP_EXTRA_PATHS:-proto Cargo.lock}"
     ;;
+  ai)
+    # TKT-428: pyproject.toml:5 pins readme = "README.md"; hatchling's
+    # editable build fails without it. Keep this contract intrinsic: Tilt
+    # inline VAR=value assignments were proven unreliable (TKT-427).
+    APP_CONTEXT_FILES="${APP_CONTEXT_FILES:-pyproject.toml uv.lock src README.md}"
+    ;;
 esac
 
 NAMESPACE="${NAMESPACE:-csprng}"
