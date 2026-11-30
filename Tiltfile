@@ -366,7 +366,7 @@ if mode == 'fullstack':
     # Runtime port-forwards
     k8s_resource(
         workload='gateway',
-        port_forwards='3000',
+        port_forwards=['3000', '15505:55005'],
         resource_deps=['registry-port-forward'],
     )
 
@@ -375,7 +375,7 @@ if mode == 'fullstack':
     # remapped to 15051 because host core dev owns 50051.
     k8s_resource(
         workload='core',
-        port_forwards='8080',
+        port_forwards=['8080', '15051:50051'],
         resource_deps=['core-image', 'openbao-token'],
     )
 
@@ -387,13 +387,13 @@ if mode == 'fullstack':
 
     k8s_resource(
         workload='ai',
-        port_forwards='8082',
+        port_forwards=['8082', '15053:50053'],
         resource_deps=['registry-port-forward'],
     )
 
     k8s_resource(
         workload='ops',
-        port_forwards='8083',
+        port_forwards=['8083', '15054:50054'],
         resource_deps=['registry-port-forward'],
     )
 
@@ -407,12 +407,12 @@ if mode == 'staging':
     runtime_images(staging=True)
 
     # STAGING MODE RESOURCES
-    k8s_resource(workload='gateway', port_forwards=['13000:3000'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='gateway', port_forwards=['13000:3000', '15505:55005'], resource_deps=['registry-port-forward'])
     # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
-    k8s_resource(workload='core', port_forwards='8080', resource_deps=['core-image', 'openbao-token'])
+    k8s_resource(workload='core', port_forwards=['8080', '15051:50051'], resource_deps=['core-image', 'openbao-token'])
     k8s_resource(workload='signal', port_forwards=['8081:8080'], resource_deps=['registry-port-forward'])
-    k8s_resource(workload='ai', port_forwards=['8082:8080'], resource_deps=['registry-port-forward'])
-    k8s_resource(workload='ops', port_forwards=['8083:8080'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ai', port_forwards=['8082:8080', '15053:50053'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='ops', port_forwards=['8083:8080', '15054:50054'], resource_deps=['registry-port-forward'])
 
 # =============================================================================
 # Mode: infra-only — Tilt-managed infra in k8s + native apps on host
