@@ -28,7 +28,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /core ./cmd/core
 FROM alpine:3.20 AS development
 WORKDIR /app
 RUN apk add --no-cache ca-certificates git
-COPY --from=builder /app/core /app/core
+COPY --from=builder /core /app/core
 ENV PORT=8080 \
     GRPC_PORT=50051 \
     DATABASE_URL=postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8 \
@@ -48,7 +48,7 @@ COPY . .
 FROM scratch AS production
 WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
-COPY --from=builder /app/core /app/core
+COPY --from=builder /core /app/core
 ENV PORT=8080 \
     GRPC_PORT=50051 \
     DATABASE_URL=postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8 \
