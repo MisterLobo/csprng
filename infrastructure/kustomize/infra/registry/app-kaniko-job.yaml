@@ -74,6 +74,9 @@ spec:
             - --destination=10.43.109.94:5000/csprng/__APP__:latest
             - --destination=10.43.109.94:5000/csprng/__APP__:staging
             - --insecure
+            - --cache=true
+            - --cache-repo=10.43.109.94:5000/csprng/build-cache
+            - --cache-ttl=336h
             - --verbosity=info
           volumeMounts:
             - name: workspace
