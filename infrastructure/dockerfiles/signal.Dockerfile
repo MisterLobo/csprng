@@ -7,7 +7,8 @@ FROM rust:1.95-alpine AS builder
 WORKDIR /app
 
 # Install build dependencies
-RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++
+RUN apk add --no-cache musl-dev pkgconfig openssl-dev python3 make g++ \
+    && rustup component add rustfmt
 
 # Copy manifests, shared contracts and source, then build directly
 COPY Cargo.toml build.rs ./
