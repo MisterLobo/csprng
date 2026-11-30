@@ -306,6 +306,10 @@ No key is duplicated across the two ConfigMaps; credentials appear only in the S
 - `TILT_UNCHANGED_OK` (Core deps still `['core-image','openbao-token']` in both built modes); `ALL_CERT_CENTRALIZATION_CHECKS_OK`; `gate-doc-integrity --quiet` → `REGRESSION=0`; stamp-order/future → `PASS` ✅
 - Disclosure: no standalone `kustomize` binary and `kubectl` forbidden by R5, so the hashed-name rewrite was verified by the committed `files:` entry and the existing `postgres-role-init` nameReference precedent, not by a live render. ✅
 
+### By-addition correction (2026-11-30) — kustomize load restrictor for the shared CA
+
+Live Tilt startup failed: `accumulating resources from '../../infra': file '/infrastructure/certs/dev-ca.crt' is not in or below '/infrastructure/kustomize/infra'`. The `csprng-dev-ca` configMapGenerator uses `files: ../../certs/dev-ca.crt`, which kustomize's default `LoadRestrictionsRootOnly` refuses. Verified Tilt's `kustomize(path, kustomize_bin=None, flags=[])` accepts extra build flags (https://docs.tilt.dev/api.html#api.kustomize) and `kubectl kustomize --help` documents `--load-restrictor='LoadRestrictionsRootOnly'` with `LoadRestrictionsNone` as the escape. Added `flags=['--load-restrictor=LoadRestrictionsNone']` to all three `kustomize()` calls (`overlays/staging`, `overlays/infra`, `base`) in commit `91c988292`; a read-only render of `overlays/staging` then exited 0. Tradeoff recorded: this breaks relocatability of that kustomization (the cert is generated outside the kustomize root by `generate-certs.sh`); the alternative — copying generated cert bytes into the kustomize tree — is a separate, larger change and would duplicate generated material.
+
 ## Risks / open questions
 
 - The hook script runs `kubectl` on the host and is invoked by Tilt (user-owned runtime); agents never run it.
