@@ -150,10 +150,21 @@ sync_secret() {
     STRIPE_SECRET_KEY \
     STRIPE_WH_SECRET \
     CSPRNG_BOOKING_NOOP_SIGNING_KEY \
-    CSPRNG_AVAILABILITY_CURSOR_SECRET \
     VAULT_TOKEN; do
     add_secret_from_env "$key"
   done
+  # Prod boot requires a STABLE availability cursor secret >= 16 bytes
+  # (server.go:1073). The host dev .env often carries a short value; derive
+  # a deterministic 64-byte hex from it so restarts keep one cursor identity.
+  # Never print the source or derived value.
+  local cursor=""
+  cursor="$(env_value CSPRNG_AVAILABILITY_CURSOR_SECRET)"
+  if [ -n "$cursor" ] && [ "${#cursor}" -lt 16 ]; then
+    cursor="$(printf '%s' "$cursor" | sha256sum | cut -d' ' -f1)"
+    SECRET_ARGS+=("--from-literal=CSPRNG_AVAILABILITY_CURSOR_SECRET=${cursor}")
+    echo "  CSPRNG_AVAILABILITY_CURSOR_SECRET: included (derived, stable, 64 bytes)."
+    cursor=""
+  fi
   if [ "${#SECRET_ARGS[@]}" -eq 0 ]; then
     echo "Error: no Core credential values available to mirror into Secret core-openbao." >&2
     return 1
