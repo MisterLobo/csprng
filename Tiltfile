@@ -103,6 +103,12 @@ if mode != 'infra-only':
 # push bridge; the other four still use registry-port-forward.
 if mode != 'infra-only':
     local_resource('core-image', cmd='./infrastructure/scripts/ensure-core-image.sh', labels=['apps'], resource_deps=['registry'])
+    # Build-log visibility (TKT-425): the read-only watcher streams
+    # `kubectl logs -f` for the core-kaniko Job's pod into the Tilt UI.
+    # NO resource_deps by design (as with pgtest-kaniko-logs): the Job is
+    # applied on demand by core-image, so gating here would fail on a warm
+    # tilt up with no Job. Absent Job = prompt no-op, exit 0 always.
+    local_resource('core-kaniko-logs', cmd='./infrastructure/scripts/watch-core-kaniko-logs.sh', labels=['apps'])
 
 # pgtest image repopulation: no-op when csprng/pgtest:latest is already in
 # the registry (probe 200); Kaniko rebuild only when absent (404). If a
