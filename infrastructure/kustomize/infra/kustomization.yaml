@@ -25,6 +25,7 @@ resources:
   - pgadmin/deployment.yaml
   - temporal/
   - observability/
+  - env/csprng-app-env.yaml
 
 # TKT-196 L1 durability: the dev app-role declaration SQL is a single source
 # (`percona/role-init.sql`), packed into a ConfigMap here so the postgres

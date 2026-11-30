@@ -24,6 +24,9 @@ spec:
           ports:
             - containerPort: 8080
               name: http
+          envFrom:
+            - configMapRef:
+                name: csprng-app-env
           env:
             - name: PORT
               valueFrom:

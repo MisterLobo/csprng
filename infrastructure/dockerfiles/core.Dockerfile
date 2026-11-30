@@ -13,34 +13,16 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /core ./cmd/core
 
-# In-cluster runtime env (TKT-425): the SET exported by
-# apps/core/scripts/dev.sh:98-151, translated from localhost -> in-cluster
-# Service DNS. Baked into the image so a pod needs no per-app env file;
-# deployment-time overrides stay in infrastructure/kustomize/base/core.yaml.
-# OPENBAO_TOKEN is deliberately NOT set here (hand-delivered at runtime).
-# This block is repeated in `development` and `production` because the Kaniko
-# Job has no --target, so Kaniko builds the final stage (`production`); an
-# ENV in `development` alone would not reach the delivered image.
-# The dev CA (CN=csprng-dev-CA) is copied from the Kaniko context (the hook
-# tars it in), matching dev.sh's OPENBAO_CACERT / VALKEY_TLS_CA defaults.
+# Runtime env (TKT-425) is supplied by the POD via ConfigMap csprng-app-env
+# (envFrom in base/core.yaml), not baked into this image. Secrets stay in
+# Secrets. The dev CA (CN=csprng-dev-CA) is still copied from the Kaniko
+# context so OPENBAO_CACERT / VALKEY_TLS_CA paths resolve inside the image.
 
 # Development stage (used by Tilt for live update)
 FROM alpine:3.20 AS development
 WORKDIR /app
 RUN apk add --no-cache ca-certificates git
 COPY --from=builder /core /app/core
-ENV PORT=8080 \
-    GRPC_PORT=50051 \
-    DATABASE_URL=postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8 \
-    NATS_URL=nats://nats:4222 \
-    OPENBAO_ADDR=https://openbao:8200 \
-    OPENBAO_CACERT=/app/certs/dev-ca.crt \
-    VALKEY_ADDR=valkey:6380 \
-    VALKEY_URL=rediss://default:valkey-dev-password@valkey:6380 \
-    VALKEY_TLS_CA=/app/certs/dev-ca.crt \
-    OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 \
-    OTEL_SERVICE_NAME=csprng-core \
-    TEMPORAL_ADDRESS=temporal:7233
 COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 # Live update syncs source here; for Go, a restart is needed after sync
 COPY . .
@@ -50,18 +32,6 @@ FROM scratch AS production
 WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /core /app/core
-ENV PORT=8080 \
-    GRPC_PORT=50051 \
-    DATABASE_URL=postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8 \
-    NATS_URL=nats://nats:4222 \
-    OPENBAO_ADDR=https://openbao:8200 \
-    OPENBAO_CACERT=/app/certs/dev-ca.crt \
-    VALKEY_ADDR=valkey:6380 \
-    VALKEY_URL=rediss://default:valkey-dev-password@valkey:6380 \
-    VALKEY_TLS_CA=/app/certs/dev-ca.crt \
-    OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 \
-    OTEL_SERVICE_NAME=csprng-core \
-    TEMPORAL_ADDRESS=temporal:7233
 COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 
 EXPOSE 8080
