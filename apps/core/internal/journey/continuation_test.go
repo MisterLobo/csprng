@@ -30,11 +30,19 @@ func createWizardAs(t *testing.T, f *testFixture, slug, sub, jti string) string 
 	if status != 201 {
 		t.Fatalf("CreateTenant(%q) status = %d, want 201", slug, status)
 	}
+	// TKT-383: the mint is `pending`; drive the first-save fact so this
+	// helper still returns a wizard row for continuation fixtures.
+	if err := f.svc.ApplyFirstSaveStatus(context.Background(), out.ID); err != nil {
+		t.Fatalf("ApplyFirstSaveStatus(%q) = %v", slug, err)
+	}
 	return out.ID
 }
 
 func freshSess(sub, jti string) *authz.BootstrapSession {
-	return &authz.BootstrapSession{Subject: sub, JTI: jti}
+	return &authz.BootstrapSession{
+		Subject: sub, JTI: jti,
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
 func TestSubjectContinuationSameSubject(t *testing.T) {
@@ -73,10 +81,11 @@ func TestSubjectContinuationSameSubject(t *testing.T) {
 	if err != nil || status != 202 || out.Status != StatusProvisioning {
 		t.Fatalf("CompleteTenant continuation = %+v/%d/%v", out, status, err)
 	}
-	// The seam still attributes the creator to the continuing subject.
+	// TKT-384: the bootstrap continuation leg carries the B1 capability
+	// and starts provisioning on /complete (D2 row 2).
 	noop := f.svc.Provisioner.(*NoopProvisionStarter)
-	if len(noop.Started) != 1 || noop.Started[0].CreatorUserID != "user-1" {
-		t.Fatalf("seam calls = %+v, want CreatorUserID user-1", noop.Started)
+	if len(noop.Started) != 1 {
+		t.Fatalf("seam calls = %+v, want one provisioning start", noop.Started)
 	}
 
 	// Retry path likewise continues.

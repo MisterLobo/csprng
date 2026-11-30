@@ -28,6 +28,32 @@ const (
 	CodeUnauthorized         = "unauthorized"
 	CodeForbidden            = "forbidden"
 	CodeProvisionStartFailed = "provision_start_failed"
+	// CodePlanConfirmRefused (TKT-316h): the confirm seam refused the
+	// plan confirm/change. 422-class on refusal when the audit row
+	// commits; 503 (availability, fail-closed) when the audit row cannot
+	// commit (TKT-316h QA bridge 2026-11-15). The D8 refusal class is
+	// carried by the audit row, never leaked on the wire.
+	CodePlanConfirmRefused = "plan_confirm_refused"
+	// CodePaymentBackendUnavailable (TKT-316g): the payment seam is
+	// unavailable (no backend constructed at this altitude, the venue
+	// refused, or the Stripe call failed). 503-class availability —
+	// never a fabricated success, never a guess.
+	CodePaymentBackendUnavailable = "payment_unavailable"
+	// CodeBootstrapBindUnavailable (TKT-316z fail-closed binding):
+	// the bootstrap credential's tenant binding could not be
+	// persisted. 503 availability class — CreateTenant must NOT
+	// succeed leaving a founder whose own-row PATCH denies 404.
+	// The DB cause is kept server-side, never surfaced on the wire.
+	CodeBootstrapBindUnavailable = "bootstrap_bind_unavailable"
+	// CodeTransitionUnavailable (TKT-368g / ADR-041 D6): the lifecycle
+	// carrier is down or the terminal poll timed out. 503-class availability
+	// — a visible refusal with the recovery affordance, never a fabricated
+	// state advance and never a silent retry loop.
+	CodeTransitionUnavailable = "transition_unavailable"
+	// RecoveryAffordance is the D6-safe message carried on that refusal. It
+	// states the absence honestly and offers an explicit user retry; it never
+	// fabricates a status, a member, a plan, or a dashboard figure.
+	RecoveryAffordance = "transition service unavailable; retry from the journey status page"
 )
 
 // JourneyError is the service-layer failure: a stable Code, a human

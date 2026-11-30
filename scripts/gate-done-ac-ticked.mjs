@@ -155,8 +155,13 @@ const RE_CREATED_FIELD = /^-\s+\*\*Created:\*\*\s*(\S+)/;
 // Ticket file name: `TKT-NNN-<slug>.md`, NNN optionally lettered (125a).
 const RE_TICKET_FILE = /^TKT-(\d+[a-z]?)-.+\.md$/;
 
-// AC id token, e.g. `AC2`, `AC1.1`. Used to match a waiver row to its box.
-const RE_AC_ID = /\bAC\s?(\d+(?:\.\d+)*)\b/;
+// AC id token, e.g. `AC2`, `AC1.1`, `AC12c`. Used to match a waiver row to its
+// box. The optional trailing letter mirrors `RE_TICKET_FILE`'s `\d+[a-z]?`: the
+// AC standard in `docs/tickets/TEMPLATE.md` says a compound AC must be split,
+// and splitting a numbered AC yields lettered children (AC12a/AC12b/AC12c).
+// Without it a correctly-waived lettered AC is unparseable and the gate reports
+// a false F2/F4/F5, so no such ticket could ever close `done`. (TKT-106f.)
+const RE_AC_ID = /\bAC\s?(\d+(?:\.\d+)*[a-z]?)\b/;
 
 // Inline waiver token: uppercase, standalone (not glued to other letters).
 // Built from WAIVER_TOKENS so the token list has exactly one definition.
@@ -763,6 +768,26 @@ const CASES = [
     name: 'baseline guard: pinned id but Created inside gated window -> block',
     file: 'TKT-011-fixture.md',
     text: fixture({ created: '2026-10-07', acs: [box(' ', 'AC1 — one')] }),
+    expect: 1,
+  },
+  {
+    name: 'AC11 lettered unticked AC fully waived -> pass (AC12c regression)',
+    file: 'TKT-911-fixture.md',
+    text: fixture({
+      acs: [box('x', 'AC1a — one'), box(' ', 'AC12c — two. — WAIVED')],
+      waivers: [
+        ...WAIVER_HEADER,
+        '| AC12c | superseded by TKT-999 | user | 2026-10-07 |',
+      ],
+    }),
+    expect: 0,
+  },
+  {
+    name: 'AC11b lettered inline token, no row -> block',
+    file: 'TKT-912-fixture.md',
+    text: fixture({
+      acs: [box('x', 'AC1a — one'), box(' ', 'AC12c — two. — WAIVED')],
+    }),
     expect: 1,
   },
 ];

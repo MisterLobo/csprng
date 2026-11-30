@@ -54,7 +54,7 @@ func TestBunAdapterIntegration(t *testing.T) {
 		ID: testTenantID.String(), Slug: testSlug,
 		Subdomain: testSlug, Name: "Integration Test",
 		SchemaName: "test_integ_" + testTenantID.String()[:8], Status: StatusWizardInProgress,
-		Plan: "starter", Industry: "tech", Timezone: "UTC",
+		Plan: "starter", Industry: "general", Timezone: "UTC",
 		Currency: "USD", Website: "https://test-integ.app",
 		CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
@@ -162,7 +162,7 @@ func TestBunAdapterIntegration(t *testing.T) {
 	updatedTenant := tenant
 	updatedTenant.Status = StatusProvisioning
 	updatedTenant.Plan = "pro"
-	updatedTenant.Industry = "tech-updated"
+	updatedTenant.Industry = "consulting"
 	if err := store.Update(ctx, updatedTenant); err != nil {
 		t.Errorf("Update tenant: %v", err)
 	}
@@ -176,4 +176,38 @@ func TestBunAdapterIntegration(t *testing.T) {
 	}
 
 	t.Logf("Integration test complete: all adapter interfaces verified against real DB (public schema)")
+}
+
+// TKT-383: the canonical mint writes `pending` on INSERT. Verify that the
+// widened tenants_status_journey_chk (000061 up) admits it on a real venue,
+// and that the adapter round-trips the persisted byte.
+func TestBunAdapterInsertPendingStatus(t *testing.T) {
+	ctx := context.Background()
+	sqldb, err := sql.Open("pgx", journeyAdapterVenueDSN)
+	if err != nil {
+		t.Fatalf("open test DB: %v", err)
+	}
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	store := NewBunTenantStore(db)
+
+	testTenantID := uuid.New()
+	testSlug := "test-pending-" + testTenantID.String()[:8]
+	now := time.Now()
+	tenant := &Tenant{
+		ID: testTenantID.String(), Slug: testSlug, Subdomain: testSlug,
+		Name: "Pending Mint", SchemaName: "test_pending_" + testTenantID.String()[:8],
+		Status: StatusPending, Plan: "starter", Industry: "general",
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := store.Insert(ctx, tenant); err != nil {
+		t.Fatalf("Insert pending mint: %v", err)
+	}
+	found, err := store.FindBySlug(ctx, testSlug)
+	if err != nil {
+		t.Fatalf("FindBySlug pending mint: %v", err)
+	}
+	if found.Status != StatusPending {
+		t.Fatalf("persisted status = %q, want pending", found.Status)
+	}
 }

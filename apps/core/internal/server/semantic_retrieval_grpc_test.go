@@ -20,7 +20,7 @@ func TestSemanticRetrieval_NilServer(t *testing.T) {
 	var srv *SemanticRetrievalGRPCServer
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -42,7 +42,7 @@ func TestSemanticRetrieval_EmptyTenantID(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -55,7 +55,7 @@ func TestSemanticRetrieval_InvalidTenantID(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "INVALID_TENANT!",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -68,7 +68,7 @@ func TestSemanticRetrieval_EmptyVector(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{},
+		Embedding:   []float32{},
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -81,7 +81,7 @@ func TestSemanticRetrieval_NilVector(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   nil,
+		Embedding:   nil,
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -94,7 +94,7 @@ func TestSemanticRetrieval_EmptyModelVersion(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "",
 	})
 	require.Error(t, err)
@@ -107,7 +107,7 @@ func TestSemanticRetrieval_WhitespaceModelVersion(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "   ",
 	})
 	require.Error(t, err)
@@ -120,7 +120,7 @@ func TestSemanticRetrieval_NilTenantDBOpener(t *testing.T) {
 	srv := &SemanticRetrievalGRPCServer{}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -137,7 +137,7 @@ func TestSemanticRetrieval_TenantDBOpenerError(t *testing.T) {
 	}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Error(t, err)
@@ -156,7 +156,7 @@ func TestSemanticRetrieval_TenantDBOpenerCalledWithCorrectTenant(t *testing.T) {
 	}
 	_, _ = srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "my-tenant-123",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 	})
 	require.Equal(t, "my-tenant-123", gotTenantID)
@@ -171,7 +171,7 @@ func TestSemanticRetrieval_TopNDefault(t *testing.T) {
 	}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 		TopN:         0,
 	})
@@ -190,7 +190,7 @@ func TestSemanticRetrieval_TopNTooLarge(t *testing.T) {
 	}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 		TopN:         1000,
 	})
@@ -209,7 +209,7 @@ func TestSemanticRetrieval_NegativeTopN(t *testing.T) {
 	}
 	_, err := srv.Retrieve(context.Background(), &searchv1.RetrieveRequest{
 		TenantId:     "test-tenant",
-		Int8Vector:   []int32{1, 2, 3},
+		Embedding:   make([]float32, EmbeddingDimension),
 		ModelVersion: "test-model",
 		TopN:         -5,
 	})
@@ -222,18 +222,18 @@ func TestSemanticRetrieval_NegativeTopN(t *testing.T) {
 func TestFormatVectorLiteral(t *testing.T) {
 	tests := []struct {
 		name     string
-		vector   []int32
+		vector   []float32
 		expected string
 	}{
-		{"empty", []int32{}, "[]"},
-		{"single", []int32{42}, "[42]"},
-		{"multiple", []int32{1, 2, 3}, "[1,2,3]"},
-		{"negative", []int32{-1, 0, 1}, "[-1,0,1]"},
-		{"large", []int32{1000, -1000}, "[1000,-1000]"},
+		{"empty", []float32{}, "[]"},
+		{"single", []float32{42}, "[42]"},
+		{"multiple", []float32{1, 2, 3}, "[1,2,3]"},
+		{"negative", []float32{-1, 0, 1}, "[-1,0,1]"},
+		{"large", []float32{1000, -1000}, "[1000,-1000]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := formatVectorLiteral(tt.vector)
+			result := formatEmbeddingLiteral(tt.vector)
 			require.Equal(t, tt.expected, result)
 		})
 	}

@@ -27,6 +27,12 @@ type BreakerConfig struct {
 	// The type is func(gobreaker.Counts) bool to avoid importing
 	// gobreaker-internal types at the package boundary.
 	ReadyToTrip func(gobreaker.Counts) bool
+	// Exclusion, when non-nil, is mapped to gobreaker's
+	// Settings.IsExcluded: an excluded error is counted as neither a
+	// success nor a failure and never influences open/half-open
+	// progression. When nil, no requests are excluded (today's
+	// behavior).
+	Exclusion func(err error) bool
 }
 
 // DefaultBreakerConfig returns a config suitable for most service clients
@@ -67,11 +73,13 @@ func NewBreaker[T any](name string, cfg *BreakerConfig) *Breaker[T] {
 		cfg = &DefaultBreakerConfig
 	}
 	breaker := gobreaker.NewCircuitBreaker[T](gobreaker.Settings{
+		Name:            name,
 		MaxRequests:     uint32(cfg.MaxRequests),
 		Interval:        cfg.Interval,
 		Timeout:         cfg.Timeout,
 		ReadyToTrip:     cfg.ReadyToTrip,
 		OnStateChange:   stateChangeHandler,
+		IsExcluded:      cfg.Exclusion, // nil maps to gobreaker's default (no exclusions)
 	})
 	return &Breaker[T]{
 		breaker: breaker,

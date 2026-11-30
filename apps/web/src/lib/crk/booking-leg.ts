@@ -38,9 +38,9 @@
  *   TKT-125d — parent decision log line 254, ACCEPTED). The wrap is
  *   implemented in {@link wrapProviderLongTermPrivkey} and delegates to
  *   `provider-kek.ts` for the derivation and AEAD.
- * - `ciphertext_lt` is never produced here (its own-data key is row 8, also
- *   unpinned) and never dropped: it is carried through the flow untouched as
- *   the recovery copy TKT-146 R1 protects.
+ * - `ciphertext_lt` IS produced here (Phase 1 of TKT-051p) via
+ *   `sealOwnDataCiphertext`, using the row-8 own-data key; it is also
+ *   carried through the flow as the recovery copy TKT-146 R1 protects.
  * - There is no verify-provider-pubkey-before-DH step. The mechanism is an
  *   undecided security choice (the parent's Flow-3 step 2 says "security
  *   reviews"); shipping it without one is a NAMED gap, not an oversight.
@@ -55,8 +55,10 @@ import type { CryptoBackend } from './wasm-crypto';
 import {
   bytesToBase64,
   buildBookingKeyInfo,
+  buildWrapKid,
   concatBytes,
   freshNonce12,
+  lp,
   utf8Bytes,
 } from './ceremony';
 import { deriveProviderKek, wrapProviderPrivkey } from './provider-kek';
@@ -592,6 +594,8 @@ export interface BookingHandoff {
   readonly ciphertextLtNonceB64: string;
   readonly dhSaltB64: string;
   readonly ephemeralConsumerPubkeyB64: string;
+  readonly ephemeralConsumerWrappedPrivkeyB64?: string;
+  readonly ephemeralConsumerWrappedPrivkeyNonceB64?: string;
 }
 
 export interface SealBookingPiiInput {
@@ -705,12 +709,94 @@ export function openBookingPiiForProvider(
   );
 }
 
+export const EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE =
+  'ephemeral-consumer-privkey-wrap' as const;
+
+export function buildEphemeralConsumerWrappedPrivkeyAad(
+  tenantId: string,
+  sub: string,
+  bookingId: string,
+): Uint8Array {
+  const wrapKid = buildWrapKid(
+    tenantId,
+    EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE,
+  );
+  return concatBytes([
+    lp(wrapKid),
+    lp(EPHEMERAL_CONSUMER_WRAPPED_PRIVKEY_PURPOSE),
+    lp('v1'),
+    lp(tenantId),
+    lp(sub),
+    lp(bookingId),
+  ]);
+}
+
+export function wrapEphemeralConsumerPrivkey(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    ephemeralPrivkey: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): { ct: Uint8Array; nonce: Uint8Array } {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  assertBytesLen('ephemeralPrivkey', input.ephemeralPrivkey, X25519_BYTES);
+  const aad = buildEphemeralConsumerWrappedPrivkeyAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  const nonce = freshNonce12(backend);
+  try {
+    return {
+      ct: backend.aeadSeal(
+        input.ownDataKey,
+        nonce,
+        input.ephemeralPrivkey,
+        aad,
+      ),
+      nonce,
+    };
+  } catch {
+    throw new Error('booking: seal failed');
+  }
+}
+
+export function unwrapEphemeralConsumerPrivkey(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    ct: Uint8Array;
+    nonce: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): Uint8Array {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  const aad = buildEphemeralConsumerWrappedPrivkeyAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  try {
+    return backend.aeadOpen(input.ownDataKey, input.nonce, input.ct, aad);
+  } catch {
+    throw new Error('booking: open failed');
+  }
+}
+
 /**
  * Project a record onto the opaque handoff contract. Field-by-field, so the
  * absence of any secret is structural: there is no branch that could add one,
  * and no generic spread that could carry one in from a caller.
  */
-export function toBookingHandoff(record: BookingRecord): BookingHandoff {
+export function toBookingHandoff(
+  record: BookingRecord,
+  wrapped?: { ct: Uint8Array; nonce: Uint8Array },
+): BookingHandoff {
   return {
     alg: BOOKING_CIPHERTEXT_ALG,
     version: BOOKING_CIPHERTEXT_VERSION,
@@ -721,6 +807,12 @@ export function toBookingHandoff(record: BookingRecord): BookingHandoff {
     ciphertextLtNonceB64: bytesToBase64(record.ciphertextLtNonce),
     dhSaltB64: bytesToBase64(record.dhSalt),
     ephemeralConsumerPubkeyB64: bytesToBase64(record.ephemeralConsumerPubkey),
+    ephemeralConsumerWrappedPrivkeyB64: wrapped
+      ? bytesToBase64(wrapped.ct)
+      : undefined,
+    ephemeralConsumerWrappedPrivkeyNonceB64: wrapped
+      ? bytesToBase64(wrapped.nonce)
+      : undefined,
   };
 }
 
@@ -824,3 +916,99 @@ export function utf8(s: string): Uint8Array {
 
 /** Concatenation helper shared with the ceremony module (no new encoder). */
 export { concatBytes };
+
+/* ------------------------------------------------------------------ */
+/* TKT-051p Phase 1 — own-data leg: seal ciphertext_lt                 */
+/* ------------------------------------------------------------------ */
+
+export interface OwnDataCiphertext {
+  readonly ct: Uint8Array;
+  readonly nonce: Uint8Array;
+}
+
+function resolveOwnDataAadArgs(
+  a: unknown,
+  b?: unknown,
+  c?: unknown,
+): { tenantId: string; sub: string; bookingId: string } {
+  if (typeof a === 'string') {
+    if (typeof b !== 'string' || typeof c !== 'string' || !a || !b || !c) {
+      throw new Error('crk: invalid AAD args');
+    }
+    return { tenantId: a, sub: b, bookingId: c };
+  }
+  const o = a as Record<string, unknown>;
+  const tenantId = (o?.tenantId ?? o?.tenant) as unknown;
+  const sub = o?.sub as unknown;
+  const bookingId = (o?.bookingId ?? o?.booking) as unknown;
+  if (
+    typeof tenantId !== 'string' ||
+    !tenantId ||
+    typeof sub !== 'string' ||
+    !sub ||
+    typeof bookingId !== 'string' ||
+    !bookingId
+  ) {
+    throw new Error('crk: invalid AAD args');
+  }
+  return { tenantId, sub, bookingId };
+}
+
+export function buildOwnDataCiphertextAad(
+  tenantOrObj: unknown,
+  sub?: unknown,
+  bookingId?: unknown,
+): Uint8Array {
+  const {
+    tenantId,
+    sub: s,
+    bookingId: b,
+  } = resolveOwnDataAadArgs(tenantOrObj, sub, bookingId);
+  return concatBytes([
+    lp('booking-ciphertext-lt'),
+    lp('v1'),
+    lp(tenantId),
+    lp(s),
+    lp(b),
+  ]);
+}
+
+export const buildCiphertextLtAad = buildOwnDataCiphertextAad;
+export const buildOwnDataAad = buildOwnDataCiphertextAad;
+
+export function sealOwnDataCiphertext(
+  backend: CryptoBackend,
+  input: {
+    ownDataKey: Uint8Array;
+    piiPlaintext: Uint8Array;
+    tenantId: string;
+    sub: string;
+    bookingId: string;
+  },
+): OwnDataCiphertext {
+  assertBytesLen('ownDataKey', input.ownDataKey, X25519_BYTES);
+  assertBytes('piiPlaintext', input.piiPlaintext);
+  if (typeof input.tenantId !== 'string' || input.tenantId.length === 0) {
+    throw new Error('booking: invalid tenantId');
+  }
+  if (typeof input.sub !== 'string' || input.sub.length === 0) {
+    throw new Error('booking: invalid sub');
+  }
+  if (typeof input.bookingId !== 'string' || input.bookingId.length === 0) {
+    throw new Error('booking: invalid bookingId');
+  }
+  const aad = buildOwnDataCiphertextAad(
+    input.tenantId,
+    input.sub,
+    input.bookingId,
+  );
+  const nonce = freshNonce12(backend);
+  try {
+    return {
+      ct: backend.aeadSeal(input.ownDataKey, nonce, input.piiPlaintext, aad),
+      nonce,
+    };
+  } catch {
+    throw new Error('booking: seal failed');
+  }
+}

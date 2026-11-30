@@ -16,11 +16,13 @@ import {
   type BackendCallContext,
   type CoreAuthBackend,
   type CoreToken,
+  type ProviderWrappedKeysBlobs,
   type SignalAuthBackend,
   type StoreWrappedKeysBlobs,
   type WrappedKeysBlobs,
 } from './backends';
 import type { CallerContext } from '../tenant-journey/jwt-hook';
+import type { Request } from 'express';
 import {
   extractBearerToken,
   readCallerSubject,
@@ -50,7 +52,11 @@ export function authContext(
   requestId: string,
   caller: CallerContext,
 ): AuthForwardContext {
-  return { requestId, caller, deadlineMs: AUTH_FORWARD_DEADLINE_MS };
+  return {
+    requestId,
+    caller,
+    deadlineMs: AUTH_FORWARD_DEADLINE_MS,
+  };
 }
 
 function backendContext(ctx: AuthForwardContext): BackendCallContext {
@@ -130,6 +136,17 @@ export class AuthProxyService {
         throw new HttpException(
           toAuthEnvelope('invalid_argument', 'Invalid auth request', requestId),
           HttpStatus.BAD_REQUEST,
+          { cause: err },
+        );
+      case status.ALREADY_EXISTS:
+        // Cross-identity email duplicate (TKT-331i user ruling): Core
+        // answers ALREADY_EXISTS 'email is already taken' when a
+        // second, different-credential identity presents an email
+        // whose (tenant, blind tag) identity is established — a
+        // named 409 conflict, never the generic denial or 502.
+        throw new HttpException(
+          toAuthEnvelope('email_taken', 'Email is already taken', requestId),
+          HttpStatus.CONFLICT,
           { cause: err },
         );
       case status.UNAVAILABLE:
@@ -333,7 +350,7 @@ export class AuthProxyService {
 
   /** Enroll step 1: `sub` + registration request → Signal `StartRegistration` (salt-serve). */
   async enrollStart(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: AuthForwardContext,
   ): Promise<{ registrationResponse: Buffer }> {
     const started = Date.now();
@@ -365,7 +382,7 @@ export class AuthProxyService {
 
   /** Enroll step 2: `sub` + registration upload → Signal `FinishRegistration` (store record). */
   async enrollFinish(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: AuthForwardContext,
   ): Promise<{
     sub: string;
@@ -589,6 +606,58 @@ export class AuthProxyService {
   }
 
   /**
+   * TKT-051o: store the provider long-term keypair wrap via Core
+   * (`StoreProviderWrappedKeys`, once) and return the stored
+   * lengths verbatim. Thin-proxy discipline: the four blobs ride
+   * the request (no provider id — Core resolves the row from the
+   * bearer's claim), the Gateway holds no key material, never
+   * unwraps/derives/interprets the bytes (ADR-001 non-unwrap
+   * rule), and logs carry request_id/route/outcome/latency only —
+   * never blob bytes. Core UNAUTHENTICATED surfaces as the generic
+   * 401 `invalid_or_expired`; Core down surfaces as generic 503.
+   */
+  async storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: AuthForwardContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }> {
+    const started = Date.now();
+    this.logger.log(`provider_wrapped_keys.store request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'provider_wrapped_keys.store',
+        ctx,
+        'Core Auth backend unreachable (StoreProviderWrappedKeys): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).storeProviderWrappedKeys(
+        input,
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `provider_wrapped_keys.store request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate(
+          'provider_wrapped_keys.store',
+          ctx,
+          err,
+          Date.now() - started,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /**
    * TKT-125n: read the caller's own tenant users-row id via Core
    * (`ReadCallerIdentity`, once) and return it verbatim. Thin-proxy
    * discipline: identity rides the bearer metadata (Core resolves the
@@ -624,6 +693,106 @@ export class AuthProxyService {
     } catch (err) {
       if (err instanceof BackendError) {
         this.translate('identity.read', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-125v: read a provider's long-term pubkey from Core
+   * (`FetchProviderPubkey`) and return the raw 32 bytes. Thin-proxy
+   * discipline: identity rides the bearer metadata (Core resolves the
+   * tenant from its binding); the provider id is forwarded verbatim;
+   * the bytes are never unwrapped/derived/logged. Core UNAUTHENTICATED
+   * surfaces as generic 401, NotFound as generic miss (404), UNAVAILABLE
+   * as generic 503.
+   */
+  async fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: AuthForwardContext,
+  ): Promise<{ pubkey: Buffer }> {
+    const started = Date.now();
+    this.logger.log(`provider_pubkey.fetch request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'provider_pubkey.fetch',
+        ctx,
+        'Core Auth backend unreachable (FetchProviderPubkey): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).fetchProviderPubkey(
+        { providerId: input.providerId },
+        backendContext(ctx),
+      );
+      this.logger.log(
+        `provider_pubkey.fetch request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        if (err.grpcCode === status.NOT_FOUND) {
+          const codeName = status[err.grpcCode] ?? String(err.grpcCode);
+          this.logger.warn(
+            `provider_pubkey.fetch request_id=${ctx.requestId} ` +
+              `outcome=backend_error code=${codeName} ` +
+              `latency_ms=${Date.now() - started}`,
+          );
+          throw new HttpException(
+            toAuthEnvelope(
+              'provider_not_found',
+              'Provider pubkey not found',
+              ctx.requestId,
+            ),
+            HttpStatus.NOT_FOUND,
+            { cause: err },
+          );
+        }
+        this.translate('provider_pubkey.fetch', ctx, err, Date.now() - started);
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * TKT-207x: mint a join ticket via Core `IssueSessionTicket` (once) and
+   * return `{ticket, expiresAt}` verbatim. Thin-proxy discipline: the
+   * bearer rides as opaque gRPC metadata (never interpreted/logged), the
+   * resolved tenant rides as `x-tenant-id` metadata via the backend method's
+   * `tenantMetadataFor` merge (Core fails closed when it is absent), and
+   * the Gateway verifies nothing locally and holds no join-ticket key.
+   * Logs carry request_id/route/outcome/latency only — never the bearer
+   * and never the ticket.
+   */
+  async issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: AuthForwardContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }> {
+    const started = Date.now();
+    this.logger.log(`join_ticket.mint request_id=${ctx.requestId}`);
+    if (!this.core) {
+      this.unavailable(
+        'join_ticket.mint',
+        ctx,
+        'Core Auth backend unreachable (IssueSessionTicket): gRPC client not wired',
+      );
+    }
+    try {
+      const out = await (this.core as CoreAuthBackend).issueSessionTicket(
+        input,
+        backendContext(ctx),
+        req,
+      );
+      this.logger.log(
+        `join_ticket.mint request_id=${ctx.requestId} outcome=ok ` +
+          `latency_ms=${Date.now() - started}`,
+      );
+      return out;
+    } catch (err) {
+      if (err instanceof BackendError) {
+        this.translate('join_ticket.mint', ctx, err, Date.now() - started);
       }
       throw err;
     }

@@ -52,7 +52,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: localhost:5002/csprng/pgtest:latest
+          image: 10.43.109.94:5000/csprng/pgtest:latest
           imagePullPolicy: IfNotPresent
           ports:
             - containerPort: 5432
@@ -86,7 +86,8 @@ spec:
             - name: pgtest-role-init
               mountPath: /docker-entrypoint-initdb.d/10-venue-role.sql
               subPath: role-init.sql
-            # Extension install L1 (TKT-251, same mechanism as the role mount
+            # Extension install L1 (TKT-251 AGE, TKT-266 vector, TKT-267
+            # template1, TKT-365b btree_gist; same mechanism as the role mount
             # above and percona's 20-extensions.sql): AGE ships in the image
             # but nothing created it in `csprngtest`. Runs after
             # 10-venue-role.sql (alphabetical), fires only on empty PGDATA.

@@ -101,9 +101,10 @@ func TestHandleReadinessDegradedWithFakes(t *testing.T) {
 	require.Contains(t, got.Services["nats"].Error, "unavailable")
 }
 
-// TestDefaultCheckersNames pins the production probe set: six
+// TestDefaultCheckersNames pins the production probe set: seven
 // checkers keyed exactly as the services map (TKT-127 added
-// temporal + seaweedfs).
+// temporal + seaweedfs; TKT-365d appended plan_catalog — additive,
+// the six existing probes are byte-identical in name and order).
 func TestDefaultCheckersNames(t *testing.T) {
 	cfg := &config.Config{
 		DatabaseURL:   "postgres://localhost:5432/db",
@@ -114,12 +115,12 @@ func TestDefaultCheckersNames(t *testing.T) {
 		SeaweedFSAddr: "localhost:9333",
 	}
 	checkers := DefaultCheckers(cfg)
-	require.Len(t, checkers, 6)
+	require.Len(t, checkers, 7)
 	names := make([]string, 0, len(checkers))
 	for _, hc := range checkers {
 		names = append(names, hc.Name())
 	}
-	require.Equal(t, []string{"postgres", "nats", "openbao", "valkey", "temporal", "seaweedfs"}, names)
+	require.Equal(t, []string{"postgres", "nats", "openbao", "valkey", "temporal", "seaweedfs", "plan_catalog"}, names)
 }
 
 // ---------------------------------------------------------------------------

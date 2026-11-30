@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/csprng/core/internal/bookingconfig"
@@ -245,10 +246,82 @@ var (
 	ErrProviderNotFound            = errors.New("availability: provider not found")
 	ErrOverrideNotFound            = errors.New("availability: override not found")
 	ErrBlockNotFound               = errors.New("availability: block not found")
+	ErrSettingsNotFound            = errors.New("availability: provider settings not found")
 	ErrStoreUnavailable            = errors.New("availability: store unavailable")
 	ErrScheduleTooLarge            = errors.New("availability: schedule input exceeds row cap")
 	ErrSnapshotIdentityUnavailable = errors.New("availability: snapshot identity resolver unavailable")
 )
+
+// ValidationError marks a write rejected by a domain validator
+// (ValidateBlock / ValidateAvailabilityBlock / CheckWriteScope).
+// Callers map it to a client error (INVALID_ARGUMENT), never INTERNAL.
+type ValidationError struct {
+	Msg string
+}
+
+func (e *ValidationError) Error() string { return "availability: invalid write: " + e.Msg }
+
+// IsValidationError reports whether err is a validator rejection.
+func IsValidationError(err error) bool {
+	var ve *ValidationError
+	return errors.As(err, &ve)
+}
+
+func validationErrorf(format string, args ...any) error {
+	return &ValidationError{Msg: fmt.Sprintf(format, args...)}
+}
+
+// Settings is the provider-settings write/read value (TKT-293b).
+// ProviderID is server-derived (subject-binding); it is never taken
+// from a request body.
+type Settings struct {
+	ProviderID                   string
+	SlotDurationMinutes          int
+	BookingPendingTimeoutMinutes int
+	ConfirmationTimeoutHours     int
+	Timezone                     string
+}
+
+// BlockWriter is the availability-block write port (TKT-293b). Every
+// method runs inside the tenant handle, calls ValidateBlock and
+// CheckWriteScope before writing, and returns a typed error the
+// service maps to a gRPC status: *ValidationError (client error),
+// ErrBlockNotFound (generic miss), ErrCrossTenantWrite (denied),
+// ErrStoreUnavailable (backend failure). slotDurationMinutes is the
+// provider's configured slot duration the block window must divide.
+type BlockWriter interface {
+	InsertBlock(ctx context.Context, callerTenant string, block Block, slotDurationMinutes int) (Block, error)
+	UpdateBlock(ctx context.Context, callerTenant, providerID string, block Block, slotDurationMinutes int) (Block, error)
+	DeleteBlock(ctx context.Context, callerTenant, providerID, blockID string) error
+}
+
+// OverrideWriter is the availability-override write port (TKT-293b).
+// Same contract as BlockWriter; InsertOverride/UpdateOverride call
+// ValidateAvailabilityBlock for the local-time window plus the
+// calendar-date and timezone checks.
+type OverrideWriter interface {
+	InsertOverride(ctx context.Context, callerTenant string, override Override, slotDurationMinutes int) (Override, error)
+	UpdateOverride(ctx context.Context, callerTenant, providerID string, override Override, slotDurationMinutes int) (Override, error)
+	DeleteOverride(ctx context.Context, callerTenant, providerID, overrideID string) error
+}
+
+// SettingsWriter is the provider-settings write port (TKT-293b).
+type SettingsWriter interface {
+	PutSettings(ctx context.Context, callerTenant string, settings Settings) (Settings, error)
+}
+
+// SettingsReader is the provider-settings read port (TKT-293b).
+type SettingsReader interface {
+	GetSettings(ctx context.Context, providerID string) (Settings, error)
+}
+
+// SubjectProviderResolver resolves the caller's provider row by
+// subject binding (TKT-293b): WHERE providers.user_id = subject,
+// per auth_grpc.go FetchWrappedKeys. A subject with no row is the
+// generic miss (ErrProviderNotFound), never an oracle.
+type SubjectProviderResolver interface {
+	ResolveProviderBySubject(ctx context.Context, subject string) (Provider, error)
+}
 
 // resolveCallerInSnapshot applies the server-derived ownership fields only
 // after the caller has been authenticated. The resolver is invoked while
@@ -312,6 +385,15 @@ type AuditEvent struct {
 	// fingerprint) and is never serialized into a client response.
 	TenantID string
 	IPHash   string
+	// Vertical is the tenancy's RESOLVED vertical (TKT-103d §5).
+	Vertical string
+	// RequirementKeys are the tenancy's resolved requirement keys
+	// demanded of the applicant (TKT-103d §5); empty for an
+	// unregulated tenancy.
+	RequirementKeys []string
+	// ReleaseReason is the reason from policy.ReleaseDecision
+	// (TKT-103d §5).
+	ReleaseReason string
 }
 
 // AuditSink receives query hits and authorization denials. Production
@@ -383,6 +465,52 @@ type Slot struct {
 	Name       string
 	IsBlocking bool
 	Reason     *string
+}
+
+// BookableSlot is the CONSUMER view of one bookable slot: its two
+// instants and NOTHING else.
+//
+// It deliberately carries no HoldID, no Name, no Reason, no Status and
+// no IsBlocking — a booked slot's instants would expose another
+// consumer's booking, and a provider's private console label is not the
+// consumer's business. The consumer key allowlist therefore has exactly
+// ONE owner: this struct.
+//
+// Start is the slot's INCLUSIVE start instant and End its EXCLUSIVE end
+// instant (half-open [Start, End)). Both are UTC.
+type BookableSlot struct {
+	Start time.Time
+	End   time.Time
+}
+
+// ShapeBookableSlots projects internal slots onto the consumer view.
+//
+// A NON-BOOKABLE slot is DROPPED, never marked: the flag does not
+// un-leak the instants, and the leak is the slot's existence and time.
+// The result is ordered EARLIEST FIRST, so the wire contract's ordering
+// does not depend on the generator's ordering.
+//
+// The projection is total and never fails: an empty input yields an
+// empty (non-nil) slice, and a slot whose instants are zero-valued is
+// still projected — it was generated, so it is the consumer's business.
+func ShapeBookableSlots(slots []Slot) []BookableSlot {
+	bookable := make([]BookableSlot, 0, len(slots))
+	for _, slot := range slots {
+		if !slot.Bookable {
+			continue
+		}
+		bookable = append(bookable, BookableSlot{
+			Start: slot.Start.UTC(),
+			End:   slot.End.UTC(),
+		})
+	}
+	sort.Slice(bookable, func(i, j int) bool {
+		if bookable[i].Start.Equal(bookable[j].Start) {
+			return bookable[i].End.Before(bookable[j].End)
+		}
+		return bookable[i].Start.Before(bookable[j].Start)
+	})
+	return bookable
 }
 
 // QueryResponse is the JSON-ready response contract. Slots are maps so

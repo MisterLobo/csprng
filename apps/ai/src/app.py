@@ -26,7 +26,9 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from .config import config
+from .embedding_fastembed import FastEmbedService
 from .embedding_service import (
+    EmbeddingBackend,
     EmbeddingConfig,
     EmbeddingService,
     service_from,
@@ -34,19 +36,32 @@ from .embedding_service import (
 from .embedding_service import (
     router as embedding_router,
 )
+from .embedding_servicer import EmbeddingServicer, EmbeddingServicerConfig
 from .grpc_server import start_grpc_server, stop_grpc_server
-from .semantic_retrieval_proxy import SemanticRetrievalProxy
 from .signal_proxy import SignalProxy
 
 # Module-level state for lifespan management
 _grpc_server = None
 _signal_proxy = None
-_semantic_retrieval_proxy = None
 
 # Composition root: one embedding client for the process lifetime. Built AFTER
 # `.config` has been imported (it loads `.env` into the environment), so the
 # env-overridable knob surface sees the same values the rest of the app does.
-embedding_service = EmbeddingService(EmbeddingConfig.from_env())
+embedding_config = EmbeddingConfig.from_env()
+if embedding_config.backend == "fastembed":
+    # The dev-only in-process backend (TKT-288). Reachable only through
+    # `EMBEDDING_BACKEND=fastembed`; the vLLM HTTP client stays the default.
+    embedding_service: EmbeddingBackend = FastEmbedService(embedding_config)
+else:
+    embedding_service = EmbeddingService(embedding_config)
+
+# The ADR-018b G->P embedding hop's server-side adapter. Composed at module
+# scope because the servicer owns NO lifecycle: it dials nothing and holds no
+# channel, so there is nothing to start or stop.
+embedding_servicer = EmbeddingServicer(
+    embedding_service=embedding_service,
+    config=EmbeddingServicerConfig.from_env(),
+)
 
 
 def _embedding_ready(request: Request) -> tuple[bool, str]:
@@ -61,15 +76,11 @@ def _embedding_ready(request: Request) -> tuple[bool, str]:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan: start/stop gRPC server, proxies and embedding client."""
-    global _grpc_server, _signal_proxy, _semantic_retrieval_proxy
+    global _grpc_server, _signal_proxy
 
     # Initialize and start Signal proxy
     _signal_proxy = SignalProxy()
     await _signal_proxy.start()
-
-    # Initialize and start SemanticRetrieval proxy
-    _semantic_retrieval_proxy = SemanticRetrievalProxy()
-    await _semantic_retrieval_proxy.start()
 
     # Start the embedding client and probe the serve process. A failure to
     # reach it must not stop the app from booting: /readyz reports it instead.
@@ -77,7 +88,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 
     # Start gRPC server
     _grpc_server = await start_grpc_server(
-        _signal_proxy, _semantic_retrieval_proxy, config.grpc_port
+        _signal_proxy, embedding_servicer, config.grpc_port
     )
 
     yield
@@ -85,7 +96,6 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Shutdown: stop gRPC server, proxies, then the embedding client
     await stop_grpc_server(_grpc_server)
     await embedding_service.stop()
-    await _semantic_retrieval_proxy.stop()
     await _signal_proxy.stop()
 
 

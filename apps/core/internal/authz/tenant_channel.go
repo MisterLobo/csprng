@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
 
 // Tenant-channel resolution (TKT-141 Slice 2, ADR-025 §§4–5).
@@ -185,7 +186,7 @@ var ErrNoTenantChannel = errors.New("authz: request carries no tenant channel")
 //
 // A nil directory fails closed as ErrEnrollmentUnavailable (a missing
 // seam is a misconfiguration, never "unknown tenant").
-func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug string) (TenantChannel, error) {
+func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug string, statuses ...string) (TenantChannel, error) {
 	if tenants == nil {
 		return TenantChannel{}, fmt.Errorf("%w: missing tenant directory", ErrEnrollmentUnavailable)
 	}
@@ -200,7 +201,23 @@ func ResolveTenantChannel(ctx context.Context, tenants TenantDirectory, slug str
 		// from existence.
 		return TenantChannel{}, err
 	}
-	row, err := tenants.ResolveTenant(ctx, trimmed)
+	row, err := tenants.ResolveTenant(ctx, trimmed, statuses...)
+	// TKT-316o: only the invite-accept path passes the canonical in-walk
+	// set, so only that path emits core.accept.* here. The row's actual
+	// status comes from the SAME read that decided servability — no second
+	// lookup, and on a denial no row (hence no status) is disclosed, so
+	// the no-oracle gate holds for the log too.
+	if isInviteAcceptStatusSet(statuses) {
+		rowStatus := row.Status
+		if rowStatus == "" {
+			rowStatus = "(not disclosed)"
+		}
+		acceptLogInfo("core.accept.resolve_row",
+			zap.Strings("admitted_statuses", statuses),
+			zap.String("row_status", rowStatus),
+			zap.Bool("ok", err == nil),
+			zap.String("error_class", acceptErrorClass(err)))
+	}
 	if err != nil {
 		if errors.Is(err, ErrEnrollmentDenied) {
 			return TenantChannel{}, ErrEnrollmentDenied

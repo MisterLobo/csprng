@@ -25,11 +25,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	signalv1 "github.com/csprng/core/internal/grpc/pb/csprng/signal/v1"
+	"github.com/csprng/core/internal/providerjourney"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
@@ -68,6 +73,8 @@ func newEnrollWireFixture(t *testing.T, defaultSlug string) *enrollWireFixture {
 		TenantIdent: ident,
 		Pending:     ident,
 		Invites:     authz.NewInMemoryInviteDirectory(),
+		// TKT-050a: the solo path fails closed without this seam.
+		SoloAudit: &authz.RecordingSoloAuditSink{},
 	}
 	inner := &RecordGRPCServer{Svc: &RecordService{
 		Store:         store,
@@ -354,8 +361,12 @@ func TestEnrollmentWiringUnknownSlugDeniedWritesNothing(t *testing.T) {
 	}
 }
 
-// Independent branch: self-serve, no slug needed; deterministic ind_ scope triple.
-func TestEnrollmentWiringIndependentBranch(t *testing.T) {
+// Audience header is gone (TKT-335): a stale `x-enroll-audience:
+// independent` header is IGNORED — the branch is derived server-side,
+// so the request enrolls as a consumer into the default tenant. The
+// Independent branch stays reachable only through a direct Enroll
+// call (authz unit); no wire path selects it.
+func TestEnrollmentWiringAudienceHeaderIgnored(t *testing.T) {
 	fx := newEnrollWireFixture(t, "acme")
 	ctx := enrollMetaCtx("x-enroll-audience", "independent")
 	email := "solo@example.com"
@@ -363,25 +374,12 @@ func TestEnrollmentWiringIndependentBranch(t *testing.T) {
 
 	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: record})
 	require.NoError(t, err)
-	u, ok := fx.users.Find(email)
+	_, ok := fx.users.Find(email)
 	require.True(t, ok)
-	ms, err := fx.repo.GetMemberships(ctx, u.ID)
-	require.NoError(t, err)
-	require.Empty(t, ms, "independent enrollment must not write a shared membership row")
-
-	// The ind_ scope IS the tenant channel: the identity lands there and
-	// logs in immediately through it.
-	scopeID := authz.IndependentScopeIDForTest(u.ID)
-	indSchema := "ind_" + authz.IndependentProviderIDForTest(u.ID)
-	ch := authz.TenantChannel{Slug: indSchema, TenantID: scopeID, Schema: indSchema}
-	loginID := fx.identityLoginIDFor(t, ch, email)
-	ident, err := fx.ident.LookupIdentity(ctx, ch, loginID)
-	require.NoError(t, err, "independent signup must log in immediately after")
-	require.Equal(t, authz.RoleIndependent, ident.Roles[0])
-	tenantID, roles, err := authz.DeriveTenancy(authz.WithTenantChannel(ctx, ch), loginID, fx.repo)
-	require.NoError(t, err)
-	require.Equal(t, scopeID.String(), tenantID)
-	require.Equal(t, []string{string(authz.RoleIndependent)}, roles)
+	// The identity must land in the default tenant as a consumer —
+	// never in an ind_ scope the ignored header named.
+	ident := fx.requireTenantIdentity(t, "acme", fx.tid, email, authz.RoleConsumer)
+	require.Equal(t, authz.RoleConsumer, ident.Roles[0])
 }
 
 // Non-email subs (UUID/B1) delegate to the legacy write byte-for-byte: the
@@ -526,7 +524,18 @@ func TestEnrollmentWiringTenantOrphanStaysUnservable(t *testing.T) {
 	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
 	require.Equal(t, "Authentication failed", grpcMsgOf(t, err), "the denial must stay generic")
 	_, err = fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: []byte("different-verifier-bytes")})
-	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+	// TKT-331i user ruling (commit e4e0c2f7d, preserved through Enroll/
+	// AcceptInvite and mapped in enrollmentGRPCError,
+	// enrollment_wiring.go:459): DIFFERENT bytes against an established
+	// (tenant, blind tag) identity is the cross-subject email-reuse refusal —
+	// ErrEmailAlreadyTaken on the wire as AlreadyExists "email is already
+	// taken" (→ gateway 409 email_taken), NEVER the generic denial and never
+	// the invite NotFound miss. Same-credential repeats above stay idempotent
+	// (resume, denial only because the grant is revoked — line above). This
+	// assertion was stale at Unauthenticated after e4e0c2f7d; reconciled to the
+	// committed contract here, not by flipping the landed gate.
+	// Refs: TKT-331i
+	require.Equal(t, codes.AlreadyExists, grpcCodeOf(t, err))
 	require.Equal(t, 1, fx.ident.IdentityCount(ch), "a denied ceremony must not mint a second identity")
 	got, err := fx.ident.IdentityByUserIDForTest(ch, ident.UserID)
 	require.NoError(t, err)
@@ -560,16 +569,21 @@ func TestEnrollmentWiringResolutionDefaults(t *testing.T) {
 	req, ok, err := w.resolveEnrollmentRequest(context.Background(), "a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, authz.AudienceConsumer, req.Audience, "empty audience defaults to consumer")
+	require.Equal(t, authz.AudienceConsumer, req.Audience, "no invite token is the consumer register path")
 	require.Equal(t, "acme", req.AppSlug)
 
-	req, ok, err = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "nonsense"), "a@example.com", []byte("r"))
+	// TKT-335: a stale audience header is ignored — the branch is
+	// derived server-side, so an `independent` hint cannot reroute
+	// the enrollment into another branch.
+	req, ok, err = w.resolveEnrollmentRequest(enrollMetaCtx("x-enroll-audience", "independent"), "a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)
-	require.Equal(t, authz.AudienceConsumer, req.Audience, "unknown audience falls back to consumer, never errors into another branch")
+	require.Equal(t, authz.AudienceConsumer, req.Audience, "the removed audience header must not select a branch")
 
+	// A presented invite token selects the org path (role binds from
+	// the invite row inside Enroll — never from the request).
 	req, ok, err = w.resolveEnrollmentRequest(
-		enrollMetaCtx("x-enroll-audience", "org_provider", "x-invite-token", "tok-1", "x-idempotency-key", "k-1"),
+		enrollMetaCtx("x-invite-token", "tok-1", "x-idempotency-key", "k-1"),
 		"a@example.com", []byte("r"))
 	require.NoError(t, err)
 	require.True(t, ok)
@@ -595,6 +609,7 @@ func TestEnrollmentWiringErrorMapping(t *testing.T) {
 	}{
 		"invalid": {authz.ErrEnrollmentInvalid, codes.InvalidArgument, "invalid request"},
 		"denied":  {authz.ErrEnrollmentDenied, codes.Unauthenticated, "Authentication failed"},
+		"taken":   {authz.ErrEmailAlreadyTaken, codes.AlreadyExists, "email is already taken"},
 		"pending": {authz.ErrEnrollmentPendingApproval, codes.FailedPrecondition, "Authentication failed"},
 		" outage": {authz.ErrEnrollmentUnavailable, codes.Unavailable, "Authentication failed"},
 		"unknown": {errors.New("boom"), codes.Unavailable, "Authentication failed"},
@@ -622,16 +637,459 @@ func TestNewEnrollmentWiringNilFailsClosed(t *testing.T) {
 	defer db.Close()
 	store := authz.NewInMemoryOpaqueRecordStore()
 	repo := authz.NewInMemoryMembershipRepository()
-	if newEnrollmentWiring(nil, store, repo, "acme") != nil {
+	if newEnrollmentWiring(nil, store, repo, "acme", nil, nil, nil) != nil {
 		t.Error("nil db must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, nil, repo, "acme") != nil {
+	if newEnrollmentWiring(db, nil, repo, "acme", nil, nil, nil) != nil {
 		t.Error("nil record store must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, nil, "acme") != nil {
+	if newEnrollmentWiring(db, store, nil, "acme", nil, nil, nil) != nil {
 		t.Error("nil membership repo must yield nil wiring")
 	}
-	if newEnrollmentWiring(db, store, repo, "acme") == nil {
+	if newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil) == nil {
 		t.Error("full handles must yield wiring")
 	}
+}
+
+// TKT-396: the production construction must inject ONE capability codec
+// on the verify side and the production single-use consumer, so the
+// capability gate in authz.Enroll (which requires both non-nil) is live.
+// A nil codec keeps the ceremony byte-identical and fail-closed.
+func TestNewEnrollmentWiringSignedCapability(t *testing.T) {
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	codec := authz.NewJWTCapabilityCodec([]byte("wiring-test-secret"), nil)
+	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil, codec)
+	require.NotNil(t, w)
+	gotCodec, ok := w.Deps.EnrollmentCapability.(*authz.JWTCapabilityCodec)
+	require.True(t, ok, "production verify dep must be the JWT codec, got %T", w.Deps.EnrollmentCapability)
+	require.Same(t, codec, gotCodec, "verify side must share the mint-side codec instance")
+	consumer, ok := w.Deps.CapabilityConsumer.(authz.RedemptionCapabilityConsumer)
+	require.True(t, ok, "production consumer must be the redemption adapter, got %T", w.Deps.CapabilityConsumer)
+	require.NotNil(t, consumer.Store, "single-use consumer must carry a redemption store")
+	_, schemaScoped := consumer.Store.(*providerjourney.SchemaScopedRedemptionTokenStore)
+	require.True(t, schemaScoped, "production store must open tenant-scoped handles, got %T", consumer.Store)
+
+	// No codec: the verify gate requires the codec too, so the ceremony
+	// stays byte-identical and fail-closed even with a consumer present.
+	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
+	require.NotNil(t, bare)
+	require.Nil(t, bare.Deps.EnrollmentCapability)
+}
+
+// ---- TKT-050a F1/F2: production solo-audit + intake-limiter wiring ----
+//
+// With production ports present, the solo routing record must flow
+// through the landed availability adapter onto AuditSink.Record (not a
+// log-only bridge), and the anonymous-intake edge gate must enforce
+// with the production counters. With absent ports the wiring degrades
+// to the documented fail-safe postures: solo fails closed (nil sink →
+// the unit denies UNAVAILABLE) and the edge gate stays unwired (nil →
+// the legacy Global/SubLimiter mirrors remain the only rate defense).
+func TestNewEnrollmentWiringSoloAuditAndLimiter(t *testing.T) {
+	// Stub handle: sql.Open does not dial; construction only (same pattern
+	// as TestNewEnrollmentWiringNilFailsClosed — never queried here).
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	sink := &availability.RecordingAuditSink{}
+	counter := availability.NewInMemoryCounter()
+	w := newEnrollmentWiring(db, store, repo, "acme", sink, counter, nil)
+	require.NotNil(t, w)
+
+	// F1: the solo seam is the production adapter, and a routing record
+	// through it lands on the AuditSink with the four AC2 fields.
+	adapter, ok := w.Deps.SoloAudit.(availability.SoloAuditAdapter)
+	require.True(t, ok, "production SoloAudit must be the availability adapter, got %T", w.Deps.SoloAudit)
+	adapter.Record(authz.SoloRoutingEvent{
+		Action:   authz.SoloRoutingAction,
+		Reason:   "registered-test-note",
+		TenantID: "ind_scope_under_test",
+		IPHash:   "iph-wiring-pin",
+	})
+	events := sink.Events()
+	require.Len(t, events, 1, "the solo routing record must reach AuditSink.Record")
+	require.Equal(t, authz.SoloRoutingAction, events[0].Action)
+	require.Equal(t, "registered-test-note", events[0].Reason)
+	require.Equal(t, "ind_scope_under_test", events[0].TenantID)
+	require.Equal(t, "iph-wiring-pin", events[0].IPHash)
+	require.Equal(t, availability.SoloRoutingOutcome, events[0].Outcome)
+
+	// F2: the edge gate is wired and enforces with the counters — a
+	// fresh source allows (nil counters would deny fail-closed).
+	require.NotNil(t, w.IntakeLimiter, "production counters must wire the intake limiter")
+	require.NoError(t, w.IntakeLimiter.Check(context.Background(), "iph-wiring-pin"))
+
+	// Absent ports: solo fails closed, edge gate unwired (legacy defense).
+	bare := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
+	require.NotNil(t, bare)
+	require.Nil(t, bare.Deps.SoloAudit, "no durable sink must leave SoloAudit nil (unit fails solo closed)")
+	require.Nil(t, bare.IntakeLimiter, "no Counter backend must leave the limiter unwired (legacy gates defend)")
+
+	// Non-durable sink: solo still fails closed even with counters present.
+	nopWired := newEnrollmentWiring(db, store, repo, "acme", availability.NopAuditSink{}, counter, nil)
+	require.NotNil(t, nopWired)
+	require.Nil(t, nopWired.Deps.SoloAudit, "Nop sink must not stand in for a durable solo record")
+	require.NotNil(t, nopWired.IntakeLimiter, "counters present must still wire the limiter (its denials fail closed)")
+}
+
+// ---- TKT-049b: enrollment denial + read audit ----
+//
+// The audit.Option values are opaque outside the audit package, so these
+// tests pin what the fake CAN observe (action, actor, resource, call
+// counts and ordering per RPC path) while the pure payload builders
+// (outcome/failure_reason/metadata) are pinned by unit tests below. The
+// builders are the single source the call sites pass straight through,
+// so the two halves together pin every field the ticket requires.
+
+// withEnrollAudit attaches a recording fake AuditLogger to an enrollment
+// server (mockAuditLogger lives in audit_injection_test.go, same package).
+func withEnrollAudit(srv *EnrollmentRecordServer) *mockAuditLogger {
+	logger := &mockAuditLogger{}
+	srv.enroll.Audit = logger
+	return logger
+}
+
+func TestEnrollmentDenialAuditAllowlistRefusal(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "not-a-shared-shape!!"
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: sub, Record: []byte("x")})
+	require.Error(t, err)
+	require.Equal(t, codes.InvalidArgument, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1, "a pre-gate denial emits exactly one row — no started row, the ceremony never began")
+	require.Equal(t, "enrollment.completed", calls[0].Action)
+	require.Equal(t, audit.ActorTypeService, calls[0].Actor.Type)
+	require.Equal(t, "enroll", calls[0].Actor.ID)
+	require.Equal(t, "record", calls[0].Resource.Type)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID, "fp stays the resource ID")
+}
+
+func TestEnrollmentDenialAuditSlugFault(t *testing.T) {
+	t.Setenv("ENV", "production")
+	t.Setenv("CSPRNG_ENV", "")
+	fx := newEnrollWireFixture(t, "acme")
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "prod@example.com"
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: sub, Record: []byte("must-not-be-written")})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1, "operator fault emits exactly one completed/failure row")
+	require.Equal(t, "enrollment.completed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestEnrollmentDenialAuditNoSlug(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	fx.srv.enroll.DefaultAppSlug = ""
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "noslug@example.com"
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: sub, Record: []byte("x")})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "enrollment.completed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestEnrollmentRateLimitEmitsNoAudit(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	fx.srv.inner.Svc.GlobalLimiter = NewRateLimiter(0, time.Minute)
+	logger := withEnrollAudit(fx.srv)
+
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: "hot@example.com", Record: []byte("x")})
+	require.Error(t, err)
+	require.Equal(t, codes.ResourceExhausted, grpcCodeOf(t, err))
+	require.Empty(t, logger.callsSnapshot(), "rate-limit denials stay warn-log-only (scoped exception: attacker-paced amplification surface)")
+}
+
+func TestEnrollmentStartedCompletedAudited(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "audited@example.com"
+	_, err := fx.srv.PutRecord(context.Background(), &signalv1.PutRecordRequest{Sub: sub, Record: []byte("opaque-envelope")})
+	require.NoError(t, err)
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 2)
+	require.Equal(t, "enrollment.started", calls[0].Action)
+	require.Equal(t, "enrollment.completed", calls[1].Action)
+	fp := authz.TokenFingerprint(sub)
+	for i, c := range calls {
+		require.Equal(t, audit.ActorTypeService, c.Actor.Type, "call %d", i)
+		require.Equal(t, "enroll", c.Actor.ID, "call %d", i)
+		require.Equal(t, "record", c.Resource.Type, "call %d", i)
+		require.Equal(t, fp, c.Resource.ID, "call %d", i)
+	}
+}
+
+func TestEnrollmentCompletedFailureAudited(t *testing.T) {
+	fx := newEnrollWireFixture(t, "acme")
+	fx.srv.enroll.DefaultAppSlug = ""
+	logger := withEnrollAudit(fx.srv)
+	ctx := enrollMetaCtx("x-app-slug", "no-such-app")
+
+	sub := "denied@example.com"
+	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: sub, Record: []byte("x")})
+	require.Error(t, err)
+	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 2, "started then completed/failure")
+	require.Equal(t, "enrollment.started", calls[0].Action)
+	require.Equal(t, "enrollment.completed", calls[1].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[1].Resource.ID)
+}
+
+func TestEnrollFailureReasonSanitized(t *testing.T) {
+	require.Equal(t, "enrolled", enrollFailureReason(nil))
+	require.True(t, strings.HasPrefix(enrollFailureReason(fmt.Errorf("%w: bad shape", authz.ErrEnrollmentInvalid)), "invalid: "))
+	require.Contains(t, enrollFailureReason(fmt.Errorf("%w: bad shape", authz.ErrEnrollmentInvalid)), "bad shape")
+	require.True(t, strings.HasPrefix(enrollFailureReason(fmt.Errorf("%w: unknown slug", authz.ErrEnrollmentDenied)), "denied: "))
+	require.True(t, strings.HasPrefix(enrollFailureReason(fmt.Errorf("%w: queued", authz.ErrEnrollmentPendingApproval)), "pending_approval: "))
+
+	// Unavailable wraps store/Transit internals: the stable code ONLY, even
+	// when the wrapped detail names hosts, credentials, or key paths.
+	require.Equal(t, "unavailable",
+		enrollFailureReason(errors.New("store dial 10.0.0.9:5432: connection refused (password=secret)")))
+	require.Equal(t, "unavailable",
+		enrollFailureReason(fmt.Errorf("blind index hmac: transit key platform-audit-signing expired cn=db-primary: %w", authz.ErrRecordStoreUnavailable)))
+	require.Equal(t, "unavailable",
+		enrollFailureReason(fmt.Errorf("%w", authz.ErrRecordStoreUnavailable)))
+
+	// Truncation (200 runes) applies to safe codes only; unavailable never
+	// reaches the detail branch at any length.
+	long := strings.Repeat("d", 500)
+	got := enrollFailureReason(fmt.Errorf("%w: %s", authz.ErrEnrollmentInvalid, long))
+	require.Len(t, []rune(got), len("invalid: ")+200)
+	require.True(t, strings.HasPrefix(got, "invalid: "))
+	require.Equal(t, "unavailable", enrollFailureReason(fmt.Errorf("%w: %s", authz.ErrRecordStoreUnavailable, long)))
+}
+
+func TestEnrollmentAuditMetaBuilders(t *testing.T) {
+	m := enrollmentStartedMeta("consumer", "acme")
+	require.Equal(t, "unknown", m["tenant_id"], "pre-Enroll tenancy is never guessed")
+	require.Equal(t, "consumer", m["audience"])
+	require.Equal(t, "acme", m["app_slug"])
+	_, hasTenant := m["tenant"]
+	require.False(t, hasTenant, "pre-tenancy rows must not carry the bare tenant key")
+
+	require.Equal(t, map[string]interface{}{"tenant_id": "unknown"}, enrollmentStartedMeta("", ""))
+
+	fm := enrollmentFailureMeta("unavailable", "consumer", "")
+	require.Equal(t, "unavailable", fm["code"])
+	require.Equal(t, "unknown", fm["tenant_id"])
+	require.Equal(t, "consumer", fm["audience"])
+	_, hasSlug := fm["app_slug"]
+	require.False(t, hasSlug, "empty slug is omitted, never an empty string")
+
+	require.Equal(t, map[string]interface{}{"tenant_id": "unknown"}, enrollmentUnknownTenantMeta())
+
+	o, r := enrollmentDenyOutcome(enrollDenyAllowlist)
+	require.Equal(t, "denied", o)
+	require.Equal(t, "invalid", r)
+	o, r = enrollmentDenyOutcome(enrollDenySlugFault)
+	require.Equal(t, "failure", o)
+	require.Equal(t, "unavailable", r)
+	o, r = enrollmentDenyOutcome(enrollDenyNoSlug)
+	require.Equal(t, "failure", o)
+	require.Equal(t, "unavailable", r)
+}
+
+func TestBlindIndexReadAuditPeerDenied(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	fx.srv.inner.Svc.PeerIdentity = func(context.Context) string { return "evil" }
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "someone@example.com"
+	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: sub})
+	require.Error(t, err)
+	require.Equal(t, codes.Unauthenticated, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, "evil", calls[0].Actor.ID)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestBlindIndexReadAuditInvalidSub(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "", false)
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "user@" + strings.Repeat("x", 300) + ".com"
+	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: sub})
+	require.Error(t, err)
+	require.Equal(t, codes.InvalidArgument, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestBlindIndexCapabilityMissingAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newEnrollWireFixture(t, "acme")
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "reader@example.com"
+	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: sub})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, "signal", calls[0].Actor.ID)
+}
+
+func TestTenantLocalChannelFaultAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "", false)
+	logger := withEnrollAudit(fx.srv)
+
+	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: tenantLocalSub})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+}
+
+func TestChannelResolveFaultAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	fx.srv.enroll.BlindIndex = &stubBlindIndexer{err: errors.New("transit down")}
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "reader@example.com"
+	_, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: sub})
+	require.Error(t, err)
+	require.Equal(t, codes.Unavailable, grpcCodeOf(t, err))
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestChannelFoundReadAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	logger := withEnrollAudit(fx.srv)
+	ctx := context.Background()
+
+	const email = "found@example.com"
+	verifier := []byte("opaque-envelope-verifier-bytes")
+	_, err := fx.srv.PutRecord(ctx, &signalv1.PutRecordRequest{Sub: email, Record: verifier})
+	require.NoError(t, err)
+
+	u, ok := fx.users.Find(email)
+	require.True(t, ok)
+	fx.repo.SeedUser(authz.User{ID: u.ID, Email: u.Email})
+	fx.repo.SeedUserLookup(u.ID, "test-hmac:"+authz.NormalizeEmail(email))
+
+	read, err := fx.srv.GetRecord(ctx, &signalv1.GetRecordRequest{Sub: email})
+	require.NoError(t, err)
+	require.True(t, read.GetFound())
+	require.Equal(t, verifier, read.GetRecord())
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 3, "started + completed + one channel read row")
+	require.Equal(t, "enrollment.started", calls[0].Action)
+	require.Equal(t, "enrollment.completed", calls[1].Action)
+	require.Equal(t, "record.accessed", calls[2].Action)
+	require.Equal(t, authz.TokenFingerprint(email), calls[2].Resource.ID)
+}
+
+func TestBlindIndexMissReadAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	logger := withEnrollAudit(fx.srv)
+
+	sub := "stranger@example.com"
+	resp, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: sub})
+	require.NoError(t, err)
+	require.False(t, resp.GetFound())
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1, "a miss still emits its terminal row")
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(sub), calls[0].Resource.ID)
+}
+
+func TestBlindIndexB1FoundReadAudited(t *testing.T) {
+	t.Setenv(authz.PIIReadSwitchEnv, "1")
+	fx := newChannelWireFixture(t, "acme", true)
+	logger := withEnrollAudit(fx.srv)
+
+	opEmail := "ops-audit@example.com"
+	opRecord := []byte("operator-verifier")
+	fx.seedOperatorEmail(t, opEmail, opRecord)
+
+	served, err := fx.srv.GetRecord(context.Background(), &signalv1.GetRecordRequest{Sub: opEmail})
+	require.NoError(t, err)
+	require.True(t, served.GetFound())
+	require.Equal(t, opRecord, served.GetRecord())
+
+	calls := logger.callsSnapshot()
+	require.Len(t, calls, 1)
+	require.Equal(t, "record.accessed", calls[0].Action)
+	require.Equal(t, authz.TokenFingerprint(opEmail), calls[0].Resource.ID)
+}
+
+// TestProductionEnrollmentWiringCarriesThePolicyHook is the TKT-103d
+// AC5 production-wiring bar (ADR-038 Deferred item 7): a non-nil
+// Policy on the deps does NOT make the gate live — the production
+// wiring must supply BOTH the policy hook AND the engine, so the
+// gate cannot be shipped unwired. Construction only (stub handle,
+// never queried).
+func TestProductionEnrollmentWiringCarriesThePolicyHook(t *testing.T) {
+	sqldb, err := sql.Open("pgx", "postgres://localhost:1/postgres?sslmode=disable")
+	require.NoError(t, err)
+	defer sqldb.Close()
+	db := bun.NewDB(sqldb, pgdialect.New())
+	defer db.Close()
+	store := authz.NewInMemoryOpaqueRecordStore()
+	repo := authz.NewInMemoryMembershipRepository()
+
+	w := newEnrollmentWiring(db, store, repo, "acme", nil, nil, nil)
+	require.NotNil(t, w, "full handles must yield wiring")
+	require.NotNil(t, w.Deps.Policy, "production wiring must carry the tenancy-bound engine")
+	_, isPolicyHook := w.Deps.StatusHook.(authz.PolicyVerificationHook)
+	require.True(t, isPolicyHook, "production wiring must carry PolicyVerificationHook, got %T", w.Deps.StatusHook)
+	_, isVerticalAware := w.Deps.StatusHook.(authz.VerticalAwareStatusHook)
+	require.True(t, isVerticalAware, "production hook must implement VerticalAwareStatusHook")
+
+	// The directory must implement industryReader so the org path can
+	// resolve the tenancy's stored industry server-side.
+	_, readsIndustry := w.Deps.Tenants.(interface {
+		IndustryForTenant(uuid.UUID) (string, error)
+	})
+	require.True(t, readsIndustry, "production tenant directory must implement industryReader")
 }

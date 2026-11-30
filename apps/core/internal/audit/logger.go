@@ -174,6 +174,7 @@ type logOptions struct {
 	actorIPHash   *string
 	sessionID     *uuid.UUID
 	outcome       *string
+	outboxFields  map[string]interface{}
 }
 
 // WithFailureReason sets the failure_reason for a failed/denied action.
@@ -216,6 +217,33 @@ func WithMetadata(md map[string]interface{}) Option {
 	return func(o *logOptions) {
 		o.metadata = md
 	}
+}
+
+// WithOutboxPayloadFields merges extra fields into the transactional
+// outbox payload ONLY — never the persisted row, never the metadata,
+// never the canonical (signed) form. It exists for event carriers whose
+// delivery payload needs keys the audit row itself does not store (e.g.
+// the JourneyStepCompleted event's from_stage/to_stage, TKT-316m).
+// Additive and collision-refusing: a field key that already exists in the
+// payload refuses the write instead of overwriting it. Rows logged
+// without this option produce byte-identical payloads to before.
+func WithOutboxPayloadFields(fields map[string]interface{}) Option {
+	return func(o *logOptions) {
+		o.outboxFields = fields
+	}
+}
+
+// mergeOutboxPayloadFields copies fields into payload, refusing
+// collisions — the relay payload is the delivery contract, and a silent
+// overwrite would corrupt it.
+func mergeOutboxPayloadFields(payload map[string]interface{}, fields map[string]interface{}) error {
+	for k, v := range fields {
+		if _, exists := payload[k]; exists {
+			return fmt.Errorf("audit: outbox payload field %q collides with an existing payload key", k)
+		}
+		payload[k] = v
+	}
+	return nil
 }
 
 // WithActorIPHash sets the actor IP hash (SHA-256 + salt, never raw IP).
@@ -352,11 +380,11 @@ func (l *SQLAuditLogger) Log(ctx context.Context, action string, actor Actor, re
 	rec.SignerKID = kid
 
 	// Insert audit_log + outbox in a single transaction.
-	return l.insertRecord(ctx, rec, canonical)
+	return l.insertRecord(ctx, rec, canonical, o.outboxFields)
 }
 
 // insertRecord writes audit_log and audit_log_outbox atomically.
-func (l *SQLAuditLogger) insertRecord(ctx context.Context, rec AuditRecord, canonical []byte) error {
+func (l *SQLAuditLogger) insertRecord(ctx context.Context, rec AuditRecord, canonical []byte, outboxFields map[string]interface{}) error {
 	tx, err := l.db.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("audit: begin tx: %w", err)
@@ -406,6 +434,9 @@ RETURNING id, occurred_at`
 		"metadata":       rec.Metadata,
 		"signature":      rec.Signature,
 		"signer_kid":     rec.SignerKID,
+	}
+	if err := mergeOutboxPayloadFields(outboxPayload, outboxFields); err != nil {
+		return err
 	}
 	payloadJSON, err := json.Marshal(outboxPayload)
 	if err != nil {

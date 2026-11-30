@@ -55,6 +55,19 @@ func newFixture() *testFixture {
 			NewID:    func() string { n++; return "id-" + string(rune('0'+n)) },
 			NewToken: func() (string, error) { return "test-token-abc123", nil },
 		},
+		// TKT-316h: default the shared fixture to the admitting stub
+		// seam + capturing sink so pre-existing plan-patch assertions
+		// stay meaningful; confirm-seam-specific tests inject their own.
+		PlanConfirm: stubPlanConfirmSeam{verdict: PlanConfirmAccepted},
+		PlanAudit:   newCaptureConfirmAudit(),
+		// TKT-316z: the shared fixture wires the structural shell-mint
+		// legs so plan-carrying PATCHes exercise the real mint path
+		// against in-memory stubs (no live Stripe). The first Invoice is
+		// Stripe's auto-created artefact under default_incomplete — there
+		// is no separate invoice leg. Confirm-specific tests may inject
+		// their own failures (see shell_mint_test.go).
+		Payment:       newStubCredentialingPort(),
+		Subscriptions: &stubSubscriptionPort{},
 	}
 	return f
 }
@@ -64,15 +77,24 @@ func newFixture() *testFixture {
 // needs its own credential (mirroring one mint per user).
 var unboundCounter atomic.Int64
 
-// unboundSess is a fresh bootstrap session (may only create).
+// unboundSess is a fresh bootstrap session (may only create). TKT-384:
+// a real bootstrap credential carries the B1 capability from mint;
+// service-level fixtures carry it too so /complete exercises the
+// provisioning leg by default. FA-leg tests opt in via faSessForTenant.
 func unboundSess() *authz.BootstrapSession {
 	n := unboundCounter.Add(1)
-	return &authz.BootstrapSession{Subject: "user-1", JTI: "jti-test-" + itoa(n)}
+	return &authz.BootstrapSession{
+		Subject: "user-1", JTI: "jti-test-" + itoa(n),
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
-// boundSess scopes to the created tenant row.
+// boundSess scopes to the created tenant row (bootstrap capability).
 func boundSess(tenantID string) *authz.BootstrapSession {
-	return &authz.BootstrapSession{Subject: "user-1", JTI: "jti-test-bound", BoundTenantID: tenantID}
+	return &authz.BootstrapSession{
+		Subject: "user-1", JTI: "jti-test-bound", BoundTenantID: tenantID,
+		Roles: []authz.Role{authz.RoleB1PlatformAdmin},
+	}
 }
 
 func itoa(n int64) string {
@@ -91,14 +113,21 @@ func itoa(n int64) string {
 
 func createWizard(t *testing.T, f *testFixture, slug string) string {
 	t.Helper()
-	out, status, err := f.svc.CreateTenant(context.Background(), unboundSess(), CreateTenantRequest{
+	ctx := context.Background()
+	out, status, err := f.svc.CreateTenant(ctx, unboundSess(), CreateTenantRequest{
 		Name: "Acme", Slug: slug, AdminEmail: "admin@acme.test",
 	}, "")
 	if err != nil {
 		t.Fatalf("CreateTenant(%q) = %v", slug, err)
 	}
-	if status != 201 || out.Status != StatusWizardInProgress {
-		t.Fatalf("CreateTenant(%q) = %d/%q, want 201/wizard_in_progress", slug, status, out.Status)
+	// TKT-383: the mint is `pending`; drive the first-save fact (D2 row 1)
+	// so downstream fixtures start on the canonical wizard row. The mint
+	// itself is asserted by TestFirstSaveStatus_MintAndTransition.
+	if status != 201 || out.Status != StatusPending {
+		t.Fatalf("CreateTenant(%q) = %d/%q, want 201/pending", slug, status, out.Status)
+	}
+	if err := f.svc.ApplyFirstSaveStatus(ctx, out.ID); err != nil {
+		t.Fatalf("ApplyFirstSaveStatus(%q) = %v", slug, err)
 	}
 	return out.ID
 }
@@ -114,6 +143,7 @@ func codeOf(err error) (string, int) {
 func TestAllowedTransitionsFrozenMachine(t *testing.T) {
 	allowed := [][2]TenantStatus{
 		{StatusWizardInProgress, StatusProvisioning},
+		{StatusWizardInProgress, StatusActive}, // TKT-383: complete is an alias for active (ADR-011a D11)
 		{StatusWizardInProgress, StatusAbandoned},
 		{StatusProvisioning, StatusActive},
 		{StatusProvisioning, StatusProvisioningFailed},
@@ -129,7 +159,6 @@ func TestAllowedTransitionsFrozenMachine(t *testing.T) {
 		}
 	}
 	denied := [][2]TenantStatus{
-		{StatusWizardInProgress, StatusActive},       // must go through provisioning
 		{StatusProvisioning, StatusWizardInProgress}, // no backwards edge
 		{StatusProvisioningFailed, StatusActive},     // must go through retry
 		{StatusActive, StatusProvisioning},           // no re-provision
@@ -323,22 +352,31 @@ func codeOfErr(t *testing.T, err error) string {
 func TestCompleteRetryMachine(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("complete flips to provisioning and calls the seam", func(t *testing.T) {
+	t.Run("FA first-admin completes to active and starts no provisioning", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
-		sess := boundSess(id)
+		sess := faSessForTenant(t, f, id)
 		out, status, err := f.svc.CompleteTenant(ctx, sess, "acme", "")
-		if err != nil || status != 202 || out.Status != StatusProvisioning {
+		if err != nil || status != 202 || out.Status != StatusActive {
 			t.Fatalf("complete = %+v/%d/%v", out, status, err)
 		}
+		// TKT-383/384: the FA leg's provisioning already happened on the
+		// SaaS lane — this leg must never call the provision starter seam.
 		noop := f.svc.Provisioner.(*NoopProvisionStarter)
-		if len(noop.Started) != 1 || noop.Started[0].ID != id || noop.Started[0].Slug != "acme" || noop.Started[0].SchemaName != "tenant_acme" {
-			t.Fatalf("seam calls = %+v", noop.Started)
+		if len(noop.Started) != 0 {
+			t.Fatalf("seam calls = %+v, want none on the complete leg", noop.Started)
 		}
-		// Repeat while provisioning → 202 same state.
+		row, err := f.tn.FindByID(ctx, id)
+		if err != nil || row.Status != StatusActive {
+			t.Fatalf("row after complete = %+v/%v, want active", row, err)
+		}
+		// Repeat at active → 200 no-op, still active, still no provisioning.
 		out2, s2, err := f.svc.CompleteTenant(ctx, sess, "acme", "")
-		if err != nil || s2 != 202 || out2.Status != StatusProvisioning {
+		if err != nil || s2 != 200 || out2.Status != StatusActive {
 			t.Fatalf("re-complete = %+v/%d/%v", out2, s2, err)
+		}
+		if len(noop.Started) != 0 {
+			t.Fatalf("re-complete started provisioning: %+v", noop.Started)
 		}
 	})
 
@@ -405,17 +443,98 @@ func TestCompleteRetryMachine(t *testing.T) {
 		}
 	})
 
-	t.Run("seam failure marks provisioning_failed with 502", func(t *testing.T) {
+	t.Run("a failing provisioner cannot block the FA complete leg", func(t *testing.T) {
 		f := newFixture()
 		id := createWizard(t, f, "acme")
 		f.svc.Provisioner = errStarter{}
-		_, _, err := f.svc.CompleteTenant(ctx, boundSess(id), "acme", "")
-		if code, status := codeOf(err); code != CodeProvisionStartFailed || status != 502 {
-			t.Fatalf("got %v/%d, want provision_start_failed/502", code, status)
+		out, status, err := f.svc.CompleteTenant(ctx, faSessForTenant(t, f, id), "acme", "")
+		if err != nil || status != 202 || out.Status != StatusActive {
+			t.Fatalf("got %+v/%d/%v, want active/202", out, status, err)
+		}
+		row, _ := f.tn.FindByID(ctx, id)
+		if row.Status != StatusActive {
+			t.Fatalf("status = %q, want active", row.Status)
+		}
+	})
+}
+
+// seedFailedRetry puts a tenant at provisioning_failed and stores a cached
+// 202 for a prior retry attempt under key — the exact state the live walk
+// left behind (TKT-376 reproduction). It returns the tenant id and a session
+// authorized for that row.
+func seedFailedRetry(t *testing.T, f *testFixture, key string) (string, *authz.BootstrapSession) {
+	t.Helper()
+	ctx := context.Background()
+	id := createWizard(t, f, "acme")
+	row, err := f.tn.FindByID(ctx, id)
+	if err != nil {
+		t.Fatalf("FindByID: %v", err)
+	}
+	row.Status = StatusProvisioningFailed
+	if err := f.tn.Update(ctx, row); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	sess := boundSess(id)
+	f.svc.storeOutcome(ctx, "retry:"+id, key, 202, RetryTenantResponse{ID: id, Slug: "acme", Status: StatusProvisioning})
+	return id, sess
+}
+
+// TestRetryReplaysStale202 is the TKT-376 reproduction bar. A cached retry
+// 202 must NOT short-circuit a provisioning_failed row once the provisioning
+// run it receipted is gone — but MUST still replay while the run is genuinely
+// in flight (double-submit exactly-once).
+func TestRetryReplaysStale202(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("stale 202 with no provisioning run re-drives", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "stale-key")
+		// No Exec seam wired (the dev/test default): no run can be active.
+		out, code, err := f.svc.RetryTenant(ctx, sess, "acme", "stale-key")
+		if err != nil || code != 202 || out.Status != StatusProvisioning {
+			t.Fatalf("RetryTenant = %+v/%d/%v, want 202/provisioning (re-drive)", out, code, err)
+		}
+		noop := f.svc.Provisioner.(*NoopProvisionStarter)
+		if len(noop.Started) != 1 || noop.Started[0].ID != id {
+			t.Fatalf("StartProvisioning calls = %+v, want exactly one for %s", noop.Started, id)
+		}
+		row, _ := f.tn.FindByID(ctx, id)
+		if row.Status != StatusProvisioning {
+			t.Fatalf("row status = %q, want provisioning", row.Status)
+		}
+	})
+
+	t.Run("stale 202 with a terminal provisioning run re-drives", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "stale-key")
+		f.svc.Exec = &fakeExecutor{snapshots: map[string]WorkflowSnapshot{
+			WorkflowIDForTenant(id): {WorkflowID: WorkflowIDForTenant(id), Terminal: true},
+		}}
+		if _, code, err := f.svc.RetryTenant(ctx, sess, "acme", "stale-key"); err != nil || code != 202 {
+			t.Fatalf("RetryTenant = %d/%v, want 202 (re-drive)", code, err)
+		}
+		if n := len(f.svc.Provisioner.(*NoopProvisionStarter).Started); n != 1 {
+			t.Fatalf("StartProvisioning calls = %d, want 1", n)
+		}
+	})
+
+	t.Run("cached 202 with an in-flight run still replays (double-submit)", func(t *testing.T) {
+		f := newFixture()
+		id, sess := seedFailedRetry(t, f, "inflight-key")
+		f.svc.Exec = &fakeExecutor{snapshots: map[string]WorkflowSnapshot{
+			WorkflowIDForTenant(id): {WorkflowID: WorkflowIDForTenant(id), Terminal: false},
+		}}
+		out, code, err := f.svc.RetryTenant(ctx, sess, "acme", "inflight-key")
+		want := RetryTenantResponse{ID: id, Slug: "acme", Status: StatusProvisioning}
+		if err != nil || code != 200 || out != want {
+			t.Fatalf("RetryTenant = %+v/%d/%v, want cached %+v/200", out, code, err, want)
+		}
+		if n := len(f.svc.Provisioner.(*NoopProvisionStarter).Started); n != 0 {
+			t.Fatalf("StartProvisioning called %d times on replay, want 0", n)
 		}
 		row, _ := f.tn.FindByID(ctx, id)
 		if row.Status != StatusProvisioningFailed {
-			t.Fatalf("status = %q, want provisioning_failed", row.Status)
+			t.Fatalf("row status = %q, want unchanged provisioning_failed", row.Status)
 		}
 	})
 }
@@ -597,4 +716,144 @@ func TestStatusStepsProjection(t *testing.T) {
 			t.Fatalf("tenant_row = %q, want done", s.Status)
 		}
 	}
+}
+
+// TestPatchTenant_FeeRoundTrip is the AC4 seven-case bar for TKT-316f,
+// revised under accepted ADR-012f: fee_value is an int64 INTEGER-MINOR-UNIT
+// value for BOTH modes. It runs entirely on the in-memory tenant-store seam
+// (no DSN, no venue). Rejections are CodeValidationFailed at core — the
+// gRPC edge maps that class to InvalidArgument -> HTTP 400 with a generic
+// client denial.
+func TestPatchTenant_FeeRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	sp := func(s string) *string { return &s }
+	ip := func(v int64) *int64 { return &v }
+
+	cases := []struct {
+		name     string
+		in       PatchTenantRequest
+		reject   bool
+		wantApp  string
+		wantKind string
+		wantVal  int64
+	}{
+		{
+			name:    "commission_percent_2500",
+			in:      PatchTenantRequest{FeeApplication: sp("commission"), FeeKind: sp("percent"), FeeValue: ip(2500)},
+			wantApp: string(FeeApplicationCommission), wantKind: string(FeeKindPercent), wantVal: 2500,
+		},
+		{
+			name:    "surcharge_fixed_250",
+			in:      PatchTenantRequest{FeeApplication: sp("surcharge"), FeeKind: sp("fixed"), FeeValue: ip(250)},
+			wantApp: string(FeeApplicationSurcharge), wantKind: string(FeeKindFixed), wantVal: 250,
+		},
+		{name: "unknown_application_400", in: PatchTenantRequest{FeeApplication: sp("bogus")}, reject: true},
+		{name: "unknown_kind_400", in: PatchTenantRequest{FeeKind: sp("bogus")}, reject: true},
+		{name: "negative_value_400", in: PatchTenantRequest{FeeValue: ip(-1)}, reject: true},
+		{name: "fixed_over_max_100000000000_400", in: PatchTenantRequest{FeeKind: sp("fixed"), FeeValue: ip(100000000000)}, reject: true},
+		{name: "percent_over_max_10001_400", in: PatchTenantRequest{FeeKind: sp("percent"), FeeValue: ip(10001)}, reject: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			id := createWizard(t, f, "fee-tenant")
+			sess := boundSess(id)
+
+			_, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{PatchTenantRequest: tc.in})
+			if tc.reject {
+				if code, _ := codeOf(err); code != CodeValidationFailed {
+					t.Fatalf("got %v, want validation_failed (HTTP 400 at edge)", code)
+				}
+				// Fail-closed: a rejected PATCH must not persist any fee cell.
+				d, gerr := f.svc.GetTenant(ctx, sess, "fee-tenant")
+				if gerr != nil {
+					t.Fatalf("GetTenant after rejection = %v", gerr)
+				}
+				if d.FeeApplication != defaultFeeApplication || d.FeeKind != defaultFeeKind || d.FeeValue != defaultFeeValue {
+					t.Fatalf("rejected patch persisted fees: %+v", d)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("PatchTenant = %v", err)
+			}
+
+			// Round-trip through the in-memory store (no venue): the
+			// persisted int64 minor units survive a fresh GET unchanged.
+			d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+			if err != nil {
+				t.Fatalf("GetTenant = %v", err)
+			}
+			if d.FeeApplication != tc.wantApp || d.FeeKind != tc.wantKind || d.FeeValue != tc.wantVal {
+				t.Fatalf("fee round-trip = %q/%q/%d, want %q/%q/%d",
+					d.FeeApplication, d.FeeKind, d.FeeValue, tc.wantApp, tc.wantKind, tc.wantVal)
+			}
+		})
+	}
+}
+
+// TestPatchTenant_FeeBoundsAndPresence covers the ADR-012f F1/F2 enforcement
+// surfaces not shared with the AC4 seven-case bar: the inclusive maxima and
+// zero are accepted, 101 hundredths is a legal 1.01% (the old AC literal was
+// stale), and an absent fee_value on a partial patch leaves the persisted
+// value untouched — distinct from a present zero, which clears it.
+func TestPatchTenant_FeeBoundsAndPresence(t *testing.T) {
+	ctx := context.Background()
+	sp := func(s string) *string { return &s }
+	ip := func(v int64) *int64 { return &v }
+
+	accepted := []struct {
+		name  string
+		kind  string
+		value int64
+	}{
+		{"percent_101_is_1_01pct", string(FeeKindPercent), 101},
+		{"percent_max_10000", string(FeeKindPercent), maxFeeValuePercent},
+		{"fixed_max_99999999999", string(FeeKindFixed), maxFeeValueFixed},
+		{"present_zero", string(FeeKindFixed), 0},
+	}
+	for _, tc := range accepted {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture()
+			id := createWizard(t, f, "fee-tenant")
+			sess := boundSess(id)
+			if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+				PatchTenantRequest: PatchTenantRequest{FeeKind: sp(tc.kind), FeeValue: ip(tc.value)},
+			}); err != nil {
+				t.Fatalf("PatchTenant = %v", err)
+			}
+			d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+			if err != nil {
+				t.Fatalf("GetTenant = %v", err)
+			}
+			if d.FeeValue != tc.value || d.FeeKind != tc.kind {
+				t.Fatalf("fee = %d/%q, want %d/%q", d.FeeValue, d.FeeKind, tc.value, tc.kind)
+			}
+		})
+	}
+
+	t.Run("absent_fee_value_leaves_persisted_value_unchanged", func(t *testing.T) {
+		f := newFixture()
+		id := createWizard(t, f, "fee-tenant")
+		sess := boundSess(id)
+		if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{FeeKind: sp(string(FeeKindFixed)), FeeValue: ip(250)},
+		}); err != nil {
+			t.Fatalf("first PatchTenant = %v", err)
+		}
+		// A partial patch that omits fee_value must not zero the money value.
+		if _, err := f.svc.PatchTenant(ctx, sess, "fee-tenant", PatchTenantInput{
+			PatchTenantRequest: PatchTenantRequest{Name: sp("Renamed")},
+		}); err != nil {
+			t.Fatalf("second PatchTenant = %v", err)
+		}
+		d, err := f.svc.GetTenant(ctx, sess, "fee-tenant")
+		if err != nil {
+			t.Fatalf("GetTenant = %v", err)
+		}
+		if d.FeeValue != 250 {
+			t.Fatalf("absent fee_value changed persisted value to %d, want 250", d.FeeValue)
+		}
+	})
 }

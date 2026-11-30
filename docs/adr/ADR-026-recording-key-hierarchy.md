@@ -961,3 +961,89 @@ The migration is incremental and backward-compatible. The core primitives are un
 ---
 
 *End of proposed delta.*
+
+## Proposed accepted delta — per-wrap `kid` and AAD for the ephemeral-consumer-privkey wrap (2026-10-27, pending review and user acceptance; decisions above unchanged)
+
+Section placed after the preceding appendices. It edits no line of §§1–11, no line of References, no line of `Accepted delta — TKT-181`, `Accepted delta — TKT-204`, the `rootKEK` scope ruling, the L1 gaps bundle, `Accepted delta — TKT-226`, the WASM-wrapper appendix, or any preceding Proposed section, so content pin `009acef3` and appendix blob `3045c2e` continue to cover exactly what they covered. **No pinned value is altered**: registry rows 1–8, the `csprng-*-v1` label set, row 5's `identity-crk-wrap` token and kid, row 6's `wrapped-crk` token and vector W2, and vectors R1–R5/W1–W3/B1/A1/N1 are all untouched. It **sets no status**: `- **Status:** accepted` stays exactly as the user set it — **`accepted` is the user's decision alone** (`docs/adr/README.md:13`) and no agent may set or change it. It is **PROPOSED and NOT YET ACCEPTED**: TKT-051n may not implement the construction below until the user accepts this section. The two deltas in this change (`ADR-026` here and the `ADR-039` envelope-persistence one) are submitted together but accept independently.
+
+**Why this delta exists.** ADR-001's accepted delta (`ADR-001:114-141`) permits exactly **one** recovery exception: "per-booking wrapped ephemeral consumer privkey stored alongside the booking … solely for consumer recovery (TKT-125 Flow 4)" (`ADR-001:127-128`), and it requires the wrap's AEAD AAD to bind "`kid`/`purpose`/`version`/`booking_id`" (`ADR-001:131-135`). ADR-026 names the **edge** — `own-data key ──AES-256-GCM──> bookings.ephemeral_consumer_wrapped_privkey` (`ADR-026:295`) — but it has **no registry row for that wrap**: rows 1–8 (`ADR-026:481` ends at row 8) carry no `ephemeral-consumer-privkey-wrap` kid, purpose token or AAD. Reusing row 8's kid is forbidden: the client would be unable to tell which derivation a blob needs — the exact defect the tree already records for a different pair, where "reusing that segment would give two blobs needing two different unwrap keys the same kid — the client could no longer 'select the right derivation and reconstruct the AAD'" (`apps/web/src/lib/crk/ceremony.ts:600-603`). Here the two blobs are row 8's `wrapped_own_data_key` (unwrapped by the own-data **KEK**) and this one (unwrapped by the own-data **key** itself). Without a pinned kid and AAD, TKT-051n's construction cannot satisfy ADR-001:131-135, which is why a security ruling (2026-10-27) found the ticket unimplementable against the accepted text.
+
+### The pin — proposed registry row (number assigned at reconciliation) — `ephemeral-consumer-privkey-wrap`
+
+This appendix deliberately does not claim a row number: the registry's next free row is an index artefact the registry owner assigns when rows are reconciled, and the pin below is complete without one. A reader discovers this wrap through `ADR-001:124-135`, the edge at `ADR-026:295`, and this heading.
+
+**K1 — `wrap_kid`.** `wrap_kid = tenant/{tid}/kek/ephemeral-consumer-privkey-wrap/v1`, built by the existing builder `buildWrapKid(tenantId, "ephemeral-consumer-privkey-wrap")` (`apps/web/src/lib/crk/ceremony.ts:293-298`) — **never hand-formatted**. The §6 grammar is borrowed as the **string form only** (`ADR-026:108`: no Transit mechanics; the kid is a log-safe label, never key bytes), and the `{purpose}` segment is a **per-wrap label**, not a canonical-purpose registration (`ADR-026:222`, acceptor note (2)). The kid names the **wrap construction** (the own-data-key → ephemeral-privkey edge) so the client can "select the right derivation and reconstruct the AAD" — which is exactly what `ADR-026:108` says the label is stored for. It does not name a Transit key.
+
+**K2 — AAD, exact.** `LP(wrap_kid) || LP("ephemeral-consumer-privkey-wrap") || LP("v1") || LP(tenant) || LP(sub) || LP(booking_id)`, where `LP(x) = u32be(len(x)) || x` (`ADR-026:216`), every field is UTF-8, and the field order is **exactly as written** — no reordering, no omitted field, no extra field. `tenant` is the opaque tenant id, never the slug; `sub` is the tenant-local `sub`; `booking_id` is the **client's** opaque correlator (the same value `ADR-039`'s delta persists as `bookings.envelope_booking_id`), never the server row id. This is `ADR-026:114`'s tuple (`wrap_kid`/purpose/version/tenant/sub) **plus** `booking_id`, which `ADR-001:131-135` requires for this one exception. The purpose token fills both the `{purpose}` kid slot and the AAD's purpose field, one literal in both places.
+
+**K3 — Construction.** `AES-256-GCM`; the wrapping key is the **32 B own-data key** (`ADR-026:295`), used **directly** (no extract stage); the plaintext is the **32 B X25519 ephemeral consumer private key**; a **fresh 96-bit CSPRNG nonce per wrap operation** (never derived from a stable input; a retried wrap draws a new nonce — `ADR-026:115-118`, and this wrap is covered by the same invariant though §6's numeral `four` is not edited in place, the same append-only method the TKT-226 appendix used at `ADR-026:483`); `ct` = **48 B** (32 B plaintext + 16 B GCM tag). The nonce is a first-class column, `bookings.ephemeral_consumer_wrapped_privkey_nonce` (`ADR-026:277`, `apps/core/internal/models/tenant.go:164`; migration `apps/core/migrations/000031_l1_ciphertext_columns.up.sql:140-147`), and any copy inside the envelope is a **derived cache** — the column wins and a mismatch aborts with a generic error (`ADR-026:122`, `:281`).
+
+**K4 — The own-data key itself gets NO kid.** It is a random 32 B per-(person,tenant) secret, non-Transit, and the §6 kid grammar `tenant/{tid}/kek/{purpose}/v{n}` has **no `sub` segment** — so a kid could not identify one person's key within a tenant, and would be a **false identifier** inviting selection "by kid" where selection must be by the row that stores it (`tenant_{id}.users.wrapped_own_data_key`, registry row 8, `ADR-026:481`). Key identity comes from the consumer's own row and from the AAD's `sub`, not from a kid.
+
+**K5 — Reusing row 8's kid is FORBIDDEN.** `tenant/{tid}/kek/wrapped-own-data-key/v1` labels the wrap that produces the own-data key (unwrapped by the own-data **KEK**); this wrap is unwrapped by the own-data **key**. Two blobs, two different unwrap keys, one kid ⇒ ambiguous derivation selection (`ceremony.ts:600-603`). Row 5's `tenant/{tid}/kek/identity/v1` and row 6's `tenant/{tid}/kek/wrapped-crk/v1` are forbidden for the same class of reason; the tree already refuses both in the CRK AAD builder (`ceremony.ts:596-610`).
+
+**K6 — `ADR-026:336` is NOT the authority for this wrap.** `:336` is S5.4's **recommendation** that the own-data key encrypt `ciphertext_lt` **directly**, with an AAD binding `booking_id + tenant + purpose + version`. It is a recommendation (owner: TKT-181 follow-on, `ADR-026:336`), it governs a **different AEAD** (the `ciphertext_lt` content seal), and it carries **no `kid`**. It is cited here only to say it does not authorize this wrap; the authority is `ADR-001:131-135` realized by K1–K3.
+
+### Proposed vector V1 (known answer, independent generators)
+
+Proposed as TKT-051n's AC2 anchor; the ticket's current vector is computed over a **77-byte** AAD that omits `wrap_kid`, so it is the vector for a construction this delta does not authorize and must be re-pinned (see W1).
+
+- `tenant` `t_9f3k`; `sub` `sub-test-01`; `booking_id` `book-01`; `wrap_kid` `tenant/t_9f3k/kek/ephemeral-consumer-privkey-wrap/v1`.
+- own-data key `seq(0x01,32)`; ephemeral private key `seq(0x21,32)`; nonce `0xa0`–`0xab` (12 B).
+- AAD **133 B**, hex `0000003474656e616e742f745f3966336b2f6b656b2f657068656d6572616c2d636f6e73756d65722d707269766b65792d777261702f76310000001f657068656d6572616c2d636f6e73756d65722d707269766b65792d7772617000000002763100000006745f3966336b0000000b7375622d746573742d303100000007626f6f6b2d3031` (field lengths 52 / 31 / 2 / 6 / 11 / 7).
+- CT+tag **48 B**, hex `f98803f1bd1b4b6ac34aa876d9a090ec7c74d7af76a28ad2907e9a06f14863128de143a432d92af69f91fe9f9d3a54cf`.
+- Generators: Python `cryptography` 50.0.1 `AESGCM` and Node `node:crypto` `createCipheriv('aes-256-gcm')` with `setAAD`, **byte-identical** in both. Round-trip unwrap with the same key and AAD returns `seq(0x21,32)`; a single-bit-flipped CT/tag, a wrong key, a wrong AAD field, a wrong `booking_id`, and a cross-tenant `wrap_kid` each collapse to **one generic decrypt error**.
+
+### Reachability and expressibility (rubric C)
+
+| Rule | Carrier (ticket + bar) | Seam (the code that carries it) |
+| --- | --- | --- |
+| K1 kid | TKT-051n AC1 (`wrapEphemeralConsumerPrivkey` exists with the pinned shape) | `buildWrapKid` (`ceremony.ts:293-298`), called by the new producer — never a template literal |
+| K2 AAD | TKT-051n AC2 (known-answer vector) and AC4 (wrong booking/tenant/sub each fail) | a new AAD builder beside `buildBookingCiphertextAad` (`apps/web/src/lib/crk/booking-leg.ts:454-461`), using the one `LP` encoder |
+| K3 construction, nonce, 48 B `ct` | TKT-051n AC1 and AC3 (round-trip, bit-flip fails) | the wrap helper beside `wrapProviderLongTermPrivkey` (`booking-leg.ts:237-250`, the landed row-7 precedent) over the module's AES-256-GCM backend |
+| K4 no kid for the own-data key | TKT-051n Scope (the producer takes the key as an input) | the new function's signature takes the 32 B key bytes; it has **no `kid` parameter for the key**, so no kid can be minted |
+| K5 row-8 reuse forbidden | TKT-051n AC4 — must gain a cross-construction negative (W2) | the existing refusal pattern in `buildCrkWrapAad` (`ceremony.ts:596-610`), which already refuses rows 5 and 6 |
+
+### Exposure (rubric F) — every failure mode is FAIL-CLOSED
+
+- Any unwrap failure — wrong key, wrong `wrap_kid`, wrong AAD field, wrong `booking_id`, wrong `sub`, wrong tenant, short/corrupt `ct`, bad tag — returns **one generic decrypt error**. There is no distinguishing message, timing branch or error code: no oracle.
+- A nonce repeat under the same own-data key is a **hard abort**, never a warning, and a retried wrap draws a new nonce (`ADR-026:115-118`).
+- No kid exists for the own-data key, so there is no kid-selection path that could pick the wrong key; selection is by the consumer's own row.
+- The kid and every AAD field are log-safe: the kid is an opaque label, `sub` is the tenant-local opaque identifier, `booking_id` is the client correlator — no email, no name, no global id, no key bytes (`ADR-026:108`, `:125`).
+- The server never unwraps: it stores opaque bytes (ADR-001's non-unwrap rule). This delta adds no server path.
+- The forward-secrecy bound is **unchanged** and restated, not weakened: compromise of the wrapping (own-data) key exposes historic bookings while `ciphertext_lt` is retained (`ADR-001:128-130`).
+
+### Propagation required (owners, not this lane)
+
+This section binds ADR text; it **does not edit `docs/tickets/`** (another lane owns it).
+
+- **W1 — TKT-051n's AAD and vector must be re-pinned.** Its Scope currently pins AAD = `LP(purpose) || LP("v1") || LP(tenant) || LP(sub) || LP(booking_id)` — **without `wrap_kid`** — which contradicts `ADR-001:131-135`, and its AC2 vector is over that 77-byte AAD. K2 and V1 above replace both. **Owner: TKT-051n's owner.**
+- **W2 — TKT-051n AC4 must add a cross-construction negative:** a blob produced under row 8's kid/AAD does not open under this kid/AAD and vice versa (the W2-shape check rows 5/6 already have). **Owner: TKT-051n's owner.**
+- **W3 — `sub` and `tenantId` are new explicit parameters** of the producer; `BookingKeyContext` (`booking-leg.ts:295-304`) is **not** widened — the producer takes `{ownDataKey, ephemeralPrivkey, tenantId, sub, bookingId}` and the call site supplies the `sub` it already holds for the own-data leg. **Owner: TKT-051n's owner.**
+- **W4 — registry row number.** The number for this row is assigned at reconciliation by the registry owner; nothing in TKT-051n depends on the numeral. **Owner: `architect` (registry) with `security` acceptor.**
+- **W5 — the acceptor.** This wrap is `security`-tagged material: the security reviewer's acceptance of K1–K6 and V1 is required before the user's acceptance (`docs/adr/README.md:9-13`).
+
+### Alternatives rejected
+
+| Alternative | Reason rejected |
+| --- | --- |
+| Reuse row 8's `tenant/{tid}/kek/wrapped-own-data-key/v1` | Two blobs, two different unwrap keys, one kid: the client cannot select the derivation or rebuild the AAD (`ceremony.ts:600-603`). The tree already treats this exact defect as disqualifying. |
+| Reuse row 5's `identity` or row 6's `wrapped-crk` kid | Same two-different-unwrap-keys defect; both are already refused by the CRK AAD builder (`ceremony.ts:596-610`). |
+| Mint a kid for the own-data key itself | It is random and non-Transit, and the §6 grammar has no `sub` segment, so the kid could not identify one person's key within a tenant — a false identifier that invites selection by the wrong axis. |
+| Omit `wrap_kid` from the AAD (TKT-051n's current pin) | Contradicts `ADR-001:131-135`, and leaves a blob transplantable between any two constructions that share purpose/version/tenant/sub/booking_id. |
+| Treat `ADR-026:336` as the authority | It is a **recommendation** for a different AEAD (`ciphertext_lt` direct use), carries no `kid`, and is explicitly an owner's open item — not a pin. |
+| Wrap under the booking key | Circular: the booking key is derived from the very private key being wrapped, and it dies with the ephemeral, so it cannot recover it. |
+| Wrap under the provider KEK | Would let the provider recover the consumer's ephemeral private key — the boundary the consumer-only exception exists to draw. |
+| Put the booking id in the kid (a per-booking kid) | The §6 grammar has no booking segment; `booking_id` belongs in the AAD, where it is already bound, and a per-booking kid would mint an unbounded kid namespace. |
+| A second KEK derived per booking | New derivation, new salt column, new unpinned label — more surface for zero gain over binding the booking in the AAD. |
+
+### Deferred
+
+| Item | Owner | Blocks | Trigger to revisit |
+| --- | --- | --- | --- |
+| A production recovery/unwrap consumer path for the pair | TKT-051p / the view-decrypt follow-up | an end-to-end recovery flow (the ticket's unwrap helper is test-only) | when a recovery flow is scheduled |
+| The registry row number, and the restated full wrap list under §6's numeral `four` | `architect` (registry) with `security` acceptor | nothing implementation-blocking | when the registry is reconciled (see W4) |
+| Rotation behaviour: a CRK rotation that re-mints the own-data key strands this pair | TKT-183 | rotation of the own-data key | when TKT-183 rules REWRAP-not-REMINT |
+
+**Status: PROPOSED — not in force.** No agent set `accepted`; the security reviewer's verdict and the user's acceptance are both required before TKT-051n implements K1–K6 (`docs/adr/README.md:9-13`).
+

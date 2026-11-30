@@ -1,0 +1,27 @@
+# Shared in-cluster runtime env for dev apps (TKT-425): NON-SECRET values
+# only, consumed via envFrom by every app that needs them. Core-specific
+# non-secret values live in core-config; credential-bearing values
+# (DATABASE_URL, VALKEY_URL — both embed the repo's dev password) were moved
+# to the cluster-only Secret core-openbao, along with OPENBAO_TOKEN and every
+# minting/assertion credential (join-ticket, tenant-admin assertion, Stripe
+# secret/webhook, booking signing, availability cursor, Vault token). None of
+# those keys belong in any shared ConfigMap.
+# This ConfigMap lives in infra/ (Tilt-managed, not data/): no PVC concern;
+# it is loaded by overlays/infra (fullstack) and overlays/staging (staging).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: csprng-app-env
+  namespace: csprng
+  labels:
+    environment: dev
+    runtime: infra
+data:
+  NATS_URL: 'nats://nats:4222'
+  OPENBAO_ADDR: 'https://openbao:8200'
+  OPENBAO_CACERT: '/app/certs/dev-ca.crt'
+  VALKEY_ADDR: 'valkey:6380'
+  VALKEY_TLS_CA: '/app/certs/dev-ca.crt'
+  OTEL_EXPORTER_OTLP_ENDPOINT: 'otel-collector:4317'
+  TEMPORAL_ADDRESS: 'temporal:7233'
+  SEAWEEDFS_MASTER: 'seaweedfs-master:9333'

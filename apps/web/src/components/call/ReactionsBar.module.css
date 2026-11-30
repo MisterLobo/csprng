@@ -1,0 +1,58 @@
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  background: #111827;
+  border-radius: 9999px;
+}
+
+.reaction,
+.hand,
+.handActive {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid transparent;
+  border-radius: 9999px;
+  background: #1f2937;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.hand {
+  color: #f9fafb;
+}
+
+.handActive {
+  background: #3b82f6;
+  color: #ffffff;
+}
+
+.reaction:hover,
+.hand:hover,
+.handActive:hover {
+  filter: brightness(1.2);
+}
+
+.reaction:disabled,
+.hand:disabled,
+.handActive:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.reaction:focus-visible,
+.hand:focus-visible,
+.handActive:focus-visible {
+  outline: 2px solid #3b82f6;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bar {
+    transition: none;
+  }
+}

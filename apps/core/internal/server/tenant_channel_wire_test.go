@@ -59,9 +59,9 @@ type countingDirectory struct {
 	calls int
 }
 
-func (d *countingDirectory) ResolveTenant(ctx context.Context, slug string) (authz.TenantResolution, error) {
+func (d *countingDirectory) ResolveTenant(ctx context.Context, slug string, statuses ...string) (authz.TenantResolution, error) {
 	d.calls++
-	return d.inner.ResolveTenant(ctx, slug)
+	return d.inner.ResolveTenant(ctx, slug, statuses...)
 }
 
 func (d *countingDirectory) ResolveTenantByID(ctx context.Context, id uuid.UUID) (authz.TenantResolution, error) {

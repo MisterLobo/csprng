@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	"github.com/csprng/core/internal/config"
 	tenantv1 "github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1"
@@ -35,6 +36,28 @@ type journeyFx struct {
 	n   int
 }
 
+// acceptPlanSeam is the test double for the ADR-012a confirm seam —
+// admits every confirm (branch (ii) would otherwise fail-closed and
+// refuse the plan patch this fixture asserts). The fail-closed
+// production binding is asserted in the journey package suite.
+type acceptPlanSeam struct{}
+
+func (acceptPlanSeam) ConfirmPlan(context.Context, string, string) journey.PlanConfirmVerdict {
+	return journey.PlanConfirmAccepted
+}
+
+// capturePlanAudit is the in-memory TenantPlanConfirmed carrier for
+// this fixture (the platform logger is validation-tested only).
+type capturePlanAudit struct{ rows []string }
+
+func (c *capturePlanAudit) Log(_ context.Context, action string, _ audit.Actor, _ audit.Resource, opts ...audit.Option) error {
+	_ = opts
+	c.rows = append(c.rows, action)
+	return nil
+}
+
+func (c *capturePlanAudit) Verify(_ context.Context, _ uuid.UUID) (bool, error) { return true, nil }
+
 func newJourneyFx() *journeyFx {
 	fx := &journeyFx{
 		cfg: authz.BootstrapConfig{
@@ -57,6 +80,10 @@ func newJourneyFx() *journeyFx {
 			NewID:    func() string { fx.n++; return uuid.NewString() },
 			NewToken: func() (string, error) { return "journey-test-token", nil },
 		},
+		PlanConfirm:   acceptPlanSeam{},
+		PlanAudit:     &capturePlanAudit{},
+		Payment:       &stubCredentialingPort{},
+		Subscriptions: &stubSubscriptionPort{},
 	}
 	fx.srv = &JourneyGRPCServer{Svc: fx.svc, Bootstrap: fx.cfg}
 	return fx
@@ -98,6 +125,10 @@ func journeyCreate(t *testing.T, fx *journeyFx, token, slug, key string) *tenant
 	})
 	require.NoError(t, err)
 	require.Equal(t, slug, resp.GetSlug())
+	// TKT-383: the mint is `pending`; drive the first-save fact (D2 row 1)
+	// so downstream RPC fixtures start on the canonical wizard row. The
+	// gRPC PATCH trigger itself is exercised by its own first-save fixture.
+	require.NoError(t, fx.svc.ApplyFirstSaveStatus(context.Background(), resp.GetId()))
 	return resp
 }
 
@@ -149,6 +180,83 @@ func TestJourneyCreateRequiresBootstrap(t *testing.T) {
 	require.Contains(t, msg, journey.CodeUnauthorized)
 }
 
+// TKT-316z R11 (class-carrier wiring fix): class must flow from the proto
+// CreateTenantRequest through the journey request into the persisted tenant
+// row. The memstore fixture is the no-infra seam that exercises the real
+// gRPC mapper + service; the Bun row mapping is pinned in the journey
+// package separately.
+func TestJourneyCreateWiresClassToPersistedRow(t *testing.T) {
+	classPtr := func(v int) *int { return &v }
+	for _, tc := range []struct {
+		name string
+		wire int32
+		want *int
+	}{
+		{"class 1 tenant-as-org persists", 1, classPtr(1)},
+		{"class 2 market-operator persists", 2, classPtr(2)},
+		{"unset (0) leaves NULL", 0, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newJourneyFx()
+			tok := journeyMint(t, fx, uuid.NewString())
+			const slug = "class-persist"
+			resp, err := fx.srv.CreateTenant(journeyCtx(tok), &tenantv1.CreateTenantRequest{
+				Name:       "Class " + slug,
+				Slug:       slug,
+				AdminEmail: "admin@class.test",
+				Class:      tc.wire,
+			})
+			require.NoError(t, err)
+			require.Equal(t, slug, resp.GetSlug())
+
+			row, err := fx.svc.Tenants.FindBySlug(context.Background(), slug)
+			require.NoError(t, err)
+			if tc.want == nil {
+				require.Nil(t, row.Class, "unset class must persist as NULL, got %v", row.Class)
+				return
+			}
+			require.NotNil(t, row.Class, "class %d must persist a non-NULL value", tc.wire)
+			require.Equal(t, *tc.want, *row.Class)
+		})
+	}
+}
+
+// TKT-316z R11 (read-side projection): the persisted class must flow from
+// the tenant row through BOTH read handlers onto the outer proto fields —
+// 1 = tenant-as-org, 2 = tenant-market-operator, NULL persisted → 0 on the
+// wire. The memstore fixture is the no-infra seam: create persists the row,
+// both reads re-read it via FindBySlug, so this proves the full read path.
+func TestJourneyReadProjectsClassOntoProtoResponses(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		wire int32
+		want int32
+	}{
+		{"class 1 tenant-as-org", 1, 1},
+		{"class 2 market-operator", 2, 2},
+		{"unset (NULL → 0)", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fx := newJourneyFx()
+			tok := journeyMint(t, fx, uuid.NewString())
+			const slug = "class-read"
+			_, err := fx.srv.CreateTenant(journeyCtx(tok), &tenantv1.CreateTenantRequest{
+				Name: "Class Read " + slug, Slug: slug, AdminEmail: "admin@class-read.test", Class: tc.wire,
+			})
+			require.NoError(t, err)
+
+			ctx := journeyCtx(tok)
+			got, err := fx.srv.GetTenant(ctx, &tenantv1.GetTenantRequest{Slug: slug})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got.GetClass(), "GetTenantResponse.class")
+
+			st, err := fx.srv.GetStatus(ctx, &tenantv1.GetStatusRequest{Slug: slug})
+			require.NoError(t, err)
+			require.Equal(t, tc.want, st.GetClass(), "GetStatusResponse.class")
+		})
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Bootstrap scoping: unbound→create-only, bound→own-row-only
 // ---------------------------------------------------------------------------
@@ -158,7 +266,12 @@ func TestJourneyBootstrapAcceptOwnRow(t *testing.T) {
 	tok := journeyMint(t, fx, uuid.NewString())
 
 	created := journeyCreate(t, fx, tok, "own-row", "")
-	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_WIZARD_IN_PROGRESS, created.GetStatus())
+	// TKT-383: CreateTenant mints at `pending`; journeyCreate then drives
+	// the first-save fact so the stored row opens the wizard.
+	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PENDING, created.GetStatus())
+	row, err := fx.svc.Tenants.FindBySlug(context.Background(), "own-row")
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWizardInProgress, row.Status)
 
 	// Same (now bound) credential reads its own row.
 	got, err := fx.srv.GetTenant(journeyCtx(tok), &tenantv1.GetTenantRequest{Slug: "own-row"})
@@ -258,6 +371,57 @@ func TestJourneyPatchAndStatus(t *testing.T) {
 	}
 }
 
+// TKT-368b / ADR-049a D2-R2 row 8 — the payment fact is decided at this
+// confirm seam. A successful plan-carrying patch on a waiting_for_payment row
+// fires the pinned phase-2 transition through the lifecycle seam.
+func TestJourneyPatchPlanConfirmFiresPaymentCapturedTransition(t *testing.T) {
+	fx := newJourneyFx()
+	tok := journeyMint(t, fx, uuid.NewString())
+	const slug = "captured"
+	journeyCreate(t, fx, tok, slug, "")
+	ctx := context.Background()
+	row, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	row.Status = journey.StatusWaitForPayment
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
+
+	plan := "pro"
+	_, err = fx.srv.PatchTenant(journeyCtx(tok), &tenantv1.PatchTenantRequest{Slug: slug, Plan: &plan})
+	require.NoError(t, err)
+
+	after, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWizardInProgress, after.Status)
+}
+
+// A refused lifecycle write is an our-side availability failure — never a 200
+// confirm with a stuck row, and never a generic error carrying the slug.
+func TestJourneyPatchPlanConfirmRefusesClosedWhenRow8Gated(t *testing.T) {
+	orig := journey.D2R2Table[7].Gated
+	t.Cleanup(func() { journey.D2R2Table[7].Gated = orig })
+	journey.D2R2Table[7].Gated = true
+
+	fx := newJourneyFx()
+	tok := journeyMint(t, fx, uuid.NewString())
+	const slug = "gated-capture"
+	journeyCreate(t, fx, tok, slug, "")
+	ctx := context.Background()
+	row, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	row.Status = journey.StatusWaitForPayment
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
+
+	plan := "pro"
+	_, err = fx.srv.PatchTenant(journeyCtx(tok), &tenantv1.PatchTenantRequest{Slug: slug, Plan: &plan})
+	code, msg := journeyCode(t, err)
+	require.Equal(t, codes.Unavailable, code)
+	require.NotContains(t, msg, slug)
+
+	after, err := fx.svc.Tenants.FindBySlug(ctx, slug)
+	require.NoError(t, err)
+	require.Equal(t, journey.StatusWaitForPayment, after.Status)
+}
+
 // errStarter fails every StartProvisioning (seam-outage simulator).
 type errStarter struct{ err error }
 
@@ -271,7 +435,8 @@ func TestJourneyCompleteRetryLifecycle(t *testing.T) {
 	journeyCreate(t, fx, tok, "lifecycle", "")
 	ctx := journeyCtx(tok)
 
-	// Complete → provisioning (Noop starter holds the state honestly).
+	// TKT-384: the bootstrap/operator leg carries b1.platform_admin and
+	// Complete → provisioning (D2 row 2); provisioning is started.
 	done, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "lifecycle"})
 	require.NoError(t, err)
 	require.Equal(t, tenantv1.TenantStatus_TENANT_STATUS_PROVISIONING, done.GetStatus())
@@ -295,11 +460,21 @@ func TestJourneySeamFailureAndUseRetry(t *testing.T) {
 	journeyCreate(t, fx, tok, "seam-fail", "")
 	ctx := journeyCtx(tok)
 
-	// Seam failure → provisioning_failed row + provision_start_failed.
+	// TKT-384: the bootstrap leg's Complete starts provisioning, so a
+	// failing starter refuses with provision_start_failed and the D2 row 4
+	// compensation lands the row at provisioning_failed.
 	_, err := fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "seam-fail"})
+	require.Error(t, err)
 	code, msg := journeyCode(t, err)
 	require.Equal(t, codes.Internal, code)
 	require.Contains(t, msg, journey.CodeProvisionStartFailed)
+
+	// Compensation reached provisioning_failed; seeding the precondition
+	// directly is harmless and keeps this fixture explicit about its start.
+	row, err := fx.svc.Tenants.FindBySlug(ctx, "seam-fail")
+	require.NoError(t, err)
+	row.Status = journey.StatusProvisioningFailed
+	require.NoError(t, fx.svc.Tenants.Update(ctx, row))
 
 	// Complete from failed → use_retry (retry is the only edge).
 	_, err = fx.srv.Complete(ctx, &tenantv1.CompleteRequest{Slug: "seam-fail"})

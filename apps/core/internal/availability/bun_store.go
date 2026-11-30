@@ -15,9 +15,29 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// BunStore is the production read adapter. Every call derives the tenant
-// schema from the authenticated TenantContext, validates it through
-// models.SchemaName, and sets it as the first statement in a transaction.
+// ScopeResolver resolves an authenticated tenant id into the tenant
+// ROW's own scope: the schema name and the slug the row carries.
+//
+// The seam exists because a tenant-scoped resource is named by the
+// tenant's SLUG (tenant_<slug>, graph_tenant_<slug>) while the
+// authenticated identity is the tenant's UUID (TKT-291). The resolver
+// is the ONE place that knows how the two meet, and the row is the
+// authority: the returned SchemaName and Slug are the row's own values,
+// never a name re-derived from the id.
+//
+// A nil resolver, a resolver error, or an EMPTY SchemaName is a
+// fail-closed condition for this package: the store returns
+// ErrStoreUnavailable rather than reading a schema that may not exist.
+type ScopeResolver func(ctx context.Context, tenantID string) (authz.TenantResolution, error)
+
+// BunStore is the production read adapter. Every call resolves the
+// tenant's schema through the injected ScopeResolver and sets it as the
+// first statement in a transaction.
+//
+// The resolution is read-only and comes from the tenant directory (the
+// row that owns the schema name), so the store never derives a schema
+// from an id — the derivation is what made a UUID tenant id address a
+// schema that does not exist (TKT-291).
 //
 // Entity keys are UUID end to end on the database seam (TKT-148's closed
 // ruling, executed by TKT-154). Every provider-key predicate carries a parsed
@@ -40,11 +60,20 @@ import (
 // instead of letting a bare driver error escape.
 type BunStore struct {
 	DB *bun.DB
+
+	// Resolver resolves the authenticated tenant id into the tenant
+	// row's own schema name. It is required: a store without one fails
+	// closed on every read.
+	Resolver ScopeResolver
 }
 
 // NewBunStore constructs a database-backed store. A nil DB is retained
-// and fails closed on use rather than panicking in a request.
-func NewBunStore(db *bun.DB) *BunStore { return &BunStore{DB: db} }
+// and fails closed on use rather than panicking in a request; a nil
+// resolver likewise fails closed, because the tenant's schema cannot be
+// named without it.
+func NewBunStore(db *bun.DB, resolver ScopeResolver) *BunStore {
+	return &BunStore{DB: db, Resolver: resolver}
+}
 
 const (
 	// maxScheduleRows bounds every read that can contribute to slot
@@ -61,7 +90,9 @@ const (
 	// p.id::text = <text>), which is exactly the full-scan path TKT-154's
 	// Index Only Scan proof was meant to retire.
 	providerQuery = `
-SELECT p.id, p.org_id, COALESCE(ps.slot_duration_minutes, 60), COALESCE(ps.timezone, 'UTC')
+SELECT p.id, p.org_id,
+       COALESCE(ps.slot_duration_minutes, 60) AS slot_duration_minutes,
+       COALESCE(ps.timezone, 'UTC') AS timezone
 FROM providers AS p
 LEFT JOIN provider_settings AS ps ON ps.provider_id = p.id
 WHERE p.id = ?
@@ -467,14 +498,33 @@ func (s *BunStore) readOverrideTx(ctx context.Context, tx bun.Tx, overrideKey uu
 	}, nil
 }
 
+// withTenant opens the tenant-scoped transaction every read runs in.
+//
+// The schema comes from the RESOLVED tenant row (TKT-291), verbatim: the
+// row owns its schema name, and a divergent-but-non-empty value is used
+// as it is — the store never "fixes up" a row. A name is never derived
+// from the tenant id: a UUID tenant id addresses a schema that does not
+// exist, and the read then fails deep inside PostgreSQL instead of at
+// the boundary.
+//
+// Fail-closed (TKT-291): a nil resolver, a resolver error, or an EMPTY
+// schema name yields ErrStoreUnavailable — the store's existing
+// contract, which the engine maps to its degraded result.
 func (s *BunStore) withTenant(ctx context.Context, fn func(context.Context, bun.Tx) error) error {
 	tenantID := tenantIDFromContext(ctx)
 	if tenantID == "" {
 		return ErrStoreUnavailable
 	}
-	schema, err := models.SchemaName(tenantID)
+	if s.Resolver == nil {
+		return ErrStoreUnavailable
+	}
+	scope, err := s.Resolver(ctx, tenantID)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w: resolve tenant scope: %v", ErrStoreUnavailable, err)
+	}
+	schema := scope.SchemaName
+	if schema == "" {
+		return fmt.Errorf("%w: resolved tenant scope carries no schema name", ErrStoreUnavailable)
 	}
 	// REPEATABLE READ makes the provider metadata, caller identity, and
 	// every schedule row share one PostgreSQL snapshot. Under READ
@@ -556,7 +606,7 @@ func databaseDateString(value time.Time) string {
 var ErrProviderKeyTypeUnconverged = errors.New("availability: tenant provider keys are not uniformly uuid")
 
 func mapStoreError(err error) error {
-	if errors.Is(err, ErrProviderNotFound) || errors.Is(err, ErrOverrideNotFound) || errors.Is(err, ErrBlockNotFound) || errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrScheduleTooLarge) || errors.Is(err, ErrSnapshotIdentityUnavailable) {
+	if errors.Is(err, ErrProviderNotFound) || errors.Is(err, ErrOverrideNotFound) || errors.Is(err, ErrBlockNotFound) || errors.Is(err, ErrSettingsNotFound) || errors.Is(err, ErrStoreUnavailable) || errors.Is(err, ErrScheduleTooLarge) || errors.Is(err, ErrSnapshotIdentityUnavailable) {
 		return err
 	}
 	var pgErr *pgconn.PgError
@@ -571,3 +621,413 @@ var _ BlockReader = (*BunStore)(nil)
 var _ ScheduleSnapshotStore = (*BunStore)(nil)
 var _ OverrideSnapshotStore = (*BunStore)(nil)
 var _ BlockSnapshotStore = (*BunStore)(nil)
+var _ BlockWriter = (*BunStore)(nil)
+var _ OverrideWriter = (*BunStore)(nil)
+var _ SettingsWriter = (*BunStore)(nil)
+var _ SettingsReader = (*BunStore)(nil)
+var _ SubjectProviderResolver = (*BunStore)(nil)
+
+// --- TKT-293b write ports -------------------------------------------------
+
+// checkWriteScope enforces CheckWriteScope against the tenant the
+// handle was opened for: the caller's tenant must equal the
+// resource's tenant (the tenant row backing this handle).
+func checkWriteScope(ctx context.Context, callerTenant string) error {
+	if err := CheckWriteScope(callerTenant, tenantIDFromContext(ctx)); err != nil {
+		return err
+	}
+	return nil
+}
+
+// validateOverrideShape validates an override's calendar dates and
+// timezone, then validates its local-time window through
+// ValidateAvailabilityBlock (the ticket's named validator): a
+// full-day override (nil times) skips the window check.
+func validateOverrideShape(o Override, slotDurationMinutes int) error {
+	if _, err := parseCalendarDate(o.StartDate, time.UTC); err != nil {
+		return validationErrorf("invalid start_date %q", o.StartDate)
+	}
+	if _, err := parseCalendarDate(o.EndDate, time.UTC); err != nil {
+		return validationErrorf("invalid end_date %q", o.EndDate)
+	}
+	if o.EndDate < o.StartDate {
+		return validationErrorf("end_date must not precede start_date")
+	}
+	if _, err := time.LoadLocation(o.Timezone); err != nil || strings.TrimSpace(o.Timezone) == "" {
+		return validationErrorf("invalid timezone %q", o.Timezone)
+	}
+	if o.StartLocal != nil || o.EndLocal != nil {
+		if o.StartLocal == nil || o.EndLocal == nil {
+			return validationErrorf("start_local and end_local must both be set or both be unset")
+		}
+		if err := ValidateAvailabilityBlock(models.AvailabilityBlock{
+			DayOfWeek:  0,
+			StartLocal: *o.StartLocal,
+			EndLocal:   *o.EndLocal,
+			Timezone:   o.Timezone,
+		}, slotDurationMinutes); err != nil {
+			return &ValidationError{Msg: err.Error()}
+		}
+	}
+	return nil
+}
+
+func (s *BunStore) InsertBlock(ctx context.Context, callerTenant string, block Block, slotDurationMinutes int) (Block, error) {
+	if s == nil || s.DB == nil {
+		return Block{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Block{}, err
+	}
+	if err := ValidateBlock(block, slotDurationMinutes); err != nil {
+		return Block{}, &ValidationError{Msg: err.Error()}
+	}
+	providerKey, err := ParseEntityKey(block.ProviderID)
+	if err != nil {
+		return Block{}, validationErrorf("invalid provider id")
+	}
+	row := &models.AvailabilityBlock{
+		ProviderID:    providerKey,
+		Name:          block.Name,
+		DayOfWeek:     int16(block.DayOfWeek),
+		StartLocal:    block.StartLocal,
+		EndLocal:      block.EndLocal,
+		Timezone:      block.Timezone,
+		BufferMinutes: int32(block.BufferMinutes),
+		IsActive:      block.IsActive,
+	}
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewInsert().Model(row).Exec(ctx)
+		return err
+	})
+	if err != nil {
+		return Block{}, mapStoreError(err)
+	}
+	block.ID = row.ID.String()
+	return block, nil
+}
+
+func (s *BunStore) UpdateBlock(ctx context.Context, callerTenant, providerID string, block Block, slotDurationMinutes int) (Block, error) {
+	if s == nil || s.DB == nil {
+		return Block{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Block{}, err
+	}
+	if err := ValidateBlock(block, slotDurationMinutes); err != nil {
+		return Block{}, &ValidationError{Msg: err.Error()}
+	}
+	blockKey, err := ParseEntityKey(block.ID)
+	if err != nil {
+		return Block{}, ErrBlockNotFound
+	}
+	providerKey, err := ParseEntityKey(providerID)
+	if err != nil {
+		return Block{}, ErrBlockNotFound
+	}
+	row := &models.AvailabilityBlock{
+		ID:            blockKey,
+		ProviderID:    providerKey,
+		Name:          block.Name,
+		DayOfWeek:     int16(block.DayOfWeek),
+		StartLocal:    block.StartLocal,
+		EndLocal:      block.EndLocal,
+		Timezone:      block.Timezone,
+		BufferMinutes: int32(block.BufferMinutes),
+		IsActive:      block.IsActive,
+	}
+	var affected int64
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewUpdate().Model(row).
+			Where("id = ? AND provider_id = ?", blockKey, providerKey).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		affected, err = res.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return Block{}, mapStoreError(err)
+	}
+	if affected == 0 {
+		return Block{}, ErrBlockNotFound
+	}
+	return block, nil
+}
+
+func (s *BunStore) DeleteBlock(ctx context.Context, callerTenant, providerID, blockID string) error {
+	if s == nil || s.DB == nil {
+		return ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return err
+	}
+	blockKey, err := ParseEntityKey(blockID)
+	if err != nil {
+		return ErrBlockNotFound
+	}
+	providerKey, err := ParseEntityKey(providerID)
+	if err != nil {
+		return ErrBlockNotFound
+	}
+	var affected int64
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewDelete().Model((*models.AvailabilityBlock)(nil)).
+			Where("id = ? AND provider_id = ?", blockKey, providerKey).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		affected, err = res.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return mapStoreError(err)
+	}
+	if affected == 0 {
+		return ErrBlockNotFound
+	}
+	return nil
+}
+
+func (s *BunStore) InsertOverride(ctx context.Context, callerTenant string, override Override, slotDurationMinutes int) (Override, error) {
+	if s == nil || s.DB == nil {
+		return Override{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Override{}, err
+	}
+	if err := validateOverrideShape(override, slotDurationMinutes); err != nil {
+		return Override{}, err
+	}
+	providerKey, err := ParseEntityKey(override.ProviderID)
+	if err != nil {
+		return Override{}, validationErrorf("invalid provider id")
+	}
+	row := &models.AvailabilityOverride{
+		ProviderID: providerKey,
+		StartDate:  override.StartDate,
+		EndDate:    override.EndDate,
+		StartLocal: override.StartLocal,
+		EndLocal:   override.EndLocal,
+		Timezone:   override.Timezone,
+		IsBlocking: override.IsBlocking,
+		Reason:     override.Reason,
+	}
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		_, err := tx.NewInsert().Model(row).Exec(ctx)
+		return err
+	})
+	if err != nil {
+		return Override{}, mapStoreError(err)
+	}
+	override.ID = row.ID.String()
+	return override, nil
+}
+
+func (s *BunStore) UpdateOverride(ctx context.Context, callerTenant, providerID string, override Override, slotDurationMinutes int) (Override, error) {
+	if s == nil || s.DB == nil {
+		return Override{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Override{}, err
+	}
+	if err := validateOverrideShape(override, slotDurationMinutes); err != nil {
+		return Override{}, err
+	}
+	overrideKey, err := ParseEntityKey(override.ID)
+	if err != nil {
+		return Override{}, ErrOverrideNotFound
+	}
+	providerKey, err := ParseEntityKey(providerID)
+	if err != nil {
+		return Override{}, ErrOverrideNotFound
+	}
+	row := &models.AvailabilityOverride{
+		ID:         overrideKey,
+		ProviderID: providerKey,
+		StartDate:  override.StartDate,
+		EndDate:    override.EndDate,
+		StartLocal: override.StartLocal,
+		EndLocal:   override.EndLocal,
+		Timezone:   override.Timezone,
+		IsBlocking: override.IsBlocking,
+		Reason:     override.Reason,
+	}
+	var affected int64
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewUpdate().Model(row).
+			Where("id = ? AND provider_id = ?", overrideKey, providerKey).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		affected, err = res.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return Override{}, mapStoreError(err)
+	}
+	if affected == 0 {
+		return Override{}, ErrOverrideNotFound
+	}
+	return override, nil
+}
+
+func (s *BunStore) DeleteOverride(ctx context.Context, callerTenant, providerID, overrideID string) error {
+	if s == nil || s.DB == nil {
+		return ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return err
+	}
+	overrideKey, err := ParseEntityKey(overrideID)
+	if err != nil {
+		return ErrOverrideNotFound
+	}
+	providerKey, err := ParseEntityKey(providerID)
+	if err != nil {
+		return ErrOverrideNotFound
+	}
+	var affected int64
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewDelete().Model((*models.AvailabilityOverride)(nil)).
+			Where("id = ? AND provider_id = ?", overrideKey, providerKey).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		affected, err = res.RowsAffected()
+		return err
+	})
+	if err != nil {
+		return mapStoreError(err)
+	}
+	if affected == 0 {
+		return ErrOverrideNotFound
+	}
+	return nil
+}
+
+// GetSettings implements SettingsReader.
+func (s *BunStore) GetSettings(ctx context.Context, providerID string) (Settings, error) {
+	if s == nil || s.DB == nil {
+		return Settings{}, ErrStoreUnavailable
+	}
+	providerKey, err := ParseEntityKey(providerID)
+	if err != nil {
+		return Settings{}, ErrSettingsNotFound
+	}
+	var result Settings
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		var row models.ProviderSettings
+		if err := tx.NewSelect().Model(&row).Where("provider_id = ?", providerKey).Scan(ctx); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrSettingsNotFound
+			}
+			return err
+		}
+		result = Settings{
+			ProviderID:                   row.ProviderID.String(),
+			SlotDurationMinutes:          int(row.SlotDurationMinutes),
+			BookingPendingTimeoutMinutes: int(row.BookingPendingTimeoutMinutes),
+			ConfirmationTimeoutHours:     int(row.ConfirmationTimeoutHours),
+			Timezone:                     row.Timezone,
+		}
+		return nil
+	})
+	if err != nil {
+		return Settings{}, mapStoreError(err)
+	}
+	return result, nil
+}
+
+// PutSettings implements SettingsWriter: an upsert of the
+// tenant-scoped provider_settings row, gated by CheckWriteScope.
+func (s *BunStore) PutSettings(ctx context.Context, callerTenant string, settings Settings) (Settings, error) {
+	if s == nil || s.DB == nil {
+		return Settings{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Settings{}, err
+	}
+	if settings.SlotDurationMinutes <= 0 {
+		return Settings{}, validationErrorf("slot_duration_minutes must be positive")
+	}
+	if _, err := time.LoadLocation(settings.Timezone); err != nil || strings.TrimSpace(settings.Timezone) == "" {
+		return Settings{}, validationErrorf("invalid timezone %q", settings.Timezone)
+	}
+	providerKey, err := ParseEntityKey(settings.ProviderID)
+	if err != nil {
+		return Settings{}, validationErrorf("invalid provider id")
+	}
+	row := &models.ProviderSettings{
+		ProviderID:                   providerKey,
+		SlotDurationMinutes:          int32(settings.SlotDurationMinutes),
+		BookingPendingTimeoutMinutes: int32(settings.BookingPendingTimeoutMinutes),
+		ConfirmationTimeoutHours:     int32(settings.ConfirmationTimeoutHours),
+		Timezone:                     settings.Timezone,
+	}
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		res, err := tx.NewUpdate().Model(row).
+			Where("provider_id = ?", providerKey).Exec(ctx)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			_, err := tx.NewInsert().Model(row).Exec(ctx)
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		return Settings{}, mapStoreError(err)
+	}
+	settings.ProviderID = providerKey.String()
+	return settings, nil
+}
+
+// ResolveProviderBySubject implements SubjectProviderResolver: the
+// landed FetchWrappedKeys rule — WHERE user_id = subject, tenant
+// handle only, generic miss when absent.
+func (s *BunStore) ResolveProviderBySubject(ctx context.Context, subject string) (Provider, error) {
+	if s == nil || s.DB == nil {
+		return Provider{}, ErrStoreUnavailable
+	}
+	subjectKey, err := ParseEntityKey(subject)
+	if err != nil {
+		return Provider{}, ErrProviderNotFound
+	}
+	var result Provider
+	err = s.withTenant(ctx, func(ctx context.Context, tx bun.Tx) error {
+		var row bunProviderRow
+		if err := tx.NewRaw(providerBySubjectQuery, subjectKey).Scan(ctx, &row); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrProviderNotFound
+			}
+			return err
+		}
+		result = Provider{
+			ID:                  row.ID.String(),
+			Kid:                 tenantIDFromContext(ctx),
+			OrgID:               row.OrgID.String,
+			Timezone:            row.Timezone,
+			SlotDurationMinutes: int(row.SlotDurationMinutes),
+		}
+		return nil
+	})
+	if err != nil {
+		return Provider{}, mapStoreError(err)
+	}
+	return result, nil
+}
+
+const providerBySubjectQuery = `
+SELECT p.id, p.org_id,
+       COALESCE(ps.slot_duration_minutes, 60) AS slot_duration_minutes,
+       COALESCE(ps.timezone, 'UTC') AS timezone
+FROM providers AS p
+LEFT JOIN provider_settings AS ps ON ps.provider_id = p.id
+WHERE p.user_id = ?
+LIMIT 1`

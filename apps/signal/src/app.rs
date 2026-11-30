@@ -17,7 +17,10 @@ use loco_rs::{
     task::Tasks,
 };
 
-use crate::{controllers::health, initializers::initialize_grpc_server};
+use crate::{
+    controllers::health,
+    initializers::{initialize_grpc_server, initialize_socketio},
+};
 
 pub struct App;
 
@@ -68,9 +71,10 @@ impl Hooks for App {
     fn register_tasks(_tasks: &mut Tasks) {}
 
     async fn initializers(_ctx: &AppContext) -> Result<Vec<Box<dyn Initializer>>> {
-        Ok(vec![Box::new(
-            initialize_grpc_server::GrpcServerInitializer,
-        )])
+        Ok(vec![
+            Box::new(initialize_grpc_server::GrpcServerInitializer),
+            Box::new(initialize_socketio::SocketioServerInitializer),
+        ])
     }
 
     /// Logging stays exactly as before Loco: `main` installs the

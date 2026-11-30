@@ -1,0 +1,361 @@
+syntax = "proto3";
+
+package csprng.provider.v1;
+
+// ProviderReadService exposes public, consumer-facing provider profile
+// reads for the booking page. All RPCs are read-only and return only
+// non-sensitive fields: display_name, service_types, avatar_url,
+// slot_duration_minutes. No key material, KYC status, org_id, or
+// credentials are ever emitted on this wire.
+//
+// Trust boundary (ADR-005): this service is served on core :50051
+// (mesh-internal, mTLS). The gateway is the sole HTTP caller; the
+// browser never dials core directly.
+service ProviderReadService {
+  // GetPublicProviderProfile returns the public profile for one provider.
+  //
+  // The caller supplies the provider_id (UUID) and the tenant_id (UUID)
+  // that scopes the read. Tenant resolution is the gateway's job: the
+  // gateway extracts the tenant from the subdomain (or an explicit
+  // query parameter) and forwards it here. Core never derives tenant
+  // scope from the request body.
+  //
+  // Missing provider or tenant → NOT_FOUND. gRPC transport failure →
+  // UNAVAILABLE.
+  rpc GetPublicProviderProfile(GetPublicProviderProfileRequest) returns (GetPublicProviderProfileResponse);
+}
+
+message GetPublicProviderProfileRequest {
+  // Opaque provider identifier (UUID).
+  string provider_id = 1;
+
+  // Opaque tenant identifier (UUID) that scopes the read.
+  string tenant_id = 2;
+}
+
+message GetPublicProviderProfileResponse {
+  // Opaque provider identifier, echoed for routing.
+  string provider_id = 1;
+
+  // Provider display name (consumer-facing, from ProviderProfile).
+  string display_name = 2;
+
+  // Service types the provider offers (e.g. ["SAT Prep", "Math"]).
+  repeated string service_types = 3;
+
+  // Avatar image URL (may be empty when the provider has not set one).
+  string avatar_url = 4;
+
+  // Default slot duration in minutes (from ProviderSettings).
+  int32 slot_duration_minutes = 5;
+
+  // Optional price; null when the tenant has not configured one.
+  // No money amount is exposed on this wire — the field is reserved
+  // for future use and is always null in v1.
+  optional double price = 6;
+}
+
+// ProviderJourneyService serves the wave-1 provider-journey contracts
+// (TKT-293b): the availability reader, the settings reader/writer, and
+// the block/override writers. It lives in the same package/file as
+// ProviderReadService; the public profile above is untouched.
+//
+// Trust boundary (ADR-005): served on core :50051 (mesh-internal,
+// mTLS). The gateway is the sole HTTP caller; the browser never
+// dials core directly.
+//
+// Tenancy: every RPC takes the caller's tenancy from the request
+// context (the JWT-claims tenant interceptor resolves it once these
+// RPCs are in the enforced method set). No RPC accepts a provider
+// id from the request — the caller's provider row is resolved
+// server-side by subject binding (WHERE providers.user_id =
+// claims.Subject, per auth_grpc.go FetchWrappedKeys).
+service ProviderJourneyService {
+  // ListAvailability returns the caller's availability blocks and
+  // overrides (plus settings when present).
+  rpc ListAvailability(ListAvailabilityRequest) returns (ListAvailabilityResponse);
+  // GetProviderSettings returns the caller's provider settings.
+  rpc GetProviderSettings(GetProviderSettingsRequest) returns (GetProviderSettingsResponse);
+  // PutProviderSettings upserts the caller's provider settings.
+  rpc PutProviderSettings(PutProviderSettingsRequest) returns (PutProviderSettingsResponse);
+  // CreateAvailabilityBlock creates a weekly availability block.
+  rpc CreateAvailabilityBlock(CreateAvailabilityBlockRequest) returns (CreateAvailabilityBlockResponse);
+  // GetAvailabilityBlock returns one block by id.
+  rpc GetAvailabilityBlock(GetAvailabilityBlockRequest) returns (GetAvailabilityBlockResponse);
+  // UpdateAvailabilityBlock updates one block by id.
+  rpc UpdateAvailabilityBlock(UpdateAvailabilityBlockRequest) returns (UpdateAvailabilityBlockResponse);
+  // DeleteAvailabilityBlock deletes one block by id.
+  rpc DeleteAvailabilityBlock(DeleteAvailabilityBlockRequest) returns (DeleteAvailabilityBlockResponse);
+  // CreateAvailabilityOverride creates an ad-hoc override.
+  rpc CreateAvailabilityOverride(CreateAvailabilityOverrideRequest) returns (CreateAvailabilityOverrideResponse);
+  // UpdateAvailabilityOverride updates one override by id.
+  rpc UpdateAvailabilityOverride(UpdateAvailabilityOverrideRequest) returns (UpdateAvailabilityOverrideResponse);
+  // DeleteAvailabilityOverride deletes one override by id.
+  rpc DeleteAvailabilityOverride(DeleteAvailabilityOverrideRequest) returns (DeleteAvailabilityOverrideResponse);
+  // SubmitEvidence validates the caller's evidence bundle against the
+  // resolved requirement list and advances the caller's verification
+  // state evidence_submitted -> pending_review (TKT-293d). Evidence
+  // values are validated and discarded; only verification state is
+  // persisted. No vertical/industry/provider-id arrives on the wire:
+  // tenancy and the requirement list are resolved server-side.
+  rpc SubmitEvidence(SubmitEvidenceRequest) returns (SubmitEvidenceResponse);
+  // GetIntakeRequirements returns the platform-default intake
+  // requirement list for the unauthenticated provider-join page
+  // (TKT-293i). Read-only: it resolves the platform-default set
+  // server-side and never validates evidence or advances state.
+  rpc GetIntakeRequirements(GetIntakeRequirementsRequest) returns (GetIntakeRequirementsResponse);
+  // AcceptRedemption consumes one provider redemption token
+  // (tenant.provider_redemption_tokens, TKT-331e store) as the caller's
+  // credential — the claim proof on the redemption journey
+  // (ADR-040 D7 Step 1). The bare token is hashed server-side
+  // (SHA-256 hex) and matched against the stored hash; the token is
+  // never logged. No JWT is required or consulted on this RPC: it
+  // joins the anonymous tenancy branch (SubmitEvidence /
+  // GetIntakeRequirements pattern) and is deliberately NOT in the
+  // JWT enforced set. The record is the OPAQUE registration record
+  // the client ceremony (authEnrollStart/Finish) produced; the
+  // redemption binds to the token row's email_lookup copy, never to
+  // a caller-supplied email. Single-use: the row's consumed_at is
+  // set atomically on success. Every refusal — unknown, used, or
+  // expired token — is the one generic NotFound shape.
+  rpc AcceptRedemption(AcceptRedemptionRequest) returns (AcceptRedemptionResponse);
+  // GetProviderProfile returns the caller's own provider profile
+  // (TKT-331j wave-2 transport over the TKT-050b store). No tenant
+  // or provider id arrives on the wire: tenancy comes from the
+  // JWT-claims TenantContext and the provider row from subject
+  // binding, exactly like the other ProviderJourneyService RPCs.
+  rpc GetProviderProfile(GetProviderProfileRequest) returns (ProviderProfileResponse);
+  // SaveProviderProfile upserts the caller's own provider profile
+  // (TKT-331j). The request carries only the client ProviderProfile
+  // fields; the ProviderID is bound server-side at Upsert.
+  rpc SaveProviderProfile(SaveProviderProfileRequest) returns (ProviderProfileResponse);
+}
+
+message AvailabilityBlock {
+  string id = 1;
+  string name = 2;
+  int32 day_of_week = 3;
+  string start_local = 4;
+  string end_local = 5;
+  string timezone = 6;
+  int32 buffer_minutes = 7;
+  bool is_active = 8;
+}
+
+message AvailabilityOverride {
+  string id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  optional string start_local = 4;
+  optional string end_local = 5;
+  string timezone = 6;
+  bool is_blocking = 7;
+  optional string reason = 8;
+}
+
+message ProviderSettings {
+  int32 slot_duration_minutes = 1;
+  int32 booking_pending_timeout_minutes = 2;
+  int32 confirmation_timeout_hours = 3;
+  string timezone = 4;
+}
+
+message ListAvailabilityRequest {}
+
+message ListAvailabilityResponse {
+  repeated AvailabilityBlock blocks = 1;
+  repeated AvailabilityOverride overrides = 2;
+  ProviderSettings settings = 3;
+}
+
+message GetProviderSettingsRequest {}
+
+message GetProviderSettingsResponse {
+  ProviderSettings settings = 1;
+}
+
+message PutProviderSettingsRequest {
+  int32 slot_duration_minutes = 1;
+  int32 booking_pending_timeout_minutes = 2;
+  int32 confirmation_timeout_hours = 3;
+  string timezone = 4;
+}
+
+message PutProviderSettingsResponse {
+  ProviderSettings settings = 1;
+}
+
+message CreateAvailabilityBlockRequest {
+  string name = 1;
+  int32 day_of_week = 2;
+  string start_local = 3;
+  string end_local = 4;
+  string timezone = 5;
+  int32 buffer_minutes = 6;
+  bool is_active = 7;
+}
+
+message CreateAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message GetAvailabilityBlockRequest {
+  string block_id = 1;
+}
+
+message GetAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message UpdateAvailabilityBlockRequest {
+  string block_id = 1;
+  string name = 2;
+  int32 day_of_week = 3;
+  string start_local = 4;
+  string end_local = 5;
+  string timezone = 6;
+  int32 buffer_minutes = 7;
+  bool is_active = 8;
+}
+
+message UpdateAvailabilityBlockResponse {
+  AvailabilityBlock block = 1;
+}
+
+message DeleteAvailabilityBlockRequest {
+  string block_id = 1;
+}
+
+message DeleteAvailabilityBlockResponse {
+  bool deleted = 1;
+}
+
+message CreateAvailabilityOverrideRequest {
+  string start_date = 1;
+  string end_date = 2;
+  optional string start_local = 3;
+  optional string end_local = 4;
+  string timezone = 5;
+  bool is_blocking = 6;
+  optional string reason = 7;
+}
+
+message CreateAvailabilityOverrideResponse {
+  AvailabilityOverride override = 1;
+}
+
+message UpdateAvailabilityOverrideRequest {
+  string override_id = 1;
+  string start_date = 2;
+  string end_date = 3;
+  optional string start_local = 4;
+  optional string end_local = 5;
+  string timezone = 6;
+  bool is_blocking = 7;
+  optional string reason = 8;
+}
+
+message UpdateAvailabilityOverrideResponse {
+  AvailabilityOverride override = 1;
+}
+
+message DeleteAvailabilityOverrideRequest {
+  string override_id = 1;
+}
+
+message DeleteAvailabilityOverrideResponse {
+  bool deleted = 1;
+}
+
+message SubmitEvidenceRequest {
+  // Evidence bundle keyed by policy.EvidenceRequirement.Key (the
+  // TKT-103d/103f {evidence: Record<string,string>} shape). Values are
+  // validated against the resolved requirement list and discarded.
+  map<string, string> evidence = 1;
+  // Caller-supplied email, sealed server-side by Core (TKT-331h).
+  string email = 2;
+}
+
+message SubmitEvidenceResponse {
+  // The pending submission record identifier (TKT-331c rename per
+  // ADR-040 D6; the value is the record's id, never a membership id —
+  // no membership row exists pre-approval).
+  string submission_id = 1;
+  // The bare redemption token minted by the approval-send on the
+  // EMPTY-set automatic-release path only (user ruling, TKT-331
+  // parent): the token minted at auto-release is sent along in the
+  // SAME response so the applicant's session can consume it at the
+  // link page (?token=) without waiting for the email. Empty on
+  // every other path (pending_review included) — the general path
+  // response is unchanged. The bare token is never persisted or
+  // logged; only its SHA-256 hash is stored (TKT-331e).
+  string redemption_token = 2;
+}
+
+message GetIntakeRequirementsRequest {
+  // No caller-supplied tenancy or vertical: the read resolves the
+  // platform-default set server-side (this ticket's §3 construction).
+}
+
+message EvidenceRequirement {
+  string key = 1;
+  string label = 2;
+  bool expires = 3;
+}
+
+message GetIntakeRequirementsResponse {
+  // The IntakeResponse wire fields, proto snake_case.
+  string vertical = 1;
+  repeated EvidenceRequirement requirements = 2;
+  repeated string missing = 3;
+  bool attached = 4;
+}
+
+message AcceptRedemptionRequest {
+  // The bare redemption token (32 random bytes, base64url per the
+  // mint). Hashed server-side; never logged, never persisted.
+  string redemption_token = 1;
+  // The OPAQUE registration record produced by the client's enroll
+  // ceremony (authEnrollFinish). Carried so the accept proceeds
+  // through the ceremony layering; the anchor identity it minted
+  // binds the token row's email_lookup copy.
+  bytes record = 2;
+}
+
+message AcceptRedemptionResponse {
+  bool accepted = 1;
+}
+
+// TKT-331j — wave-2 provider-profile carrier over the TKT-050b
+// authz.ProfileStore. Field mapping to the client ProviderProfile
+// is field-for-field with exactly one rename: avatar_url <-> Avatar.
+// ProviderID is never on the wire (derived server-side).
+message GetProviderProfileRequest {}
+
+message SaveProviderProfileRequest {
+  string display_name = 1;
+  string bio = 2;
+  string avatar_url = 3;
+  repeated string service_types = 4;
+  string timezone = 5;
+  // TKT-293k: provider-set session price in integer minor units of the
+  // tenant currency. ABSENT = preserve the stored value (the carrier
+  // reads first); a present value (including 0 = free) is written.
+  optional int32 session_price_minor = 6;
+  // TKT-293k: request-only explicit-unset flag. proto3 optional scalars
+  // collapse a JSON null to absence at the gateway's proto-loader boundary,
+  // so empty form input rides this flag instead. Setting both this flag and
+  // session_price_minor is INVALID_ARGUMENT.
+  optional bool unset_session_price = 7;
+}
+
+message ProviderProfileResponse {
+  string display_name = 1;
+  string bio = 2;
+  string avatar_url = 3;
+  repeated string service_types = 4;
+  string timezone = 5;
+  // TKT-293k: absent = unset (NULL in the store), 0 = free. No clear flag
+  // on the response.
+  optional int32 session_price_minor = 6;
+}

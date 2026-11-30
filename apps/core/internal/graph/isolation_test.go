@@ -4,17 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
+	"github.com/csprng/core/internal/testvenue"
+
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
-// sanctionedVenueDSN is the ONLY venue this negative may run against:
-// role csprngtest_app, database csprngtest, port 15432. Port 5432 is the
-// durable cluster, where an isolation probe asserts nothing — the guard
-// below fails closed on any DSN that is not the 15432 path.
+// sanctionedVenueDSN is the BASE venue this negative runs against: role
+// csprngtest_app, port 15432. Per TKT-267 the suite runs on its own
+// per-package database derived from this base (database name derived,
+// userinfo/host/port untouched), never on the shared csprngtest database
+// the base names. Port 5432 is the durable cluster, where an isolation
+// probe asserts nothing — the guard below fails closed on any DSN that is
+// not the 15432 path.
 const sanctionedVenueDSN = "postgres://csprngtest_app:csprng-dev@localhost:15432/csprngtest?sslmode=disable"
 
 // isolationTenants are the two harness tenants. Distinctive names avoid
@@ -38,12 +44,25 @@ const (
 // image (TKT-251) lands, AGE is absent on the sanctioned venue and this
 // test FAILS with a BLOCKED verdict instead of going green by skip.
 func TestCrossTenantIsolation(t *testing.T) {
-	dsn := os.Getenv("CSPRNG_RLS_TEST_DATABASE_URL")
-	if dsn == "" {
-		dsn = sanctionedVenueDSN
+	base := os.Getenv("CSPRNG_RLS_TEST_DATABASE_URL")
+	if base == "" {
+		base = sanctionedVenueDSN
 	}
-	if !strings.Contains(dsn, ":15432") {
-		t.Fatalf("refusing non-15432 venue %q: isolation negatives assert nothing outside the sanctioned scratch path (never 5432)", dsn)
+	if !strings.Contains(base, ":15432") {
+		t.Fatalf("refusing non-15432 venue %q: isolation negatives assert nothing outside the sanctioned scratch path (never 5432)", base)
+	}
+	// TKT-267: run this suite on its own fixed per-package database,
+	// derived from the venue base DSN and dropped/recreated from
+	// template1 at start, so reruns are deterministic and a poisoned run
+	// blocks only this package. MustDropAndRecreate fails loudly when the
+	// venue is unreachable — there is no silent fallback to a shared
+	// database.
+	dsn := testvenue.MustDropAndRecreate(t, base, "graph")
+	if u, err := url.Parse(dsn); err == nil && u.User != nil {
+		// The log names the venue this suite runs on — host and per-package
+		// database, never the secret.
+		u.User = url.User(u.User.Username())
+		t.Logf("TKT-267: running the cross-tenant negative on the per-package venue %s", u.String())
 	}
 	// AGE's cypher() entry point resolves via search_path; the bar's DSN
 	// carries no options, so the harness appends the catalog path itself.
@@ -276,8 +295,4 @@ func queryIsolationFlagCount(ctx context.Context, sqldb *sql.DB, tenantID, consu
 	return result, nil
 }
 
-// cypherLit quotes a Go string as a Cypher string literal, matching the
-// escaping used by the product formatValue helper for strings.
-func cypherLit(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", "\\'") + "'"
-}
+// cypherLit is defined in queries.go (moved here from the test file).

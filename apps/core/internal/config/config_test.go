@@ -49,6 +49,23 @@ func TestLoadConfigDefaults(t *testing.T) {
 	require.Equal(t, "https://localhost:8200", cfg.OpenBaoAddr)
 }
 
+func TestLoadConfigPlatformStripePinnedDefaults(t *testing.T) {
+	// TKT-316g custody rulings: the platform-leg venue is pinned at
+	// exactly the authorised values — never env-overridable, never a
+	// value, names and paths only.
+	t.Setenv("CSPRNG_PLATFORM_STRIPE_ACCOUNT_REF", "tenant-not-allowed")
+	t.Setenv("CSPRNG_PLATFORM_STRIPE_API_KEY_PATH", "secret/data/evil")
+	t.Setenv("CSPRNG_PLATFORM_STRIPE_WEBHOOK_SECRET_PATH", "secret/data/evil")
+	cfg := LoadConfig()
+	require.Equal(t, "platform-saas", cfg.PlatformStripeAccountRef)
+	require.Equal(t, "secret/data/stripe/platform/api-key", cfg.PlatformStripeAPIKeyPath)
+	require.Equal(t, "secret/data/stripe/platform/webhook-secret", cfg.PlatformStripeWebhookSecretPath)
+	// The pins are the exported constants — one source of truth.
+	require.Equal(t, PlatformStripeAccountRefPinned, cfg.PlatformStripeAccountRef)
+	require.Equal(t, PlatformStripeAPIKeyPathPinned, cfg.PlatformStripeAPIKeyPath)
+	require.Equal(t, PlatformStripeWebhookSecretPathPinned, cfg.PlatformStripeWebhookSecretPath)
+}
+
 func TestLoadConfigOpenBaoAddrOverride(t *testing.T) {
 	// An explicit OPENBAO_ADDR (e.g. in-cluster service address) still wins.
 	t.Setenv("OPENBAO_ADDR", "https://openbao.csprng.svc:8200")
@@ -103,4 +120,32 @@ func TestLoadConfigBootstrapSessionTTL(t *testing.T) {
 		cfg := LoadConfig()
 		require.Equal(t, authz.BootstrapSessionTTL, cfg.BootstrapSessionTTL)
 	})
+}
+
+// TestDefaultTenantSlugFromEnv pins the TKT-262a env plumbing:
+// CSPRNG_DEFAULT_TENANT_SLUG set -> LoadConfig carries it; unset ->
+// empty (no boot backfill).
+func TestDefaultTenantSlugFromEnv(t *testing.T) {
+	t.Setenv("CSPRNG_DEFAULT_TENANT_SLUG", "acme")
+	cfg := LoadConfig()
+	require.Equal(t, "acme", cfg.DefaultTenantSlug)
+
+	os.Unsetenv("CSPRNG_DEFAULT_TENANT_SLUG")
+	cfg = LoadConfig()
+	require.Empty(t, cfg.DefaultTenantSlug)
+}
+
+// TestTemporalNamespaceSeam pins TKT-368a AC1: the worker's namespace is
+// sourced from the config seam. The dev/test default is the ADR-002 `:41`
+// shared namespace; an env override promotes it in non-dev venues. This is
+// the one place outside no other package that may carry the literal.
+func TestTemporalNamespaceSeam(t *testing.T) {
+	os.Unsetenv(TemporalNamespaceEnv)
+	cfg := LoadConfig()
+	require.Equal(t, "csprng-onboarding", cfg.TemporalNamespace)
+	require.Equal(t, TemporalNamespacePinned, cfg.TemporalNamespace)
+
+	t.Setenv(TemporalNamespaceEnv, "promoted-namespace")
+	cfg = LoadConfig()
+	require.Equal(t, "promoted-namespace", cfg.TemporalNamespace)
 }

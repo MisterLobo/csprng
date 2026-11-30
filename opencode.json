@@ -3,10 +3,45 @@
   "default_agent": "supervisor",
   "instructions": ["AGENTS.md"],
   "mcp": {
-    "nx-mcp": {
-      "type": "local",
-      "command": ["npx", "nx", "mcp"],
-      "enabled": true
+    "servers": {
+      "nx-mcp": {
+        "type": "local",
+        "command": ["npx", "nx", "mcp"]
+      },
+      "chrome-devtools": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "chrome-devtools-mcp@1.14.0",
+          "--executablePath=/usr/bin/chromium",
+          "--chrome-arg=--use-fake-device-for-media-stream",
+          "--chrome-arg=--use-fake-ui-for-media-stream",
+          "--chrome-arg=--autoplay-policy=no-user-gesture-required",
+          "--no-usage-statistics",
+          "--no-performance-crux"
+        ],
+        "environment": {
+          "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
+          "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
+        }
+      },
+      "chrome-devtools-nomedia": {
+        "type": "local",
+        "command": [
+          "npx",
+          "-y",
+          "chrome-devtools-mcp@1.14.0",
+          "--executablePath=/usr/bin/chromium",
+          "--chrome-arg=--deny-permission-prompts",
+          "--no-usage-statistics",
+          "--no-performance-crux"
+        ],
+        "environment": {
+          "CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS": "1",
+          "CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS": "1"
+        }
+      }
     }
   }
 }

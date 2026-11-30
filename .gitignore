@@ -33,6 +33,7 @@ npm-debug.log
 yarn-error.log
 testem.log
 /typings
+apps/core/logs/
 
 # System Files
 .DS_Store
@@ -74,3 +75,7 @@ infrastructure/certs/
 *-setup.bin
 opaque-setup.bin
 /.automigrate/
+# Stray Go build binaries — local artifacts from direct `go build` runs (not tracked)
+apps/core/core
+apps/core/admin
+apps/core/provision-catalog

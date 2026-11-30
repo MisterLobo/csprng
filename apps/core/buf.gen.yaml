@@ -28,11 +28,26 @@ managed:
       value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
       path: csprng/tenant/v1/tenant.proto
     - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/webhook/v1;webhookv1
+      path: csprng/webhook/v1/webhook.proto
+    # TKT-051a D22: availability v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/availability/v1;availabilityv1
+      path: csprng/availability/v1/availability.proto
+    # TKT-051a D22: booking v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/booking/v1;bookingv1
+      path: csprng/booking/v1/booking.proto
+    - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/grpc/health/v1;healthv1
       path: grpc/health/v1/health.proto
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/audit/v1;auditv1
       path: csprng/audit/v1/audit.proto
+    # TKT-316n C-2a: catalog admin v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/catalog_admin/v1;catalogadminv1
+      path: csprng/catalog_admin/v1/catalog_admin.proto
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/rtc/v1;rtcv1
       path: csprng/rtc/v1/rtc.proto
@@ -42,6 +57,14 @@ managed:
     - file_option: go_package
       value: github.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1
       path: csprng/search/v1/search.proto
+    # TKT-051a D22: provider v1 package
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/provider/v1;providerv1
+      path: csprng/provider/v1/provider.proto
+    # TKT-316o: passport v1 package (PassportService — the ops edge has no DB access)
+    - file_option: go_package
+      value: github.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1
+      path: csprng/tenant/v1/passport.proto
 inputs:
   - directory: ../../proto
 plugins:

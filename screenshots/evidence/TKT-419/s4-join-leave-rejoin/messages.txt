@@ -1,0 +1,39 @@
+Verbatim UI strings observed (a11y snapshots; consumer and provider):
+
+Check your devices
+Fake Default Audio Input
+fake_device_0
+Mic level: good
+Join form
+Display name
+Guest (from invite)
+Join
+Joining…
+LIVE
+Excellent
+You
+Remote participant
+router_id: b3de32da-668d-419b-9256-48ae46b6fc30
+connection_state: connected
+rtp_counters: in=1 out=1
+Mute
+Muted
+Camera
+Share
+Workflow
+Chat
+Record
+Transcript
+More
+End call
+b3de32da-668d-419b-9256-48ae46b6fc30 — Call ended
+Duration 00:02:29
+Rejoin
+Back to list
+
+Verbatim console strings (also in console.json):
+
+CALLSCREEN_JOIN_WIRED (1 args)
+CALLSCREEN_LEAVE_CLEARS_TILES (1 args)
+[rtc-diag] tile_play_reject local AbortError (3 args)
+[rtc-diag] video_event local timeupdate 4 false 640 480 <advancing currentTime> (9 args) [many repeated debug entries; abbreviated only in this line, not in console.json]

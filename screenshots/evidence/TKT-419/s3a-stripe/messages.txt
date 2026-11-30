@@ -1,0 +1,36 @@
+Verbatim UI strings observed in this stage (a11y snapshots):
+
+← Bookings
+Complete your payment
+Amount:
+Amount shown at confirmation
+Secure payment input frame
+Payment details are handled by Stripe and never touch our servers. Nothing is charged at this step.
+Save payment method
+Stripe developer tools frame
+
+Verbatim gateway/core response bodies:
+
+{"clientSecret":"seti_1Uh5ZSHMAa8GfovOfNRNNPCz_secret_ViWcHKkp5J5GY6SzxmBiIWqAjIBiYSV"}
+{"message":"Cannot GET /api/v1/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/payment/context","error":"Not Found","statusCode":404}
+
+Verbatim console messages emitted during this stage (msgid 44-57, also in console.json). Earlier preserved messages msgid 25-43 are in ../s2-discovery-booking/console.json:
+
+[Fast Refresh] rebuilding (1 args)
+[Fast Refresh] done in 259ms (1 args)
+You may test your Stripe.js integration over HTTP. However, live Stripe.js integrations must use HTTPS. (1 args) [2 times]
+Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)
+Origin trial controlled feature not enabled: 'tools'. (0 args)
+[Stripe.js] Your Elements integration is using an older API. We recommend migrating to the Checkout Sessions API to reduce code, maintenance, and tokens (for AI agents). Additionally, you can easily turn on advanced features like Adaptive Pricing.
+View migration guide: https://docs.stripe.com/payments/payment-element/migration-ewcs (2 args)
+Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)
+[Stripe.js] If you are testing Apple Pay or Google Pay, you must serve this page over HTTPS as it will not work over HTTP. Please read https://stripe.com/docs/stripe-js/elements/payment-request-button#html-js-prerequisites for more details. (2 args)
+[Stripe.js] You have not registered or verified the domain, so the following payment methods are not enabled in the Payment Element: 
+
+- apple_pay
+
+Please follow https://stripe.com/docs/payments/payment-methods/pmd-registration to register and verify the domain. (2 args)
+[Fast Refresh] rebuilding (1 args)
+[Fast Refresh] done in 1009ms (1 args)
+[Fast Refresh] rebuilding (1 args)
+[Fast Refresh] done in 304ms (1 args)

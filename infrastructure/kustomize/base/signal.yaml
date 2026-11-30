@@ -19,27 +19,50 @@ spec:
     spec:
       containers:
         - name: signal
-          image: csprng/signal:latest
-          imagePullPolicy: IfNotPresent
+          image: 10.43.109.94:5000/csprng/signal:latest
+          imagePullPolicy: Always
           ports:
-            - containerPort: 8080
+            - containerPort: 58088
               name: http
+            - containerPort: 61666
+              name: grpc
+            - containerPort: 33001
+              name: socketio-port
+          # Two-tier env (TKT-427): shared non-secret + signal non-secret
+          # ConfigMaps, then the cluster-only Signal credential Secret.
+          # CSPRNG_JOIN_TICKET_SECRET used to come from signal-config here;
+          # it is credential-shaped and now arrives via secretRef below.
+          envFrom:
+            - configMapRef:
+                name: csprng-app-env
+            - configMapRef:
+                name: signal-config
+            - secretRef:
+                name: signal-secrets
           env:
             - name: PORT
               valueFrom:
                 configMapKeyRef:
                   name: signal-config
                   key: PORT
+            - name: SOCKETIO_PORT
+              # TKT-207k AC7 pins double quotes here; prettier must not normalize.
+              # prettier-ignore
+              value: "33001"
+          volumeMounts:
+            - name: dev-ca
+              mountPath: /app/certs
+              readOnly: true
           livenessProbe:
             httpGet:
-              path: /health
-              port: 8080
+              path: /healthz
+              port: 58088
             initialDelaySeconds: 10
             periodSeconds: 30
           readinessProbe:
             httpGet:
-              path: /health
-              port: 8080
+              path: /readyz
+              port: 58088
             initialDelaySeconds: 5
             periodSeconds: 10
           resources:
@@ -49,6 +72,10 @@ spec:
             limits:
               cpu: 1000m
               memory: 1Gi
+      volumes:
+        - name: dev-ca
+          configMap:
+            name: csprng-dev-ca
 ---
 apiVersion: v1
 kind: Service
@@ -58,8 +85,46 @@ metadata:
 spec:
   type: ClusterIP
   ports:
-    - port: 8080
-      targetPort: 8080
+    # TKT-207k AC6 pins this byte shape: the dash stays on its own line so
+    # name/port/targetPort begin with whitespace and match the AC regexes.
+    # prettier-ignore
+    -
+      name: socketio
+      port: 33001
+      targetPort: socketio-port
+    - port: 58088
+      targetPort: 58088
       name: http
+    - port: 61666
+      targetPort: 61666
+      name: grpc
   selector:
     app: signal
+---
+# Cookie affinity for the signaling Service (ADR-022 D2 sticky sessions —
+# mandatory while socket.io polling is enabled: a polling GET/POST that
+# lands on the wrong pod meets an unknown sid and the session is
+# unrecoverable except by full reconnect). nginx form is the ADR's primary
+# (`nginx.ingress.kubernetes.io/affinity: cookie`); the dev k3d venue ships
+# with traefik disabled and no nginx controller yet, so this Ingress is
+# inert there and takes effect wherever an nginx-class controller serves it.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: signal
+  namespace: csprng
+  annotations:
+    nginx.ingress.kubernetes.io/affinity: cookie
+    nginx.ingress.kubernetes.io/affinity-mode: balanced
+spec:
+  ingressClassName: nginx
+  rules:
+    - http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: signal
+                port:
+                  number: 58088

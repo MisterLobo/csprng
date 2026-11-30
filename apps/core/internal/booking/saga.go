@@ -111,6 +111,20 @@ var (
 	// ErrSagaUnavailable means the saga has no store. Fail closed, the
 	// same way Service does.
 	ErrSagaUnavailable = errors.New("booking: saga store is not configured")
+
+	// ErrSlotOffSchedule means the requested window is not on the
+	// provider's published bookable schedule. It is a POSITIVE
+	// determination and is distinct from occupancy: folding it onto
+	// ErrSlotUnavailable would answer an off-grid probe 409 and turn the
+	// provider's schedule into an occupancy oracle (ADR-039 D20c/D29a).
+	ErrSlotOffSchedule = errors.New("booking: requested slot is outside the provider schedule")
+
+	// ErrSlotCheckerUnconfigured means the saga has no schedule-aware
+	// checker. The booking-row-only default is NOT a substitute: it
+	// cannot distinguish off-schedule from occupied, so the create path
+	// fails closed rather than answering "available" for a window the
+	// provider never published (ADR-039 D20b).
+	ErrSlotCheckerUnconfigured = errors.New("booking: schedule-aware slot checker is not configured")
 )
 
 // CreationArgs is the create input AND the only type that crosses a
@@ -164,6 +178,14 @@ type CreationArgs struct {
 	// a provider's calendar indefinitely. Zero means unbounded, which is
 	// refused by Validate (a bound is required, not optional).
 	MaxSlotDuration time.Duration
+	// TimerADelay and TimerBDelay are OPTIONAL overrides for the two saga
+	// timer durations. Zero keeps the production constants
+	// (TimerAPendingExpiry / TimerBHoldExpiry); a positive value shortens a
+	// timer for dev walks; a negative value is refused by Validate. No wire
+	// request carries these fields — the dev composition root sets them
+	// server-side at CreateBooking only.
+	TimerADelay time.Duration
+	TimerBDelay time.Duration
 }
 
 // Validate is the boundary check for everything that crosses into the saga.
@@ -199,6 +221,9 @@ func (in CreationArgs) Validate() error {
 	}
 	if in.SlotEnd.Sub(in.SlotStart) > in.MaxSlotDuration {
 		return errors.New("requested slot exceeds the maximum bookable duration")
+	}
+	if in.TimerADelay < 0 || in.TimerBDelay < 0 {
+		return errors.New("timer duration overrides must not be negative")
 	}
 	return ValidateIdempotencyToken(in.IdempotencyToken)
 }
@@ -616,33 +641,41 @@ type SlotRef struct {
 	End         time.Time
 }
 
-// SlotChecker is ADR-007 §3.1 step 2's seam: "is this slot available?".
+// SlotOutcome is the tri-state answer ADR-039 D20a requires. It is the
+// only way the saga can distinguish a window the provider never published
+// (422) from one that is published but occupied (409).
+type SlotOutcome uint8
+
+const (
+	// SlotOutcomeUnspecified is the zero value and is always an error:
+	// a checker that cannot answer must not default to "available".
+	SlotOutcomeUnspecified SlotOutcome = iota
+	SlotOutcomeAvailable
+	SlotOutcomeOffSchedule
+	SlotOutcomeOccupied
+)
+
+// SlotChecker is ADR-007 §3.1 step 2's seam, made schedule-aware by
+// ADR-039 D20a. A checker MUST answer all three outcomes; a store failure
+// is an error, distinct from every outcome, and an error is never treated
+// as "occupied" (D29c).
 //
-// It is a port rather than a call into internal/availability because the
-// parent Risks say to COORDINATE with TKT-153 and not to fork its query
-// logic: when TKT-153's availability query lands, it satisfies this
-// interface and no code here changes.
-//
-// The default implementation derives availability from booking rows in
-// slot-occupying states — exactly the derivation availability already
-// documents for `BookingMarker` (the engine has no slots table) — and it
-// is ADVISORY: the authoritative single-winner election is the atomic
+// It is ADVISORY: the authoritative single-winner election is the atomic
 // reservation (SagaStore.ReservePending), because an advisory read cannot
 // make a race safe.
 type SlotChecker interface {
-	// SlotAvailable reports whether the window is free in this tenant.
-	// Implementations return an error for a store failure, and
-	// (false, nil) for a taken slot.
-	SlotAvailable(ctx context.Context, ref SlotRef) (bool, error)
+	// CheckSlot reports whether the window is available, off the
+	// provider's published schedule, or occupied, in this tenant.
+	CheckSlot(ctx context.Context, ref SlotRef) (SlotOutcome, error)
 }
 
 // SlotCheckerFunc adapts a function to SlotChecker.
-type SlotCheckerFunc func(ctx context.Context, ref SlotRef) (bool, error)
+type SlotCheckerFunc func(ctx context.Context, ref SlotRef) (SlotOutcome, error)
 
-// SlotAvailable implements SlotChecker.
-func (f SlotCheckerFunc) SlotAvailable(ctx context.Context, ref SlotRef) (bool, error) {
+// CheckSlot implements SlotChecker.
+func (f SlotCheckerFunc) CheckSlot(ctx context.Context, ref SlotRef) (SlotOutcome, error) {
 	if f == nil {
-		return false, ErrSagaUnavailable
+		return SlotOutcomeUnspecified, ErrSlotCheckerUnconfigured
 	}
 	return f(ctx, ref)
 }
@@ -682,6 +715,10 @@ type SagaService struct {
 	// `HELD → EXPIRED` REFUSE (ErrRefundPortUnavailable) — it never
 	// expires a paid booking without the refund.
 	payments PaymentPort
+	// charge is the saga-side fee composition + authorize/capture seam. nil
+	// preserves the pre-fee behavior (no authorize at create); an injected
+	// charge composes the fee-inclusive money at ReserveSlot (D-F2).
+	charge *ChargeService
 	// events receives lifecycle events. nil is survivable and reported
 	// (Expiry.EventPending), never silently dropped.
 	events BookingEventSink
@@ -718,6 +755,13 @@ func WithSlotChecker(c SlotChecker) SagaOption {
 // WithPaymentPort injects the money seam Timer-B refunds through.
 func WithPaymentPort(p PaymentPort) SagaOption {
 	return func(s *SagaService) { s.payments = p }
+}
+
+// WithSagaChargeService injects the saga-side fee composition + charge seam.
+// The same instance must be wired into Service (WithChargeService) so the
+// capture step finds the authorization recorded at create.
+func WithSagaChargeService(c *ChargeService) SagaOption {
+	return func(s *SagaService) { s.charge = c }
 }
 
 // WithBookingEventSink injects the lifecycle event sink.
@@ -797,21 +841,15 @@ func (s *SagaService) alert(reason string) {
 	s.alerts.PaymentMismatch(reason)
 }
 
-// slotChecker returns the injected checker or the store-backed default.
+// slotChecker returns the injected checker. There is deliberately NO
+// store-backed default: the old row-only implementation answered
+// "available" for every window with no overlapping booking row, including
+// a window the provider never published (ADR-039 D20b).
 func (s *SagaService) slotChecker() SlotChecker {
-	if s != nil && s.slots != nil {
-		return s.slots
+	if s == nil {
+		return nil
 	}
-	return SlotCheckerFunc(func(ctx context.Context, ref SlotRef) (bool, error) {
-		if err := s.ready(); err != nil {
-			return false, err
-		}
-		_, found, err := s.store.FindSlotConflict(ctx, ref.TenantScope, ref.ProviderID, ref.Start, ref.End)
-		if err != nil {
-			return false, err
-		}
-		return !found, nil
-	})
+	return s.slots
 }
 
 // IdempotencyOutcome is §3.1 step 1's result.
@@ -869,11 +907,17 @@ var ErrIdempotencyKeyOwnedByOtherCaller = errors.New("booking: idempotency key i
 
 // SlotCheck is §3.1 step 2's result.
 type SlotCheck struct {
+	// Outcome is the tri-state answer (D20a); it is the property the
+	// create path folds into 422 versus 409.
+	Outcome SlotOutcome
+	// Available is kept as the derived convenience view of Outcome for
+	// callers that only need the boolean. It is true ONLY for
+	// SlotOutcomeAvailable — never for the zero value or an error.
 	Available bool
-	// ConflictBookingID names the occupying row when Available is false.
-	// It is an opaque id and is used for logging correlation only; it is
-	// never rendered to a client (a client learns "not available", never
-	// who holds it).
+	// ConflictBookingID names the occupying row when Outcome is
+	// SlotOutcomeOccupied. It is an opaque id and is used for logging
+	// correlation only; it is never rendered to a client (a client learns
+	// "not available", never who holds it).
 	ConflictBookingID string
 }
 
@@ -892,7 +936,11 @@ func (s *SagaService) ValidateSlot(ctx context.Context, in CreationArgs) (SlotCh
 	if err := in.Validate(); err != nil {
 		return SlotCheck{}, err
 	}
-	available, err := s.slotChecker().SlotAvailable(ctx, SlotRef{
+	checker := s.slotChecker()
+	if checker == nil {
+		return SlotCheck{}, ErrSlotCheckerUnconfigured
+	}
+	outcome, err := checker.CheckSlot(ctx, SlotRef{
 		TenantScope: in.TenantScope,
 		ProviderID:  in.ProviderID,
 		Start:       in.SlotStart,
@@ -901,16 +949,26 @@ func (s *SagaService) ValidateSlot(ctx context.Context, in CreationArgs) (SlotCh
 	if err != nil {
 		return SlotCheck{}, err
 	}
-	if !available {
+	switch outcome {
+	case SlotOutcomeAvailable:
+		return SlotCheck{Outcome: outcome, Available: true}, nil
+	case SlotOutcomeOffSchedule:
+		// A positive determination, answered with its OWN sentinel
+		// (D26c/D29a). It is never folded onto occupancy.
+		return SlotCheck{Outcome: outcome}, ErrSlotOffSchedule
+	case SlotOutcomeOccupied:
 		// Re-find the occupant for correlation. A miss here is not an
 		// error: the row may have expired between the two reads, and the
 		// reservation step is the authority anyway.
 		if id, found, findErr := s.store.FindSlotConflict(ctx, in.TenantScope, in.ProviderID, in.SlotStart, in.SlotEnd); findErr == nil && found {
-			return SlotCheck{Available: false, ConflictBookingID: id}, ErrSlotUnavailable
+			return SlotCheck{Outcome: outcome, ConflictBookingID: id}, ErrSlotUnavailable
 		}
-		return SlotCheck{Available: false}, ErrSlotUnavailable
+		return SlotCheck{Outcome: outcome}, ErrSlotUnavailable
+	default:
+		// The zero value is a checker bug, not an answer. Fail closed
+		// rather than treating it as available or occupied.
+		return SlotCheck{}, ErrSlotCheckerUnconfigured
 	}
-	return SlotCheck{Available: true}, nil
 }
 
 // Reservation is §3.1 steps 3+4's result.
@@ -967,7 +1025,7 @@ func (s *SagaService) ReserveSlot(ctx context.Context, in CreationArgs) (Reserva
 		}
 		return Reservation{}, err
 	}
-	if !provider.Active || provider.OrgID == "" {
+	if !provider.Active {
 		return Reservation{}, ErrTargetProviderUnavailable
 	}
 	now := s.clock()
@@ -1004,6 +1062,19 @@ func (s *SagaService) ReserveSlot(ctx context.Context, in CreationArgs) (Reserva
 	}
 	if outcome.SlotUnavailable {
 		return Reservation{}, ErrSlotUnavailable
+	}
+
+	// D-F2: authorize at the create → PENDING transition, composing the
+	// fee-inclusive money from the store-resolved base and persisted fee
+	// config. A deduplicated replay above never re-authorizes. On failure no
+	// money moves, the failure is alerted on the existing channel, and the
+	// reservation is left PENDING for Timer-A to expire (no capture, no
+	// refund). No new denial class is introduced.
+	if s.charge != nil {
+		if _, authErr := s.charge.Authorize(ctx, in.TenantScope, outcome.BookingID); authErr != nil {
+			s.alert(denialReasonChargeUnavailable)
+			return Reservation{}, authErr
+		}
 	}
 	return Reservation{BookingID: outcome.BookingID, Status: StatusPending, SlotHeld: true}, nil
 }

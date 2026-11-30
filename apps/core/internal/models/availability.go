@@ -160,10 +160,14 @@ var AvailabilityChecks = []TableCheck{
 
 // TableIndex is a secondary index Bun cannot render from struct tags.
 // Columns is the parenthesised column list, e.g. "(provider_id, is_active)".
+// Unique marks a UNIQUE carrier (TKT-207aa): createIndexSQL renders
+// CREATE UNIQUE INDEX and ensureTenantIndexes verifies indisunique in the
+// catalog, so a same-named non-unique index can never stand in for it.
 type TableIndex struct {
 	Table   string
 	Name    string
 	Columns string
+	Unique  bool
 }
 
 // AvailabilityIndexes is the single source for the R1/R2 hot-path
@@ -173,6 +177,27 @@ type TableIndex struct {
 var AvailabilityIndexes = []TableIndex{
 	{Table: "availability_blocks", Name: "availability_blocks_provider_active_idx", Columns: "(provider_id, is_active)"},
 	{Table: "availability_overrides", Name: "availability_overrides_provider_dates_idx", Columns: "(provider_id, start_date, end_date)"},
+}
+
+// LiveSessionTriggerJobIndexes is the tag-inexpressible half of the
+// composite UNIQUE (tenant_id, booking_id) carrier for
+// tenant.live_session_trigger_job (TKT-207ab). Bun v1.2.18's CreateTable
+// renderer emits no composite UNIQUE from the model's UniqueConstraints()
+// method, and no struct-tag form expresses a pair; this descriptor is
+// consumed by tenantExtraIndexes() -> createIndexSQL -> ensureTenantIndexes:
+// a CREATE UNIQUE INDEX IF NOT EXISTS named after the 000066 table
+// constraint, so new schemas see no duplicate object while
+// ALREADY-materialized tenant schemas gain the invariant. createIndexSQL
+// renders CREATE UNIQUE INDEX and ensureTenantIndexes probes
+// pg_index.indisunique afterward, refusing to finish provisioning when a
+// same-named plain index stands in — the TKT-207aa posture verbatim.
+var LiveSessionTriggerJobIndexes = []TableIndex{
+	{
+		Table:   "live_session_trigger_job",
+		Name:    "live_session_trigger_job_tenant_id_booking_id_key",
+		Columns: "(tenant_id, booking_id)",
+		Unique:  true,
+	},
 }
 
 // ReservedOrgSettingKeys lists org_settings KV keys that shadow a typed

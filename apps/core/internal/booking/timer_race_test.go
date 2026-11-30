@@ -502,7 +502,8 @@ func TestTimerExpiryVenueRaceSettlesOneTerminal(t *testing.T) {
 	}
 	// A deposit expectation, injected through the adapter's own resolver seam
 	// (`payments` has no migration; see BunStore.ExpectedDeposit).
-	store := NewBunStore(f.db, WithDepositResolver(staticDeposits{{AmountMinor: 5000, Currency: "EUR"}}))
+	store := NewBunStore(f.db, WithSchemaResolver(f.resolver()),
+		WithDepositResolver(staticDeposits{{AmountMinor: 5000, Currency: "EUR"}}))
 	audit := &lockedAuditSink{}
 	saga := NewSagaService(store,
 		WithPaymentPort(newLockedRefundPort()),

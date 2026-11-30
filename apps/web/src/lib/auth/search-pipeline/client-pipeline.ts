@@ -1,33 +1,67 @@
 /**
- * Client pipeline integration (TKT-106a — `in-progress`).
- * WASM-first vector parsing with deterministic lexical fallback only.
- * Rust owns PII/safety on the raw parser input; TS produces compatible
- * sanitized-text/envelope fields afterwards and blocks unsafe payloads.
- * Neither vector path claims MiniLM-semantic parity (TKT-106i benchmark open).
+ * Client pipeline integration (TKT-106a / TKT-106p step 5).
+ * ADR-035 Option G: envelope-only payload — no text, no vector.
+ * Stages 1-2 run on-device: PII/safety filter → intent classification.
+ * The server embeds the envelope into 768-dim; the client ships only
+ * {envelope, model_version}. The client WASM embedder and deterministic
+ * hash vector are retired (ADR-035 D4).
  */
 import { filterPIIAndSafety } from './pii-filter';
-import { parseWithWasmParser, WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
-import type { WasmParserUrls } from './wasm-parser';
 import {
   parseIntentWithHF,
+  extractDateTime,
+  resolveTimeZoneId,
+  resolveTimeWindow,
   HF_INTENT_PARSER_MODEL_VERSION,
 } from './hf-intent-parser';
-import type { HfIntentConfidence } from './hf-intent-parser';
+import type {
+  HfIntentConfidence,
+  ResolvedTimeWindow,
+} from './hf-intent-parser';
+import { WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
 
 /**
- * Default WASM model URLs (TKT-106a — default-on).
- * Served from HuggingFace; explicit override via `ClientPipelineOptions.wasmParserUrls`
- * for testing. Lazy-loaded on first call — no download at import time.
+ * Where a client envelope field goes (TKT-106a field-disposition slice).
+ *
+ * - `search` — the gateway mapper reads it (`apps/gateway/src/discovery/dto.ts`
+ *   `toSearchRequest`); these fields shape the search and MUST reach the wire.
+ * - `display-only` — product/display state with no wire home in the proto
+ *   `StructuredEnvelope`; shown in the UI, never silently mapped.
+ *
+ * This table is the ONLY place the split is declared, and it is total over
+ * `PipelinePayload['structuredEnvelope']` — a field with no row is a compile
+ * error, and an emitted field with no row fails the disposition tests. The
+ * defect this guards against is real: the envelope declared 13 fields, the
+ * gateway read 5 and dropped the rest WITHOUT failing, which is exactly how
+ * `time`/`timezone`/`dateTime` were lost and why the time-window defect
+ * shipped.
  */
-export const DEFAULT_WASM_URLS: WasmParserUrls = {
-  tokenizerUrl:
-    'https://huggingface.co/Qwen/Qwen3-0.6B/resolve/main/tokenizer.json',
-  ggufUrl:
-    'https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf',
+export type EnvelopeFieldDisposition = 'search' | 'display-only';
+
+export const ENVELOPE_FIELD_DISPOSITIONS: Record<
+  keyof PipelinePayload['structuredEnvelope'],
+  EnvelopeFieldDisposition
+> = {
+  // Search: consumed by the gateway mapper (TKT-275 consumes the window pair).
+  audience: 'search',
+  language: 'search',
+  serviceType: 'search',
+  subject: 'search',
+  timeWindow: 'search',
+  timeZone: 'search',
+  urgency: 'search',
+  // Display-only: no proto field, no gateway read.
+  abuseDetected: 'display-only',
+  country: 'display-only',
+  currency: 'display-only',
+  dateTime: 'display-only',
+  price: 'display-only',
+  priceAmount: 'display-only',
+  time: 'display-only',
+  timezone: 'display-only',
 };
 
 export interface PipelinePayload {
-  PIIFilteredText: string;
   structuredEnvelope: {
     serviceType?: string;
     subject?: string;
@@ -36,30 +70,42 @@ export interface PipelinePayload {
     audience?: string;
     urgency?: string;
     abuseDetected?: boolean;
+    /** Text-detected zone (`CET`, `Asia/Manila`) — NOT the resolution zone. */
     timezone?: string;
     dateTime?: string;
     currency?: string;
     price?: string;
     priceAmount?: number;
     country?: string;
+    /**
+     * Zone the window was resolved in — the client device's zone
+     * (TKT-106a time-window slice), or `UTC` when absent/invalid. Distinct
+     * from `timezone`, which is whatever zone the QUERY mentioned.
+     */
+    timeZone?: string;
+    /**
+     * Concrete, offset-qualified date range for the raw `dateTime` anchor
+     * (TKT-106a time-window slice). Absent when the query expressed no day
+     * anchor, so the gateway applies its own labelled default window.
+     */
+    timeWindow?: ResolvedTimeWindow;
   };
-  int8Vector: Int8Array; // 384-dim quantized WASM or deterministic lexical vector
   modelVersion: string;
   /**
    * Additive confidence passthrough (TKT-106a confidence slice).
    * Present on the opt-in HF path only (success carries the measured
    * `parseIntentWithHF` scores verbatim; HF-path lexical fallback carries
-   * zeros). Optional so existing WASM-path consumers keep working with
-   * zero behavior change when the flag is off/absent.
+   * zeros). Optional so existing consumers keep working with zero
+   * behavior change when the flag is off/absent.
    */
   intentConfidence?: HfIntentConfidence;
 }
 
-/** Model version stamped when the payload vector comes from the wasm parser. */
-export const WASM_PARSER_MODEL_VERSION = 'parser-wasm-qwen3-hash-384-v1';
-
-/** Distinct provenance: taxonomy-token mapping, not a neural embedding. */
-export const LEXICAL_FALLBACK_MODEL_VERSION = 'lexical-taxonomy-384-v1';
+/**
+ * Lexical intent classification model version (ADR-035 Option G —
+ * no embedder; taxonomy-token mapping only).
+ */
+export const LEXICAL_FALLBACK_MODEL_VERSION = 'lexical-taxonomy-v1';
 
 /** Lazy-load reference-phrases.json (primary source) to avoid hard-coded keyword arrays. */
 function loadReferencePhrases(): {
@@ -75,129 +121,143 @@ function loadReferencePhrases(): {
 }
 
 /**
- * Production pipeline entrypoint (TKT-106a — WASM-first, lexical fallback).
- *
- * WASM parsing is now ON by default (lazy-loaded from DEFAULT_WASM_URLS).
- * An explicit override is kept for testing / custom model endpoints.
+ * Production pipeline entrypoint (TKT-106a / TKT-106p step 5).
+ * ADR-035 Option G: the client ships only {envelope, model_version}.
+ * Stage 1 (PII/safety filter) and Stage 2 (intent classification) run
+ * on-device. No free-form text and no client vector cross the edge.
  */
 export interface ClientPipelineOptions {
   /**
-   * Optional model blob URL override for the wasm parser.
-   * When provided, these URLs are used instead of DEFAULT_WASM_URLS.
-   * Useful for testing with local/stub model servers.
-   */
-  wasmParserUrls?: WasmParserUrls;
-  /**
    * Opt-in HF MiniLM intent parser (TKT-106a — default OFF).
-   * When true, the WASM path is skipped entirely: filtered text is parsed
-   * via `parseIntentWithHF` for envelope+vector with an HF model version
-   * stamp. Any HF error falls back to the deterministic lexical path.
-   * When false/absent → zero behavior change, zero HF network.
+   * When true, filtered text is parsed via `parseIntentWithHF` for
+   * envelope+confidence. The vector is discarded (ADR-035 Option G).
+   * When false/absent → lexical intent classification.
    */
   useHfParser?: boolean;
   /** Cosine-similarity threshold for the HF opt-in path (default 0.65). */
   hfThreshold?: number;
+  /**
+   * IANA zone the time-window anchor is resolved in — the client DEVICE's
+   * zone (user ruling 2026-10-19). Defaults to the ambient device zone;
+   * invalid or absent falls back to `UTC` inside `resolveTimeZoneId`.
+   * Injectable so the resolution is deterministic in tests.
+   */
+  timeZone?: string;
+  /**
+   * Injectable clock for time-window resolution. Defaults to the ambient
+   * clock HERE (the caller), never inside the resolver — the resolver never
+   * reads a clock of its own.
+   */
+  now?: Date;
+}
+
+/** Device zone for resolution; injectable via `ClientPipelineOptions.timeZone`. */
+function deviceTimeZone(timeZone?: string): string {
+  if (timeZone !== undefined) return resolveTimeZoneId(timeZone);
+  try {
+    return resolveTimeZoneId(Intl.DateTimeFormat().resolvedOptions().timeZone);
+  } catch {
+    return 'UTC';
+  }
+}
+
+/**
+ * Attach the resolved time window to a payload (TKT-106a time-window slice).
+ *
+ * Applied to EVERY return path (HF success, HF lexical fallback, plain
+ * lexical) so the window is populated identically no matter which parser
+ * produced the envelope — one mechanism, no per-path drift. The anchor is the
+ * parser's raw `dateTime` when it has one (HF path), else the same
+ * `extractDateTime` vocabulary applied to the filtered text (lexical path).
+ * `dateTime` itself is never touched: it is also the UI display string.
+ */
+function withResolvedTimeWindow(
+  payload: PipelinePayload,
+  filteredText: string,
+  timeZone: string,
+  now: Date,
+): PipelinePayload {
+  const envelope = payload.structuredEnvelope;
+  const anchor = envelope.dateTime ?? extractDateTime(filteredText);
+  const timeWindow = resolveTimeWindow(anchor, timeZone, now);
+  return {
+    ...payload,
+    structuredEnvelope: {
+      ...envelope,
+      timeZone,
+      ...(timeWindow === undefined ? {} : { timeWindow }),
+    },
+  };
 }
 
 export async function runClientPipeline(
   rawNL: string,
   options: ClientPipelineOptions = {},
 ): Promise<PipelinePayload> {
-  // Opt-in HF path (default OFF): exclusive branch so the default WASM-first
-  // behavior and bundle stay untouched when the flag is absent/false.
-  if (options.useHfParser === true) {
-    return runHfParserPath(rawNL, options.hfThreshold);
+  // Stage 1: PII/safety filter (on-device, load-bearing per ADR-035).
+  const filtered = filterPIIAndSafety(rawNL);
+  if (!filtered.safe || filtered.abuseDetected) {
+    throw new Error(WASM_PARSER_SAFETY_ERROR);
   }
-  // WASM is always attempted first (default-on). Use explicit override when
-  // provided, otherwise default HF URLs. Raw text goes verbatim to Rust, which
-  // owns PII/safety before parsing and vector generation.
-  const urls = options.wasmParserUrls ?? DEFAULT_WASM_URLS;
-  let wasmFloat: Float32Array | undefined;
-  try {
-    wasmFloat = await parseWithWasmParser(rawNL, { urls });
-  } catch (error) {
-    console.error('Client pipeline: wasm parser error', error);
-    // Safety rejection is terminal, not an availability failure. Match
-    // structurally as well as by string so cross-realm errors stay blocked.
-    if (
-      error === WASM_PARSER_SAFETY_ERROR ||
-      (typeof error === 'object' &&
-        error !== null &&
-        'message' in error &&
-        error.message === WASM_PARSER_SAFETY_ERROR)
-    ) {
-      throw error;
-    }
-    // Do not log parser error details: they may contain user text.
-    console.warn(
-      'Client pipeline: wasm parser unavailable — deterministic lexical fallback active.',
+
+  // Stage 2: intent classification (on-device).
+  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
+
+  // Time-window resolution (client-side, device zone — additive; see
+  // `withResolvedTimeWindow`). The clock is read HERE, never in the resolver.
+  const timeZone = deviceTimeZone(options.timeZone);
+  const now = options.now ?? new Date();
+
+  if (options.useHfParser === true) {
+    return withResolvedTimeWindow(
+      await runHfParserPath(
+        filtered.filteredText,
+        taxonomyTokens,
+        options.hfThreshold,
+      ),
+      filtered.filteredText,
+      timeZone,
+      now,
     );
   }
 
-  // The vector-only WASM contract returns no text/envelope. Produce those
-  // compatibility fields afterwards, and fail closed on TS safety detection
-  // before quantization, fallback vector creation, or payload construction.
-  const filtered = filterPIIAndSafety(rawNL);
-  if (!filtered.safe || filtered.abuseDetected) {
-    throw new Error(WASM_PARSER_SAFETY_ERROR);
-  }
-  // Log exclusions for observability (not surfaced in UI per L103).
-  if (filtered.exclusions.length > 0) {
-    console.log('PII exclusions:', filtered.exclusions);
-  }
-  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
+  // Default: lexical intent classification (no embedder needed).
   const envelope = lexicalFallbackIntent(taxonomyTokens);
-  const int8Vector = wasmFloat
-    ? quantizeToInt8(wasmFloat)
-    : lexicalFallbackVector(taxonomyTokens);
-  const modelVersion = wasmFloat
-    ? WASM_PARSER_MODEL_VERSION
-    : LEXICAL_FALLBACK_MODEL_VERSION;
-
-  // Payload construction: only TS-sanitized text leaves the device.
-  return {
-    PIIFilteredText: filtered.filteredText,
-    structuredEnvelope: {
-      ...envelope,
-      abuseDetected: filtered.abuseDetected,
+  return withResolvedTimeWindow(
+    {
+      structuredEnvelope: {
+        ...envelope,
+        abuseDetected: filtered.abuseDetected,
+      },
+      modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
     },
-    int8Vector,
-    modelVersion,
-  };
+    filtered.filteredText,
+    timeZone,
+    now,
+  );
 }
 
 /**
- * Opt-in HF MiniLM path (TKT-106a — default OFF, zero WASM/network when off).
- *
+ * Opt-in HF MiniLM path (TKT-106a — default OFF).
  * PII-first: TS `filterPIIAndSafety` runs before any HF call and owns
- * `PIIFilteredText`/`abuseDetected`; only filtered text reaches the embedder.
- * Safety fail-closed mirrors the WASM path (exact `WASM_PARSER_SAFETY_ERROR`,
- * no fallback). HF success stamps `HF_INTENT_PARSER_MODEL_VERSION`; any
- * availability/shape failure degrades to the unchanged lexical fallback.
+ * safety; only filtered text reaches the embedder. The vector is
+ * discarded (ADR-035 Option G) — only the envelope and confidence ship.
+ * Any HF error falls back to the unchanged lexical path.
  */
 async function runHfParserPath(
-  rawNL: string,
+  filteredText: string,
+  taxonomyTokens: string[],
   hfThreshold?: number,
 ): Promise<PipelinePayload> {
-  const filtered = filterPIIAndSafety(rawNL);
-  if (!filtered.safe || filtered.abuseDetected) {
-    throw new Error(WASM_PARSER_SAFETY_ERROR);
-  }
-  if (filtered.exclusions.length > 0) {
-    console.log('PII exclusions:', filtered.exclusions);
-  }
-  const taxonomyTokens = extractTaxonomyTokens(filtered.filteredText);
   try {
-    const hf = await parseIntentWithHF(filtered.filteredText, taxonomyTokens, {
+    const hf = await parseIntentWithHF(filteredText, taxonomyTokens, {
       threshold: hfThreshold,
     });
     return {
-      PIIFilteredText: filtered.filteredText,
       structuredEnvelope: {
         ...hf.envelope,
-        abuseDetected: filtered.abuseDetected,
+        abuseDetected: false,
       },
-      int8Vector: quantizeToInt8(hf.vector),
       modelVersion: HF_INTENT_PARSER_MODEL_VERSION,
       intentConfidence: hf.confidence,
     };
@@ -212,16 +272,14 @@ async function runHfParserPath(
       throw error;
     }
     console.warn(
-      'Client pipeline: hf parser unavailable — deterministic lexical fallback active.',
+      'Client pipeline: hf parser unavailable — lexical fallback active.',
     );
     const envelope = lexicalFallbackIntent(taxonomyTokens);
     return {
-      PIIFilteredText: filtered.filteredText,
       structuredEnvelope: {
         ...envelope,
-        abuseDetected: filtered.abuseDetected,
+        abuseDetected: false,
       },
-      int8Vector: lexicalFallbackVector(taxonomyTokens),
       modelVersion: LEXICAL_FALLBACK_MODEL_VERSION,
       intentConfidence: lexicalFallbackConfidence(),
     };
@@ -263,26 +321,6 @@ function extractTaxonomyTokens(text: string): string[] {
   return tokens.length > 0 ? tokens : ['[taxonomy-empty]'];
 }
 
-/** Int8 quantization for transport (production: real quantization of float32 dense vector). */
-function quantizeToInt8(vector: Float32Array): Int8Array {
-  // Production: scale float32 [-1, 1] → int8 [-128, 127].
-  const int8 = new Int8Array(vector.length);
-  for (let i = 0; i < vector.length; i++) {
-    int8[i] = Math.max(-128, Math.min(127, Math.round(vector[i] * 127)));
-  }
-  return int8;
-}
-
-function lexicalFallbackVector(tokens: string[]): Int8Array {
-  // Deterministic lexical/token mapping (no semantic similarity, no wasm).
-  const fallbackVector = new Int8Array(384); // Deterministic lexical fallback dimension.
-  tokens.forEach((t, i) => {
-    const code = t.charCodeAt(0) || 0;
-    fallbackVector[i % 384] = Math.max(-128, Math.min(127, (code % 256) - 128));
-  });
-  return fallbackVector;
-}
-
 function lexicalFallbackIntent(
   tokens: string[],
 ): PipelinePayload['structuredEnvelope'] {
@@ -311,8 +349,8 @@ function lexicalFallbackIntent(
  *  (0.5/0) stays transport-only to avoid noise and preserve the legacy
  *  exact-match form. Price amount mirrors currency: the `5` default
  *  (0.5 HF / 0 lexical) stays transport-only, explicit amounts
- *  (confidence 1) render as `$20 (1.00)`. Absent confidence (pre-slice WASM-path payloads)
- *  falls back to the legacy `service/subject` form.
+ *  (confidence 1) render as `$20 (1.00)`. Absent confidence (pre-slice
+ *  payloads) falls back to the legacy `service/subject` form.
  */
 export function formatEnvelopeWithConfidence(
   envelope: PipelinePayload['structuredEnvelope'],

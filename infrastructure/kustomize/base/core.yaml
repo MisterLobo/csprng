@@ -19,17 +19,37 @@ spec:
     spec:
       containers:
         - name: core
-          image: csprng/core:latest
-          imagePullPolicy: IfNotPresent
+          image: 10.43.109.94:5000/csprng/core:latest
+          imagePullPolicy: Always
           ports:
             - containerPort: 8080
               name: http
+            - containerPort: 50051
+              name: grpc
+          envFrom:
+            - configMapRef:
+                name: csprng-app-env
+            - configMapRef:
+                name: core-config
+            - secretRef:
+                name: core-openbao
           env:
             - name: PORT
               valueFrom:
                 configMapKeyRef:
                   name: core-config
                   key: PORT
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: otel-collector:4317
+            - name: OPENBAO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: core-openbao
+                  key: OPENBAO_TOKEN
+          volumeMounts:
+            - name: dev-ca
+              mountPath: /app/certs
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /healthz
@@ -38,7 +58,7 @@ spec:
             periodSeconds: 30
           readinessProbe:
             httpGet:
-              path: /ready
+              path: /readyz
               port: 8080
             initialDelaySeconds: 5
             periodSeconds: 10
@@ -49,6 +69,10 @@ spec:
             limits:
               cpu: 1000m
               memory: 1Gi
+      volumes:
+        - name: dev-ca
+          configMap:
+            name: csprng-dev-ca
 ---
 apiVersion: v1
 kind: Service
@@ -61,5 +85,8 @@ spec:
     - port: 8080
       targetPort: 8080
       name: http
+    - port: 50051
+      targetPort: 50051
+      name: grpc
   selector:
     app: core

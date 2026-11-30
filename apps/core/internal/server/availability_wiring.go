@@ -49,7 +49,13 @@ func buildAvailabilityServiceForEnv(deps Deps, db *bun.DB, environment string) (
 
 	store := deps.AvailabilityStore
 	if store == nil && db != nil {
-		store = availability.NewBunStore(db)
+		// The long-lived store holds the tenant-scope seam itself
+		// (TKT-291): it resolves the authenticated tenant id into the
+		// tenant ROW's own schema name per operation, through the same
+		// tenant directory the composed search path reads. Without it
+		// every read fails closed (ErrStoreUnavailable) — a schema is
+		// never derived from the tenant id.
+		store = availability.NewBunStore(db, deps.AvailabilityScopeResolver)
 	}
 	counter := deps.Cache
 	if counter == nil {

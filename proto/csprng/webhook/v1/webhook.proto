@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package csprng.webhook.v1;
+
+// WebhookIngressService — the TKT-316i webhook ingress seam, served as
+// mesh-internal gRPC on core :50051 (ADR-005 discipline; ADR-039 carrier
+// rule: REST on the gateway, gRPC on core). Pinned by addition at this
+// cut (2026-11-19 user ruling: "gateway webhook should call Core via
+// RPC", superseding the fiber :8080 receiver at `F-DISPATCH-3`; recorded
+// at this lane's decision log).
+//
+// Trust boundary (ADR-005): this service is served on core :50051
+// (mesh-internal, mTLS). The gateway is the sole HTTP caller; the
+// browser never dials core directly.
+service WebhookIngressService {
+  // HandleStripeWebhookIngress verifies one Stripe delivery the gateway
+  // forwarded raw and unparsed. The ingress class is the pinned uniform
+  // refusal class for every pre-application failure; on success the core
+  // answers 200 with the bytes the caller passes through verbatim.
+  rpc HandleStripeWebhookIngress(HandleStripeWebhookIngressRequest) returns (HandleStripeWebhookIngressResponse);
+}
+
+message HandleStripeWebhookIngressRequest {
+  // The lane, set by the gateway edge from the route constant only —
+  // never from client input. Closed to the literal `tenant` at this
+  // cut; anything else refuses byte-identically.
+  string lane = 1;
+  // The hint (`whp_<uuid>` suffix) — edge grammar-validated before the
+  // RPC envelope is built; never URL parameters from client input.
+  string hint = 2;
+  // The raw body bytes, unparsed — never re-ordered, never trimmed,
+  // never parsed by the gateway; size caps live at the edge.
+  bytes raw_body = 3;
+  // The complete `Stripe-Signature` header value (`t=…,v1=…`).
+  string stripe_signature_header = 4;
+}
+
+message HandleStripeWebhookIngressResponse {
+  // 200 on accepted delivery (the one-winner ledger insert);
+  // 403 on every refusal — byte-identical uniform class, never
+  // distinguishable from edge refusals or between failure classes.
+  int32 status_code = 1;
+  string content_type = 2; // `application/json`
+  // The exact body bytes the caller passes through verbatim.
+  bytes body = 3;
+}

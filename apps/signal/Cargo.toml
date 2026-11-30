@@ -9,6 +9,7 @@ default-run = "signal-cli"
 loco-rs = { version = "1.1.0", default-features = false, features = ["cli", "worker_redis", "cache_redis", "redis_tls"] }
 async-trait = "0.1"
 axum = "0.8"
+tower = "0.5"
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
@@ -33,7 +34,12 @@ redis = { version = "1.2.0", features = [
   "rust_decimal",
   "uuid"
 ] }
-async-nats = { version = "0.50.0", features = ["jetstream"] }
+# async-nats 0.50.0 (TKT-207r W2): the `jetstream` feature is the pinned
+# dependency; `kv` is a feature of the SAME crate (not a new adoption) that
+# gates `jetstream::Context::create_key_value` — the durable session-state
+# KV the JetStream adapter persists through. License Apache-2.0 verified
+# via `cargo metadata` (TKT-207r F2).
+async-nats = { version = "0.50.0", features = ["jetstream", "kv"] }
 # OpenBao readonly surface (TKT-133): exact pin; default-features off so the
 # admin/operator/auth-method surface is never compiled in. Enabled: kv2
 # (secret reads), transit (datum HMAC + key-metadata probe), rustls-tls
@@ -56,11 +62,25 @@ tower-resilience = { version = "0.13", features = [
   "cache"
 ] }
 
+# SFU core (TKT-207b). Exact pin per ADR-022's version policy (:123) and the
+# ADR's own re-verification instruction (:70) — the 0.28.x line was re-verified
+# against the =0.27.0 default and chosen; see the ticket's
+# `PIN(mediasoup): =0.28.1` decision row for the evidence. ISC, unchanged
+# across the whole 0.27→0.30 line (crates.io version metadata).
+# Pulls a C++ toolchain (meson >= 1.1.0, C++20, vendored libuv/openssl/
+# libsrtp3/flatbuffers/abseil via meson wraps) — G-SIGNAL-BASE-IMAGE owns the
+# Alpine builder bump; local builds use the system toolchain.
+mediasoup = "=0.28.1"
+
+# socket.io signaling (TKT-207c). Exact pins per ADR-022 D2.
+socketioxide = { version = "=0.18.7", features = ["state", "extensions"] }
+socketioxide-redis = "=0.4.3"
+
 # Resilience: tower-resilience Layers only (TKT-078; tech-stacks.md §G)
 
 # Health/probe support
 reqwest = { version = "0.12", features = ["json"] }
-tower-http = { version = "0.6", features = ["trace"] }
+tower-http = { version = "0.6", features = ["trace", "cors"] }
 
 # OPAQUE PAKE server (TKT-070 Phase 2 spike).
 # Pins mirror the Serenity WASM client's bundled core
@@ -69,10 +89,19 @@ tower-http = { version = "0.6", features = ["trace"] }
 opaque-ke = { version = "4.0.0", features = ["argon2"] }
 argon2 = "0.5"
 rand = "0.8"
-sha2 = "0.10"
+# `oid` gates `Sha256: AssociatedOid` (digest 0.10 OID support), required by
+# rsa 0.9's `Pkcs1v15Sign::new::<Sha256>()` / `Pss::new::<Sha256>()` for the
+# JWT verifier's RS256/PS256 paths (TKT-289a). const-oid is already in the
+# lockfile via rsa/p256 — no new crates adopted.
+sha2 = { version = "0.10", features = ["oid"] }
 hmac = "0.12"
+sha1 = "0.10"
 zeroize = "1"
 hex = "0.4"
+rsa = "0.9"
+ecdsa = { version = "0.16", features = ["der", "pkcs8", "hazmat", "pem"] }
+p256 = { version = "0.13", features = ["pkcs8", "ecdsa", "pem"] }
+pem = "2.0"
 
 # gRPC (tonic)
 tonic = { version = "0.14", features = ["transport"] }
@@ -82,8 +111,143 @@ tonic-reflection = "0.14"
 prost = "0.14"
 async-stream = "0.3"
 
+# TKT-207b: the SFU-core suites need a well-formed-but-unowned mediasoup id
+# (`ProducerId` for a producer no publish ever created). mediasoup's id macro
+# implements `From<ProducerId> for Uuid` only, never the reverse, so the suite
+# mints the nil UUID with `uuid` and parses it into the id type. Not a new
+# adoption: `uuid` 1.x is already in the workspace lockfile (redis' `uuid`
+# feature, and mediasoup's own dependency) and is compiled for every build.
+# TKT-207i: this moved from `[dev-dependencies]` to `[dependencies]` — the dev
+# `/mint`'s `jti` is minted in the lib (`initialize_socketio.rs`) with
+# `uuid::Uuid::new_v4()`, which a dev-dependency cannot serve. Declared
+# feature-default because `uuid/v4` is already feature-unified into the
+# workspace build via redis' `uuid` dependency (Cargo.lock records uuid's
+# rand/getrandom deps from that unification) — an explicit `v4` feature here
+# would pull a new dependency subtree, forcing a Cargo.lock rewrite this lane
+# may not stage.
+uuid = "1"
+
 [dev-dependencies]
 tokio-test = "0.4"
+
+# SFU-core suites (TKT-207b). Each is a named target so the AC pass bars can
+# run exactly one of them. Sources live under `src/rtc/tests/` so the whole
+# slice stays inside the `rtc/` module; `tokio`'s `full` feature (a normal
+# dependency above) supplies `#[tokio::test(flavor = "multi_thread")]`, which a
+# real mediasoup worker needs — its worker thread reports back over a channel,
+# so a current-thread runtime deadlocks on `create_worker`.
+[[test]]
+name = "rtc_worker"
+path = "src/rtc/tests/rtc_worker.rs"
+
+[[test]]
+name = "rtc_room_map"
+path = "src/rtc/tests/rtc_room_map.rs"
+
+[[test]]
+name = "rtc_transport"
+path = "src/rtc/tests/rtc_transport.rs"
+
+[[test]]
+name = "rtc_authorize"
+path = "src/rtc/tests/rtc_authorize.rs"
+
+# TKT-207c signaling test suites
+[[test]]
+name = "rtc_signaling_endpoint"
+path = "tests/rtc_signaling_endpoint.rs"
+
+[[test]]
+name = "rtc_signaling_auth"
+path = "tests/rtc_signaling_auth.rs"
+
+[[test]]
+name = "rtc_ticket_replay"
+path = "tests/rtc_ticket_replay.rs"
+
+[[test]]
+name = "rtc_origin"
+path = "tests/rtc_origin.rs"
+
+[[test]]
+name = "rtc_offer_answer"
+path = "tests/rtc_offer_answer.rs"
+
+[[test]]
+name = "rtc_ice_trickle"
+path = "tests/rtc_ice_trickle.rs"
+
+[[test]]
+name = "rtc_room_lifecycle"
+path = "tests/rtc_room_lifecycle.rs"
+
+[[test]]
+name = "rtc_turn_mint"
+path = "tests/rtc_turn_mint.rs"
+
+[[test]]
+name = "rtc_turn_revoke"
+path = "tests/rtc_turn_revoke.rs"
+
+[[test]]
+name = "rtc_auth_provenance"
+path = "tests/rtc_auth_provenance.rs"
+
+# TKT-207r W2 JetStream adapter suites (AC1-AC6, AC8). Each is a named
+# target so the AC pass bars can run exactly one of them; every target
+# fails closed (exit 101) when absent.
+[[test]]
+name = "rtc_jetstream_seam"
+path = "tests/rtc_jetstream_seam.rs"
+
+[[test]]
+name = "rtc_jetstream_crud"
+path = "tests/rtc_jetstream_crud.rs"
+
+[[test]]
+name = "rtc_jetstream_restart"
+path = "tests/rtc_jetstream_restart.rs"
+
+[[test]]
+name = "rtc_jetstream_rejoin"
+path = "tests/rtc_jetstream_rejoin.rs"
+
+[[test]]
+name = "rtc_jetstream_tombstone"
+path = "tests/rtc_jetstream_tombstone.rs"
+
+[[test]]
+name = "rtc_jetstream_tenant"
+path = "tests/rtc_jetstream_tenant.rs"
+
+[[test]]
+name = "rtc_jetstream_grace"
+path = "tests/rtc_jetstream_grace.rs"
+
+[[test]]
+name = "rtc_jetstream_wiring"
+path = "tests/rtc_jetstream_wiring.rs"
+
+# TKT-207ah: the AC bars pipe `cargo test ... | grep -q <marker>`. With the
+# default libtest harness on this toolchain, grep's early exit closes the
+# pipe and libtest panics on the subsequent write (exit 101), so the exact
+# bars cannot go green. A minimal dispatcher keeps the same named tests and
+# assertions while making the marker the last output of the test process.
+[[test]]
+name = "rtc_presence_bridge"
+path = "tests/rtc_presence_bridge.rs"
+harness = false
+
+# TKT-207an: hermetic closed `close_producer` removal fixture (video + audio).
+[[test]]
+name = "rtc_midcall_producer_removal"
+path = "tests/rtc_midcall_producer_removal.rs"
+
+# TKT-207ao AC22: hermetic announced-address config/wiring proof. Named target
+# so the exact verbatim AC bar can run only this case.
+[[test]]
+name = "rtc_signal_announced_address"
+path = "tests/rtc_signal_announced_address.rs"
 
 [build-dependencies]
 tonic-prost-build = "0.14"
@@ -91,4 +255,8 @@ tonic-prost-build = "0.14"
 [[bin]]
 name = "signal-cli"
 path = "src/bin/main.rs"
+required-features = []
+[[bin]]
+name = "issue-dev-ticket"
+path = "src/bin/issue_dev_ticket.rs"
 required-features = []

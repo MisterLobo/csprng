@@ -20,12 +20,15 @@ package authz
 //
 // The resolution, all server-side:
 //
-//	email --HMAC--> anchor public.users.id --v5 derive--> tenant user id
-//	      --> tenant_{slug}.ident WHERE user_id = <derived>
+//	email --HMAC--> tag --sha(tenant_id, tag)--> tenant_{slug}.ident.user_id
+//	      (canonical; the anchor row is NOT consulted)
+//	      on sha miss ONLY: tag --anchor public.users.id--> v5 derive
+//	      --> tenant_{slug}.ident (legacy rows, retired by TKT-347c)
 //
-// The anchor is consulted for ROUTING ONLY, never for the verifier. The
-// stored anchor↔tenant link still does not exist: `DeriveTenantUserID` is
-// a one-way v5 UUID over (anchor id, channel scope), computed on demand
+// The anchor is consulted for ROUTING ONLY on the legacy fallback, never
+// for the verifier. The stored anchor↔tenant link still does not exist:
+// `DeriveTenantUserID` is a one-way v5 UUID over (anchor id, channel
+// scope), computed on demand
 // and persisted nowhere (TKT-141 S1 — and the recomputability residual is
 // recorded at `DeriveTenantUserID`). This is exactly the routing role
 // ADR-025:75 gives `public.users`, and the "no global lookup" clause is
@@ -64,6 +67,13 @@ type BlindIndexProvider interface {
 // TenantIdentityForEmailInChannel resolves an email identity to its
 // tenant-local identity inside ONE channel, and returns that identity
 // with its ACTIVE roles.
+//
+// Resolution is sha-first: email → blind tag → sha(tenant, tag) → ident.
+// The anchor is NOT read on that branch. Only an ErrTenantIdentityNotFound
+// from the sha read opens the v5 legacy fallback (anchor → v5 derive →
+// ident) for rows written before sha became canonical. The shared resolver
+// serves BOTH login legs — ResolveRecordEmailInChannel and
+// TenantIdentityInChannel — so neither can drift into a second policy.
 //
 // The role list is not incidental: it is the tenancy gate. An `ident` row
 // whose membership was revoked resolves to a known identifier with no
@@ -105,7 +115,31 @@ func TenantIdentityForEmailInChannel(ctx context.Context, ch TenantChannel, emai
 		return TenantIdentity{}, fmt.Errorf("%w: blind index returned empty tag", ErrTenancyUnavailable)
 	}
 
-	// Step 2 — the tag resolves to the ANCHOR row. Routing only.
+	// Step 2 — CANONICAL sha branch. The opaque tag plus this tenant is
+	// the whole key: THE ANCHOR ROW IS NOT CONSULTED. Rows written with
+	// the sha derivation (auto-release, TKT-396) resolve here directly,
+	// even when no anchor row exists at all.
+	shaID := DeriveAutoReleaseUserID(ch.TenantID.String(), tag)
+	ident, err := store.LookupIdentityByUserID(ctx, ch, shaID)
+	switch {
+	case err == nil:
+		if len(ident.Roles) == 0 {
+			// A revoked/never-granted sha identity is a total miss. Only
+			// a sha-side NOT-FOUND opens the legacy fallback, so this
+			// denial stays byte-identical to every other miss.
+			return TenantIdentity{}, ErrTenantIdentityNotFound
+		}
+		ident.TenantID = ch.TenantID
+		return ident, nil
+	case errors.Is(err, ErrTenantIdentityNotFound):
+		// The sha key is absent: the v5 fallback below serves only
+		// pre-existing rows. No anchor was read on the success path.
+	default:
+		return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)
+	}
+
+	// Step 3 — LEGACY v5 fallback, entered ONLY on a sha-side not-found.
+	// The anchor is looked up exactly ONCE, for routing only (ADR-025 §6).
 	anchorID, err := tagRepo.LookupUserIDByBlindIndex(ctx, tag)
 	switch {
 	case err == nil:
@@ -118,24 +152,22 @@ func TenantIdentityForEmailInChannel(ctx context.Context, ch TenantChannel, emai
 		return TenantIdentity{}, ErrTenantIdentityNotFound
 	}
 
-	// Step 3 — one-way derivation to this tenant's user id. The
-	// derivation is the boundary: the same human in another tenant
-	// derives a DIFFERENT id, so a lookup here cannot see them.
+	// Step 4 — one-way v5 derivation to this tenant's user id, then the
+	// identity inside the tenant only. The derivation is the boundary:
+	// the same human in another tenant derives a DIFFERENT id, so a
+	// lookup here cannot see them.
 	tenantUserID, err := DeriveTenantUserID(anchorID, ch)
 	if err != nil {
 		return TenantIdentity{}, err
 	}
-
-	// Step 4 — the identity, inside the tenant only.
-	ident, err := store.LookupIdentityByUserID(ctx, ch, tenantUserID)
+	ident, err = store.LookupIdentityByUserID(ctx, ch, tenantUserID)
 	switch {
 	case err == nil:
+		// Fall through to the single grant gate below: a known anchor
+		// with no identity in THIS tenant is the ordinary state for a
+		// B1 operator or a human who has not joined, and must read
+		// exactly like a wholly unknown email (no membership oracle).
 	case errors.Is(err, ErrTenantIdentityNotFound):
-		// Known anchor, but no identity in THIS tenant. That is the
-		// ordinary state for a B1 operator and for a human who has not
-		// joined this tenant — and it must read exactly like a wholly
-		// unknown email, or this door becomes a tenant-membership
-		// oracle.
 		return TenantIdentity{}, ErrTenantIdentityNotFound
 	default:
 		return TenantIdentity{}, fmt.Errorf("%w: %v", ErrTenancyUnavailable, err)

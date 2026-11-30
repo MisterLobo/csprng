@@ -8,6 +8,8 @@
 - **References:** `docs/architecture/webrtc-sfu.md`, `docs/architecture/crypto-layers.md` (§1 L1 E2EE, §4 kid convention), `docs/architecture/auth.md` (OPAQUE-first, JWT profile), `docs/architecture/security.md` (§5 disclosure, §8 deferred), `docs/architecture/operations.md` (deployment view), `docs/architecture/temporal-workflows.md` (§1.6 live session lifecycle), `docs/architecture/tech-stacks.md` (R runtime), `proto/csprng/rtc/v1/rtc.proto`
 - **Related tickets:** TKT-070 (OPAQUE full layer — auth foundation), TKT-106a (client pipeline — browser-runnable WASM), TKT-057 (signal runtime Loco boilerplate), TKT-170 (socket.io amendment — author of the D2 rewrite)
 - **Resolves:** RTC plane architecture (previously deferred in `operations.md` §1 `clients -> R signaling -> LiveKit + coturn`, `tech-stacks.md` §RTC "ADR-001 decides MediaSoup vs LiveKit", `overview-diagram.mmd` RTC subgraph)
+- **Letter acceptance pointer (2026-11-28):** [ADR-022d-producer-advertisement-carrier](./ADR-022d-producer-advertisement-carrier.md) is an **accepted** verdict-level amendment (user ruling 2026-11-28) carrying the closed `room:producers` producer-advertisement carrier; this parent stays byte-frozen `accepted` except this single pointer line.
+- **Letter acceptance pointer (2026-11-29):** [ADR-022f-midcall-producer-removal](./ADR-022f-midcall-producer-removal.md) is an **accepted** verdict-level amendment (user ruling 2026-11-29) covering camera + mic toggle echo; both named reviewers (`security`, `backend-lead`) returned dual grade-A ACCEPTs at round 2 and round 3; this parent stays byte-frozen `accepted` except this single pointer line.
 
 ## Acceptance record (2026-09-25)
 

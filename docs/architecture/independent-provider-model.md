@@ -17,6 +17,8 @@ This doc is a consolidation point, not a new decision: the org-less Independent-
 
 Independents are not members of an org and not an org of one — they are providers without an org. Role source: [`rbac-rls.md:37`](./rbac-rls.md) (self-onboarded, individual, no org) with the §6 statement at [`rbac-rls.md:213-215`](./rbac-rls.md). "Self-onboarded" describes the role shape (no org joins or manages them); it does not mean open signup — entry stays invite-gated per [`TKT-050:57`](../tickets/TKT-050-provider-journey-impl.md) (see §6, §8).
 
+Pin 2026-10-13 per TKT-103:53 — blanket "invite-gated" above now reads as org-member-attach plus tenant-closed-intake cases only, with solo self-join with evidence as the default; prose at :18 and :38 unchanged (architect owns).
+
 ## 2. Schema: `ind_{provider_id}`
 
 One schema per independent provider, same tables as a tenant schema but scoped to that single provider — and the provider IS the schema owner, so there is no providers/consumers membership table. Sources: [`table-schemas.md:339-345`](./table-schemas.md) (section + table list + owner rule), schema-layout entry at [`table-schemas.md:35`](./table-schemas.md), naming row at [`rbac-rls.md:140-145`](./rbac-rls.md).
@@ -36,6 +38,8 @@ Independents set their own session rate, pay 0% of the session fee, and take the
 ## 6. P0 entry branch
 
 Provider onboarding branches at P0 between Organization and Independent before profile setup. Sources: P0 row at [`README.md:25`](../design/onboarding/README.md), branch-at-type-selection at [`provider-onboarding-flow.html:70`](../design/onboarding/provider-onboarding-flow.html), Independent card at [`provider-type-select.html:101-112`](../design/onboarding/provider-type-select.html). Entry discipline is invite-only — no open provider signup ([`TKT-050:57`](../tickets/TKT-050-provider-journey-impl.md)); submissions without a valid invite token go to an approval queue or are rejected, never attached ([`TKT-050:58`](../tickets/TKT-050-provider-journey-impl.md).
+
+Pin 2026-10-13 per TKT-103:53 — "invite-only" here means org-member tenant-attach plus tenant-closed-intake; solo self-join is the default (see the §1 pin).
 
 ## 7. Rejected alternative: single-person orgs — decided and closed
 

@@ -21,6 +21,71 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// AvailabilityState is the per-row bookable-availability state of one
+// ranked provider.
+//
+// The values are NOT interchangeable. UNAVAILABLE is a verified negative
+// ("no bookable slot in the window"); UNKNOWN is an absence of evidence
+// ("availability could not be read"). Conflating them is the defect this
+// contract exists to close.
+type AvailabilityState int32
+
+const (
+	// Unset. Consumers MUST treat this as UNKNOWN — never as AVAILABLE and
+	// never as UNAVAILABLE.
+	AvailabilityState_AVAILABILITY_STATE_UNSPECIFIED AvailabilityState = 0
+	// At least one bookable slot exists inside the search window.
+	AvailabilityState_AVAILABILITY_STATE_AVAILABLE AvailabilityState = 1
+	// Availability WAS read and there is NO bookable slot in the window.
+	AvailabilityState_AVAILABILITY_STATE_UNAVAILABLE AvailabilityState = 2
+	// Availability could NOT be read (Stage 5 degraded). No slot was
+	// verified for this row or any other.
+	AvailabilityState_AVAILABILITY_STATE_UNKNOWN AvailabilityState = 3
+)
+
+// Enum value maps for AvailabilityState.
+var (
+	AvailabilityState_name = map[int32]string{
+		0: "AVAILABILITY_STATE_UNSPECIFIED",
+		1: "AVAILABILITY_STATE_AVAILABLE",
+		2: "AVAILABILITY_STATE_UNAVAILABLE",
+		3: "AVAILABILITY_STATE_UNKNOWN",
+	}
+	AvailabilityState_value = map[string]int32{
+		"AVAILABILITY_STATE_UNSPECIFIED": 0,
+		"AVAILABILITY_STATE_AVAILABLE":   1,
+		"AVAILABILITY_STATE_UNAVAILABLE": 2,
+		"AVAILABILITY_STATE_UNKNOWN":     3,
+	}
+)
+
+func (x AvailabilityState) Enum() *AvailabilityState {
+	p := new(AvailabilityState)
+	*p = x
+	return p
+}
+
+func (x AvailabilityState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AvailabilityState) Descriptor() protoreflect.EnumDescriptor {
+	return file_csprng_search_v1_search_proto_enumTypes[0].Descriptor()
+}
+
+func (AvailabilityState) Type() protoreflect.EnumType {
+	return &file_csprng_search_v1_search_proto_enumTypes[0]
+}
+
+func (x AvailabilityState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AvailabilityState.Descriptor instead.
+func (AvailabilityState) EnumDescriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{0}
+}
+
 // Structured intent envelope derived from PII-filtered text (Stage 3).
 //
 // This is the server-side contract: a typed, structured representation
@@ -173,15 +238,17 @@ func (x *TimeWindow) GetEnd() string {
 // RetrieveRequest carries the semantic retrieval inputs.
 //
 // Privacy: this message contains NO free-form text fields. The
-// envelope is structured, the vector is int8-quantized, and the model
-// version is a version identifier.
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
 type RetrieveRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Structured intent envelope.
 	Envelope *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
-	// int8-quantized embedding vector (one component per dimension).
-	// The vector is derived from PII-filtered text on the client (TKT-106a).
-	Int8Vector []int32 `protobuf:"varint,2,rep,packed,name=int8_vector,json=int8Vector,proto3" json:"int8_vector,omitempty"`
+	// 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+	// Computed server-side by P from the structured envelope — never
+	// supplied by the client (the client's 384-dim int8 vector is retired).
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
 	// Embedding model version identifier.
 	ModelVersion string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
 	// Tenant identifier (derived from verified session, never from request
@@ -230,9 +297,9 @@ func (x *RetrieveRequest) GetEnvelope() *StructuredEnvelope {
 	return nil
 }
 
-func (x *RetrieveRequest) GetInt8Vector() []int32 {
+func (x *RetrieveRequest) GetEmbedding() []float32 {
 	if x != nil {
-		return x.Int8Vector
+		return x.Embedding
 	}
 	return nil
 }
@@ -527,6 +594,679 @@ func (x *FilterByAvailabilityResponse) GetNotice() string {
 	return ""
 }
 
+// StoreEmbeddingsRequest carries the ingest inputs for provider embeddings.
+type StoreEmbeddingsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Tenant identifier (derived from verified session, never from request
+	// body — the gateway injects this from the JWT).
+	TenantId string `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	// Batch of embeddings to store. Empty is InvalidArgument.
+	Items         []*EmbeddingItem `protobuf:"bytes,2,rep,name=items,proto3" json:"items,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StoreEmbeddingsRequest) Reset() {
+	*x = StoreEmbeddingsRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreEmbeddingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreEmbeddingsRequest) ProtoMessage() {}
+
+func (x *StoreEmbeddingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreEmbeddingsRequest.ProtoReflect.Descriptor instead.
+func (*StoreEmbeddingsRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *StoreEmbeddingsRequest) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *StoreEmbeddingsRequest) GetItems() []*EmbeddingItem {
+	if x != nil {
+		return x.Items
+	}
+	return nil
+}
+
+// EmbeddingItem carries a single provider's embedding.
+type EmbeddingItem struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Provider identifier (UUID).
+	ProviderId string `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// Raw floats (768 for bge-base-en-v1.5). The writer owns int8
+	// quantization.
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
+	// Full model stamp verbatim, including bge-base-en-v1.5@unknown.
+	ModelVersion  string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbeddingItem) Reset() {
+	*x = EmbeddingItem{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbeddingItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbeddingItem) ProtoMessage() {}
+
+func (x *EmbeddingItem) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbeddingItem.ProtoReflect.Descriptor instead.
+func (*EmbeddingItem) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *EmbeddingItem) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *EmbeddingItem) GetEmbedding() []float32 {
+	if x != nil {
+		return x.Embedding
+	}
+	return nil
+}
+
+func (x *EmbeddingItem) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
+// StoreEmbeddingsResponse reports the outcome of the ingest.
+type StoreEmbeddingsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Rows upserted this call.
+	StoredCount int32 `protobuf:"varint,1,opt,name=stored_count,json=storedCount,proto3" json:"stored_count,omitempty"`
+	// Rows flagged is_stale=true this call.
+	StaleFlaggedCount int32 `protobuf:"varint,2,opt,name=stale_flagged_count,json=staleFlaggedCount,proto3" json:"stale_flagged_count,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *StoreEmbeddingsResponse) Reset() {
+	*x = StoreEmbeddingsResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StoreEmbeddingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StoreEmbeddingsResponse) ProtoMessage() {}
+
+func (x *StoreEmbeddingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StoreEmbeddingsResponse.ProtoReflect.Descriptor instead.
+func (*StoreEmbeddingsResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *StoreEmbeddingsResponse) GetStoredCount() int32 {
+	if x != nil {
+		return x.StoredCount
+	}
+	return 0
+}
+
+func (x *StoreEmbeddingsResponse) GetStaleFlaggedCount() int32 {
+	if x != nil {
+		return x.StaleFlaggedCount
+	}
+	return 0
+}
+
+// SearchRequest carries the composed pipeline inputs (TKT-106p).
+//
+// This is the request shape for the composed Search RPC. It carries the
+// structured envelope, the 768-dim float embedding vector, the model
+// version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
+// tenant is derived from the verified session context, never from the
+// request body.
+//
+// Privacy: this message contains NO free-form text fields. The
+// envelope is structured, the embedding is a 768-dim float vector
+// computed server-side (ADR-035 Option G), and the model version is
+// a version identifier.
+type SearchRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Structured intent envelope (Stage 3 output).
+	Envelope *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	// 768-dim float embedding vector (ADR-035 D1: bge-base-en-v1.5).
+	// Computed server-side by P from the structured envelope — never
+	// supplied by the client (the client's 384-dim int8 vector is retired).
+	Embedding []float32 `protobuf:"fixed32,2,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
+	// Embedding model version identifier.
+	ModelVersion string `protobuf:"bytes,3,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	// Top-N candidates to return (default 10).
+	TopN int32 `protobuf:"varint,4,opt,name=top_n,json=topN,proto3" json:"top_n,omitempty"`
+	// Opaque rubric-config version for ranking (Stage 7).
+	RubricVersion string `protobuf:"bytes,6,opt,name=rubric_version,json=rubricVersion,proto3" json:"rubric_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchRequest) Reset() {
+	*x = SearchRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchRequest) ProtoMessage() {}
+
+func (x *SearchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchRequest.ProtoReflect.Descriptor instead.
+func (*SearchRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *SearchRequest) GetEnvelope() *StructuredEnvelope {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
+func (x *SearchRequest) GetEmbedding() []float32 {
+	if x != nil {
+		return x.Embedding
+	}
+	return nil
+}
+
+func (x *SearchRequest) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
+func (x *SearchRequest) GetTopN() int32 {
+	if x != nil {
+		return x.TopN
+	}
+	return 0
+}
+
+func (x *SearchRequest) GetRubricVersion() string {
+	if x != nil {
+		return x.RubricVersion
+	}
+	return ""
+}
+
+// SearchResponse carries the composed pipeline results (TKT-106p).
+//
+// It carries the ranked result set plus per-stage metadata: candidate
+// counts in/out, rubric_version, and the degraded/graph-fallback flag.
+type SearchResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Ranked provider candidates (Stage 7 output, ordered by final score).
+	Ranked []*RankedCandidate `protobuf:"bytes,1,rep,name=ranked,proto3" json:"ranked,omitempty"`
+	// Candidate count entering the pipeline (Stage 4 input).
+	CandidateCountIn int32 `protobuf:"varint,2,opt,name=candidate_count_in,json=candidateCountIn,proto3" json:"candidate_count_in,omitempty"`
+	// Candidate count leaving the pipeline (Stage 7 output).
+	CandidateCountOut int32 `protobuf:"varint,3,opt,name=candidate_count_out,json=candidateCountOut,proto3" json:"candidate_count_out,omitempty"`
+	// Rubric version used for ranking (opaque).
+	RubricVersion string `protobuf:"bytes,4,opt,name=rubric_version,json=rubricVersion,proto3" json:"rubric_version,omitempty"`
+	// Degraded flag: true if any stage degraded in band (availability
+	// widened, enrichment fell back to rubric-only, etc.).
+	Degraded bool `protobuf:"varint,5,opt,name=degraded,proto3" json:"degraded,omitempty"`
+	// Graph fallback flag: true if Stage 6 enrichment fell back to
+	// rubric-only due to graph unavailability.
+	GraphFallback bool `protobuf:"varint,6,opt,name=graph_fallback,json=graphFallback,proto3" json:"graph_fallback,omitempty"`
+	// Consumer notice: non-empty exactly when `degraded` is true. The
+	// field SHAPE mirrors `FilterByAvailabilityResponse.notice`; the
+	// coupling is stricter — this notice reports degradation only, never
+	// a widened result set. The consumer-facing COPY is owned by
+	// product/ui-ux (TKT-098 glossary); the field and its contract are
+	// TKT-106t's.
+	Notice        string `protobuf:"bytes,7,opt,name=notice,proto3" json:"notice,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SearchResponse) Reset() {
+	*x = SearchResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SearchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SearchResponse) ProtoMessage() {}
+
+func (x *SearchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SearchResponse.ProtoReflect.Descriptor instead.
+func (*SearchResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *SearchResponse) GetRanked() []*RankedCandidate {
+	if x != nil {
+		return x.Ranked
+	}
+	return nil
+}
+
+func (x *SearchResponse) GetCandidateCountIn() int32 {
+	if x != nil {
+		return x.CandidateCountIn
+	}
+	return 0
+}
+
+func (x *SearchResponse) GetCandidateCountOut() int32 {
+	if x != nil {
+		return x.CandidateCountOut
+	}
+	return 0
+}
+
+func (x *SearchResponse) GetRubricVersion() string {
+	if x != nil {
+		return x.RubricVersion
+	}
+	return ""
+}
+
+func (x *SearchResponse) GetDegraded() bool {
+	if x != nil {
+		return x.Degraded
+	}
+	return false
+}
+
+func (x *SearchResponse) GetGraphFallback() bool {
+	if x != nil {
+		return x.GraphFallback
+	}
+	return false
+}
+
+func (x *SearchResponse) GetNotice() string {
+	if x != nil {
+		return x.Notice
+	}
+	return ""
+}
+
+// TimeSlot is one bookable availability slot, as a UTC instant range.
+//
+// Consumer view: a slot carries its instants and NOTHING else. No hold
+// id, no block name, no override reason, no booking status — the same
+// key allowlist core's consumer availability path enforces. A booked
+// slot is never emitted: it would expose another consumer's booking.
+type TimeSlot struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Slot start, RFC 3339, UTC ("2026-10-21T09:00:00Z").
+	//
+	// The wire format is time.RFC3339Nano over the UTC instant: a slot
+	// whose instants carry no sub-second part renders exactly as
+	// "2026-10-21T09:00:00Z", and one that does is never truncated. This
+	// is the same format core's HTTP consumer availability path emits
+	// (query.go:1068-1069), so the two surfaces cannot drift.
+	StartUtc string `protobuf:"bytes,1,opt,name=start_utc,json=startUtc,proto3" json:"start_utc,omitempty"`
+	// Slot end, RFC 3339, UTC. Half-open [start_utc, end_utc).
+	EndUtc        string `protobuf:"bytes,2,opt,name=end_utc,json=endUtc,proto3" json:"end_utc,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TimeSlot) Reset() {
+	*x = TimeSlot{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TimeSlot) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TimeSlot) ProtoMessage() {}
+
+func (x *TimeSlot) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TimeSlot.ProtoReflect.Descriptor instead.
+func (*TimeSlot) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *TimeSlot) GetStartUtc() string {
+	if x != nil {
+		return x.StartUtc
+	}
+	return ""
+}
+
+func (x *TimeSlot) GetEndUtc() string {
+	if x != nil {
+		return x.EndUtc
+	}
+	return ""
+}
+
+// RankedCandidate is one ranked provider result row.
+type RankedCandidate struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Provider identifier.
+	ProviderId string `protobuf:"bytes,1,opt,name=provider_id,json=providerId,proto3" json:"provider_id,omitempty"`
+	// Display name.
+	DisplayName string `protobuf:"bytes,2,opt,name=display_name,json=displayName,proto3" json:"display_name,omitempty"`
+	// Final composed score (rubric-weighted).
+	FinalScore float64 `protobuf:"fixed64,3,opt,name=final_score,json=finalScore,proto3" json:"final_score,omitempty"`
+	// Semantic similarity score from Stage 4 (cosine similarity, 0.0–1.0).
+	SemanticScore float64 `protobuf:"fixed64,4,opt,name=semantic_score,json=semanticScore,proto3" json:"semantic_score,omitempty"`
+	// Rank position (1-based).
+	Rank int32 `protobuf:"varint,5,opt,name=rank,proto3" json:"rank,omitempty"`
+	// Bookable slots inside the search window, earliest first, bookable
+	// only. At most 5 entries (the producer caps; the cap is a wire bound,
+	// not a claim that no further slot exists). Empty when the row has no
+	// bookable slot, or when availability could not be read —
+	// `availability_state` disambiguates those two.
+	Slots []*TimeSlot `protobuf:"bytes,6,rep,name=slots,proto3" json:"slots,omitempty"`
+	// The row's bookable-availability state.
+	AvailabilityState AvailabilityState `protobuf:"varint,7,opt,name=availability_state,json=availabilityState,proto3,enum=csprng.search.v1.AvailabilityState" json:"availability_state,omitempty"`
+	// Total number of bookable slots in the window, BEFORE the cap.
+	// Equal to slots.size() when that count is <= 5.
+	SlotCount     int32 `protobuf:"varint,8,opt,name=slot_count,json=slotCount,proto3" json:"slot_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RankedCandidate) Reset() {
+	*x = RankedCandidate{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RankedCandidate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RankedCandidate) ProtoMessage() {}
+
+func (x *RankedCandidate) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RankedCandidate.ProtoReflect.Descriptor instead.
+func (*RankedCandidate) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *RankedCandidate) GetProviderId() string {
+	if x != nil {
+		return x.ProviderId
+	}
+	return ""
+}
+
+func (x *RankedCandidate) GetDisplayName() string {
+	if x != nil {
+		return x.DisplayName
+	}
+	return ""
+}
+
+func (x *RankedCandidate) GetFinalScore() float64 {
+	if x != nil {
+		return x.FinalScore
+	}
+	return 0
+}
+
+func (x *RankedCandidate) GetSemanticScore() float64 {
+	if x != nil {
+		return x.SemanticScore
+	}
+	return 0
+}
+
+func (x *RankedCandidate) GetRank() int32 {
+	if x != nil {
+		return x.Rank
+	}
+	return 0
+}
+
+func (x *RankedCandidate) GetSlots() []*TimeSlot {
+	if x != nil {
+		return x.Slots
+	}
+	return nil
+}
+
+func (x *RankedCandidate) GetAvailabilityState() AvailabilityState {
+	if x != nil {
+		return x.AvailabilityState
+	}
+	return AvailabilityState_AVAILABILITY_STATE_UNSPECIFIED
+}
+
+func (x *RankedCandidate) GetSlotCount() int32 {
+	if x != nil {
+		return x.SlotCount
+	}
+	return 0
+}
+
+// EmbedQueryRequest carries the G→P embedding request (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The envelope
+// is structured and carries no text. The tenant is NOT a body field: it
+// rides the `authorization` gRPC metadata as the caller's bearer,
+// forwarded verbatim by G to P, and P validates it independently.
+type EmbedQueryRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Structured intent envelope (Stage 3 output) — the ONLY input.
+	Envelope      *StructuredEnvelope `protobuf:"bytes,1,opt,name=envelope,proto3" json:"envelope,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedQueryRequest) Reset() {
+	*x = EmbedQueryRequest{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedQueryRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedQueryRequest) ProtoMessage() {}
+
+func (x *EmbedQueryRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedQueryRequest.ProtoReflect.Descriptor instead.
+func (*EmbedQueryRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *EmbedQueryRequest) GetEnvelope() *StructuredEnvelope {
+	if x != nil {
+		return x.Envelope
+	}
+	return nil
+}
+
+// EmbedQueryResponse carries the computed query embedding (TKT-106t).
+//
+// Privacy: this message contains NO free-form text fields. The embedding
+// is a 768-dim float32 vector and the model version is a version
+// identifier.
+type EmbedQueryResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 768-dim float32 embedding, computed by P from the request envelope.
+	Embedding []float32 `protobuf:"fixed32,1,rep,packed,name=embedding,proto3" json:"embedding,omitempty"`
+	// Embedding model version identifier — the SERVER's stamp, e.g.
+	// "bge-base-en-v1.5@<hf-commit-sha>". G takes the model version from
+	// THIS response, never from the request.
+	ModelVersion  string `protobuf:"bytes,2,opt,name=model_version,json=modelVersion,proto3" json:"model_version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EmbedQueryResponse) Reset() {
+	*x = EmbedQueryResponse{}
+	mi := &file_csprng_search_v1_search_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EmbedQueryResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EmbedQueryResponse) ProtoMessage() {}
+
+func (x *EmbedQueryResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_search_v1_search_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EmbedQueryResponse.ProtoReflect.Descriptor instead.
+func (*EmbedQueryResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_search_v1_search_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *EmbedQueryResponse) GetEmbedding() []float32 {
+	if x != nil {
+		return x.Embedding
+	}
+	return nil
+}
+
+func (x *EmbedQueryResponse) GetModelVersion() string {
+	if x != nil {
+		return x.ModelVersion
+	}
+	return ""
+}
+
 var File_csprng_search_v1_search_proto protoreflect.FileDescriptor
 
 const file_csprng_search_v1_search_proto_rawDesc = "" +
@@ -543,11 +1283,10 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"\n" +
 	"TimeWindow\x12\x14\n" +
 	"\x05start\x18\x01 \x01(\tR\x05start\x12\x10\n" +
-	"\x03end\x18\x02 \x01(\tR\x03end\"\xcb\x01\n" +
+	"\x03end\x18\x02 \x01(\tR\x03end\"\xc8\x01\n" +
 	"\x0fRetrieveRequest\x12@\n" +
-	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1f\n" +
-	"\vint8_vector\x18\x02 \x03(\x05R\n" +
-	"int8Vector\x12#\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
 	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x1b\n" +
 	"\ttenant_id\x18\x04 \x01(\tR\btenantId\x12\x13\n" +
 	"\x05top_n\x18\x05 \x01(\x05R\x04topN\"\x95\x01\n" +
@@ -575,10 +1314,65 @@ const file_csprng_search_v1_search_proto_rawDesc = "" +
 	"candidates\x18\x01 \x03(\v2\x1b.csprng.search.v1.CandidateR\n" +
 	"candidates\x12\x1a\n" +
 	"\bdegraded\x18\x02 \x01(\bR\bdegraded\x12\x16\n" +
-	"\x06notice\x18\x03 \x01(\tR\x06notice2\xdd\x01\n" +
+	"\x06notice\x18\x03 \x01(\tR\x06notice\"l\n" +
+	"\x16StoreEmbeddingsRequest\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x125\n" +
+	"\x05items\x18\x02 \x03(\v2\x1f.csprng.search.v1.EmbeddingItemR\x05items\"s\n" +
+	"\rEmbeddingItem\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
+	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\"l\n" +
+	"\x17StoreEmbeddingsResponse\x12!\n" +
+	"\fstored_count\x18\x01 \x01(\x05R\vstoredCount\x12.\n" +
+	"\x13stale_flagged_count\x18\x02 \x01(\x05R\x11staleFlaggedCount\"\xd0\x01\n" +
+	"\rSearchRequest\x12@\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\x12\x1c\n" +
+	"\tembedding\x18\x02 \x03(\x02R\tembedding\x12#\n" +
+	"\rmodel_version\x18\x03 \x01(\tR\fmodelVersion\x12\x13\n" +
+	"\x05top_n\x18\x04 \x01(\x05R\x04topN\x12%\n" +
+	"\x0erubric_version\x18\x06 \x01(\tR\rrubricVersion\"\xab\x02\n" +
+	"\x0eSearchResponse\x129\n" +
+	"\x06ranked\x18\x01 \x03(\v2!.csprng.search.v1.RankedCandidateR\x06ranked\x12,\n" +
+	"\x12candidate_count_in\x18\x02 \x01(\x05R\x10candidateCountIn\x12.\n" +
+	"\x13candidate_count_out\x18\x03 \x01(\x05R\x11candidateCountOut\x12%\n" +
+	"\x0erubric_version\x18\x04 \x01(\tR\rrubricVersion\x12\x1a\n" +
+	"\bdegraded\x18\x05 \x01(\bR\bdegraded\x12%\n" +
+	"\x0egraph_fallback\x18\x06 \x01(\bR\rgraphFallback\x12\x16\n" +
+	"\x06notice\x18\a \x01(\tR\x06notice\"@\n" +
+	"\bTimeSlot\x12\x1b\n" +
+	"\tstart_utc\x18\x01 \x01(\tR\bstartUtc\x12\x17\n" +
+	"\aend_utc\x18\x02 \x01(\tR\x06endUtc\"\xd6\x02\n" +
+	"\x0fRankedCandidate\x12\x1f\n" +
+	"\vprovider_id\x18\x01 \x01(\tR\n" +
+	"providerId\x12!\n" +
+	"\fdisplay_name\x18\x02 \x01(\tR\vdisplayName\x12\x1f\n" +
+	"\vfinal_score\x18\x03 \x01(\x01R\n" +
+	"finalScore\x12%\n" +
+	"\x0esemantic_score\x18\x04 \x01(\x01R\rsemanticScore\x12\x12\n" +
+	"\x04rank\x18\x05 \x01(\x05R\x04rank\x120\n" +
+	"\x05slots\x18\x06 \x03(\v2\x1a.csprng.search.v1.TimeSlotR\x05slots\x12R\n" +
+	"\x12availability_state\x18\a \x01(\x0e2#.csprng.search.v1.AvailabilityStateR\x11availabilityState\x12\x1d\n" +
+	"\n" +
+	"slot_count\x18\b \x01(\x05R\tslotCount\"U\n" +
+	"\x11EmbedQueryRequest\x12@\n" +
+	"\benvelope\x18\x01 \x01(\v2$.csprng.search.v1.StructuredEnvelopeR\benvelope\"W\n" +
+	"\x12EmbedQueryResponse\x12\x1c\n" +
+	"\tembedding\x18\x01 \x03(\x02R\tembedding\x12#\n" +
+	"\rmodel_version\x18\x02 \x01(\tR\fmodelVersion*\x9d\x01\n" +
+	"\x11AvailabilityState\x12\"\n" +
+	"\x1eAVAILABILITY_STATE_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cAVAILABILITY_STATE_AVAILABLE\x10\x01\x12\"\n" +
+	"\x1eAVAILABILITY_STATE_UNAVAILABLE\x10\x02\x12\x1e\n" +
+	"\x1aAVAILABILITY_STATE_UNKNOWN\x10\x032\x92\x03\n" +
 	"\x11SemanticRetrieval\x12Q\n" +
 	"\bRetrieve\x12!.csprng.search.v1.RetrieveRequest\x1a\".csprng.search.v1.RetrieveResponse\x12u\n" +
-	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponseB\xc8\x01\n" +
+	"\x14FilterByAvailability\x12-.csprng.search.v1.FilterByAvailabilityRequest\x1a..csprng.search.v1.FilterByAvailabilityResponse\x12f\n" +
+	"\x0fStoreEmbeddings\x12(.csprng.search.v1.StoreEmbeddingsRequest\x1a).csprng.search.v1.StoreEmbeddingsResponse\x12K\n" +
+	"\x06Search\x12\x1f.csprng.search.v1.SearchRequest\x1a .csprng.search.v1.SearchResponse2k\n" +
+	"\x10EmbeddingService\x12W\n" +
+	"\n" +
+	"EmbedQuery\x12#.csprng.search.v1.EmbedQueryRequest\x1a$.csprng.search.v1.EmbedQueryResponseB\xc8\x01\n" +
 	"\x14com.csprng.search.v1B\vSearchProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/search/v1;searchv1\xa2\x02\x03CSX\xaa\x02\x10Csprng.Search.V1\xca\x02\x10Csprng\\Search\\V1\xe2\x02\x1cCsprng\\Search\\V1\\GPBMetadata\xea\x02\x12Csprng::Search::V1b\x06proto3"
 
 var (
@@ -593,32 +1387,55 @@ func file_csprng_search_v1_search_proto_rawDescGZIP() []byte {
 	return file_csprng_search_v1_search_proto_rawDescData
 }
 
-var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_csprng_search_v1_search_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_csprng_search_v1_search_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
 var file_csprng_search_v1_search_proto_goTypes = []any{
-	(*StructuredEnvelope)(nil),           // 0: csprng.search.v1.StructuredEnvelope
-	(*TimeWindow)(nil),                   // 1: csprng.search.v1.TimeWindow
-	(*RetrieveRequest)(nil),              // 2: csprng.search.v1.RetrieveRequest
-	(*RetrieveResponse)(nil),             // 3: csprng.search.v1.RetrieveResponse
-	(*Candidate)(nil),                    // 4: csprng.search.v1.Candidate
-	(*FilterByAvailabilityRequest)(nil),  // 5: csprng.search.v1.FilterByAvailabilityRequest
-	(*FilterByAvailabilityResponse)(nil), // 6: csprng.search.v1.FilterByAvailabilityResponse
+	(AvailabilityState)(0),               // 0: csprng.search.v1.AvailabilityState
+	(*StructuredEnvelope)(nil),           // 1: csprng.search.v1.StructuredEnvelope
+	(*TimeWindow)(nil),                   // 2: csprng.search.v1.TimeWindow
+	(*RetrieveRequest)(nil),              // 3: csprng.search.v1.RetrieveRequest
+	(*RetrieveResponse)(nil),             // 4: csprng.search.v1.RetrieveResponse
+	(*Candidate)(nil),                    // 5: csprng.search.v1.Candidate
+	(*FilterByAvailabilityRequest)(nil),  // 6: csprng.search.v1.FilterByAvailabilityRequest
+	(*FilterByAvailabilityResponse)(nil), // 7: csprng.search.v1.FilterByAvailabilityResponse
+	(*StoreEmbeddingsRequest)(nil),       // 8: csprng.search.v1.StoreEmbeddingsRequest
+	(*EmbeddingItem)(nil),                // 9: csprng.search.v1.EmbeddingItem
+	(*StoreEmbeddingsResponse)(nil),      // 10: csprng.search.v1.StoreEmbeddingsResponse
+	(*SearchRequest)(nil),                // 11: csprng.search.v1.SearchRequest
+	(*SearchResponse)(nil),               // 12: csprng.search.v1.SearchResponse
+	(*TimeSlot)(nil),                     // 13: csprng.search.v1.TimeSlot
+	(*RankedCandidate)(nil),              // 14: csprng.search.v1.RankedCandidate
+	(*EmbedQueryRequest)(nil),            // 15: csprng.search.v1.EmbedQueryRequest
+	(*EmbedQueryResponse)(nil),           // 16: csprng.search.v1.EmbedQueryResponse
 }
 var file_csprng_search_v1_search_proto_depIdxs = []int32{
-	1, // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
-	0, // 1: csprng.search.v1.RetrieveRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
-	4, // 2: csprng.search.v1.RetrieveResponse.candidates:type_name -> csprng.search.v1.Candidate
-	4, // 3: csprng.search.v1.FilterByAvailabilityRequest.candidates:type_name -> csprng.search.v1.Candidate
-	1, // 4: csprng.search.v1.FilterByAvailabilityRequest.time_window:type_name -> csprng.search.v1.TimeWindow
-	4, // 5: csprng.search.v1.FilterByAvailabilityResponse.candidates:type_name -> csprng.search.v1.Candidate
-	2, // 6: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
-	5, // 7: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
-	3, // 8: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
-	6, // 9: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
-	8, // [8:10] is the sub-list for method output_type
-	6, // [6:8] is the sub-list for method input_type
-	6, // [6:6] is the sub-list for extension type_name
-	6, // [6:6] is the sub-list for extension extendee
-	0, // [0:6] is the sub-list for field type_name
+	2,  // 0: csprng.search.v1.StructuredEnvelope.time_window:type_name -> csprng.search.v1.TimeWindow
+	1,  // 1: csprng.search.v1.RetrieveRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
+	5,  // 2: csprng.search.v1.RetrieveResponse.candidates:type_name -> csprng.search.v1.Candidate
+	5,  // 3: csprng.search.v1.FilterByAvailabilityRequest.candidates:type_name -> csprng.search.v1.Candidate
+	2,  // 4: csprng.search.v1.FilterByAvailabilityRequest.time_window:type_name -> csprng.search.v1.TimeWindow
+	5,  // 5: csprng.search.v1.FilterByAvailabilityResponse.candidates:type_name -> csprng.search.v1.Candidate
+	9,  // 6: csprng.search.v1.StoreEmbeddingsRequest.items:type_name -> csprng.search.v1.EmbeddingItem
+	1,  // 7: csprng.search.v1.SearchRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
+	14, // 8: csprng.search.v1.SearchResponse.ranked:type_name -> csprng.search.v1.RankedCandidate
+	13, // 9: csprng.search.v1.RankedCandidate.slots:type_name -> csprng.search.v1.TimeSlot
+	0,  // 10: csprng.search.v1.RankedCandidate.availability_state:type_name -> csprng.search.v1.AvailabilityState
+	1,  // 11: csprng.search.v1.EmbedQueryRequest.envelope:type_name -> csprng.search.v1.StructuredEnvelope
+	3,  // 12: csprng.search.v1.SemanticRetrieval.Retrieve:input_type -> csprng.search.v1.RetrieveRequest
+	6,  // 13: csprng.search.v1.SemanticRetrieval.FilterByAvailability:input_type -> csprng.search.v1.FilterByAvailabilityRequest
+	8,  // 14: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:input_type -> csprng.search.v1.StoreEmbeddingsRequest
+	11, // 15: csprng.search.v1.SemanticRetrieval.Search:input_type -> csprng.search.v1.SearchRequest
+	15, // 16: csprng.search.v1.EmbeddingService.EmbedQuery:input_type -> csprng.search.v1.EmbedQueryRequest
+	4,  // 17: csprng.search.v1.SemanticRetrieval.Retrieve:output_type -> csprng.search.v1.RetrieveResponse
+	7,  // 18: csprng.search.v1.SemanticRetrieval.FilterByAvailability:output_type -> csprng.search.v1.FilterByAvailabilityResponse
+	10, // 19: csprng.search.v1.SemanticRetrieval.StoreEmbeddings:output_type -> csprng.search.v1.StoreEmbeddingsResponse
+	12, // 20: csprng.search.v1.SemanticRetrieval.Search:output_type -> csprng.search.v1.SearchResponse
+	16, // 21: csprng.search.v1.EmbeddingService.EmbedQuery:output_type -> csprng.search.v1.EmbedQueryResponse
+	17, // [17:22] is the sub-list for method output_type
+	12, // [12:17] is the sub-list for method input_type
+	12, // [12:12] is the sub-list for extension type_name
+	12, // [12:12] is the sub-list for extension extendee
+	0,  // [0:12] is the sub-list for field type_name
 }
 
 func init() { file_csprng_search_v1_search_proto_init() }
@@ -631,13 +1448,14 @@ func file_csprng_search_v1_search_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_search_v1_search_proto_rawDesc), len(file_csprng_search_v1_search_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   7,
+			NumEnums:      1,
+			NumMessages:   16,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_csprng_search_v1_search_proto_goTypes,
 		DependencyIndexes: file_csprng_search_v1_search_proto_depIdxs,
+		EnumInfos:         file_csprng_search_v1_search_proto_enumTypes,
 		MessageInfos:      file_csprng_search_v1_search_proto_msgTypes,
 	}.Build()
 	File_csprng_search_v1_search_proto = out.File

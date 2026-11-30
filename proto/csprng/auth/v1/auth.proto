@@ -80,6 +80,21 @@ service AuthService {
   // row-existence oracle).
   rpc StoreWrappedKeys(StoreWrappedKeysRequest) returns (StoreWrappedKeysResponse);
 
+  // Provider long-term keypair store (TKT-051o): the provider client's
+  // X25519 keypair wraps, authenticated by the Core JWT in
+  // `authorization: *** metadata; the tenant is read from the JWT claims
+  // only, never from the request. The request carries NO provider id —
+  // the handler resolves the row solely from `claims.Subject`, so a
+  // caller cannot name another provider's row. The four blobs are
+  // opaque bytes exactly as sealed by the client ceremony; the server
+  // never interprets them (ADR-001 non-unwrap rule, ADR-026 §3). The
+  // response carries stored lengths only (no key bytes echoed). Until
+  // the provider-row ownership linkage lands (TKT-125p), the handler is
+  // a refusal shell: it validates shape and roles, then refuses with
+  // Unimplemented and writes nothing — the executing write is
+  // TKT-051r's.
+  rpc StoreProviderWrappedKeys(StoreProviderWrappedKeysRequest) returns (StoreProviderWrappedKeysResponse);
+
   // Caller-identity read (TKT-125n): the caller's own tenant users-row
   // id under the tenant-bound registration bootstrap credential. The
   // request carries no tenancy and no identity fields — identity is
@@ -91,6 +106,35 @@ service AuthService {
   // transport shape is INVALID_ARGUMENT; an unreachable tenant or DB
   // is UNAVAILABLE (never a denial).
   rpc ReadCallerIdentity(ReadCallerIdentityRequest) returns (ReadCallerIdentityResponse);
+
+  // Provider pubkey read (TKT-125v): return the provider's long-term
+  // X25519 public key (`providers.pubkey`) for a provider id inside the
+  // caller's tenant schema. Authenticated by the Core JWT in
+  // `authorization` metadata; the tenant comes from the JWT claims alone,
+  // so a caller addresses exactly its own tenant. A malformed provider id
+  // is INVALID_ARGUMENT (transport shape, not a verdict); a missing row
+  // or an unprovisioned pubkey (`'[]'` default or not exactly 32 bytes)
+  // collapses onto the generic miss (NotFound, no oracle). No wrapped or
+  // private key material crosses this wire.
+  rpc FetchProviderPubkey(FetchProviderPubkeyRequest) returns (FetchProviderPubkeyResponse);
+
+  // IssueSessionTicket — Core mints a wave-1 join ticket (TKT-207t).
+  // The mint + the standing check (principal's tenant + roles against
+  // the request tenant) in one surface (ADR-022b D1, Deferred row 1).
+  rpc IssueSessionTicket(IssueSessionTicketRequest) returns (IssueSessionTicketResponse);
+
+  // MintServiceIdentity — Core mints a service-identity JWT for a
+  // mesh caller (TKT-293j §1): the gateway's SubmitEvidence identity.
+  // Mesh-internal only (same trust boundary as MintBootstrapCredential
+  // — the RPC is callable by mesh peers, never a public Core HTTP
+  // route). The request carries the CONFIGURED mint parameters
+  // (issuer = the service-identity allowlist value, subject, tenant,
+  // roles); the mint consults no repository and derives no tenancy —
+  // the values come from the caller's deployment configuration, so no
+  // existence oracle exists. Missing/empty issuer, subject, tenant, or
+  // roles is INVALID_ARGUMENT (transport shape, not a verdict);
+  // signing-key misconfiguration is UNAVAILABLE (never a verdict).
+  rpc MintServiceIdentity(MintServiceIdentityRequest) returns (MintServiceIdentityResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -159,6 +203,12 @@ message ExchangeAssertionResponse {
   string tenant_id = 5;
   // Server-derived roles, sorted.
   repeated string roles = 6;
+  // TKT-416f / ADR-017b D1: the DISTINCT refresh credential minted by
+  // Core at session establishment, carried additively so every caller
+  // that does not issue one keeps the exact fields 1-6 response.
+  // Empty when no credential was minted. Gateway maps this to the
+  // `refresh_token` edge field; it never mints, validates or revokes.
+  bytes refresh_token = 7;
 }
 
 // ---------------------------------------------------------------------------
@@ -224,23 +274,11 @@ message FetchWrappedKeysRequest {
   // collapse onto the generic miss with empty positions (no
   // row-existence oracle).
   string user_id = 1;
-  // Provider-row id (`providers.id`, UUID string) inside the JWT
-  // tenant. OPTIONAL and provider-leg-only (TKT-125o): the caller's leg
-  // is selected by its forwarded `roles[]` grant, never by this field.
-  // On the provider leg an explicit well-formed id resolves that row
-  // exactly as before; an ABSENT id resolves only when the tenant holds
-  // exactly one `providers` row, otherwise the generic miss (never the
-  // first row, never an error). A malformed non-empty id is
-  // INVALID_ARGUMENT before any I/O, on either leg; the field is inert
-  // on the consumer leg. Same miss contract as user_id.
-  //
-  // Declared `optional`: the field is presence-tracked, so generated types
-  // distinguish absent from empty-string at the contract level (Go: *string
-  // with the unchanged getter; ts-proto: `providerId?: string`). The
-  // wire is unchanged — an unset field is simply not serialized — and
-  // Core still reads a trimmed empty string as "not named" (not
-  // malformed), per ruling (ii).
-  optional string provider_id = 2;
+  // TKT-125p: field 2 (`provider_id`) removed — the provider leg
+  // resolves the caller's own provider row from `claims.Subject` ->
+  // `providers.user_id`, never a request-carried id (name-any-row
+  // hole closed). Reserved so the number cannot be recycled.
+  reserved 2;
 }
 
 message FetchWrappedKeysResponse {
@@ -326,12 +364,65 @@ message StoreWrappedKeysRequest {
   // the clobber the denial exists to prevent.
   bytes wrapped_kek_identity = 7;
   bytes wrapped_kek_identity_nonce = 8;
+  // Own-data bundle, positions 9-11 (TKT-125u): the identity row's
+  // wrapped own-data key with its first-class nonce and the own-data KEK
+  // salt, opaque bytes exactly as sealed by the client ceremony. The
+  // numerals mirror `FetchWrappedKeysResponse`'s 9-11 for one vocabulary
+  // across both legs; the two messages are independent field-number
+  // spaces (positions 7-8 here vs 12-13 on the fetch response already
+  // prove it), so 9-11 are simply free here with nothing to displace.
+  //
+  // OPTIONAL on this leg, and written under ONE presence predicate
+  // rather than a per-column COALESCE (the 7-8 shape, rejected here):
+  // the three are cryptographically inseparable — the KEK is HKDF over
+  // the CRK with that salt, so the wrap alone is unopenable — so a
+  // per-column COALESCE can mint a TORN row (new wrap beside a stale
+  // salt, or a new salt beside a stale wrap). A torn row is non-NULL,
+  // hence served OUTSIDE the completeness gate, and reads on the fetch
+  // leg as a sealed wrap that can never be opened — a liveness lie, not
+  // a confidentiality one (the mixed blob fails closed on open). An
+  // ABSENT position therefore means "do not write this column", and a
+  // PARTIAL bundle (one or two of the three present) is a shape failure
+  // on the writer, never a partial write.
+  optional bytes wrapped_own_data_key = 9;
+  optional bytes wrapped_own_data_key_nonce = 10;
+  optional bytes own_data_kek_salt = 11;
 }
 
 message StoreWrappedKeysResponse {
   // Idempotent ack: re-storing the same positions still returns true, so
   // client retries are safe.
   bool stored = 1;
+}
+
+// ---------------------------------------------------------------------------
+// StoreProviderWrappedKeys — TKT-051o: provider long-term keypair store.
+// ---------------------------------------------------------------------------
+//
+// The request carries no provider id: the row is resolved solely from the
+// validated claim (`claims.Subject`) by the handler. All four blobs are
+// required and non-empty; a missing/empty position is INVALID_ARGUMENT.
+// The response carries stored lengths only — no key bytes are echoed.
+
+message StoreProviderWrappedKeysRequest {
+  // Provider long-term X25519 public key, exactly 32 bytes, as generated
+  // by the client ceremony.
+  bytes pubkey = 1;
+  // The private half wrapped under the provider KEK (TKT-125d
+  // construction), exactly 48 bytes (32 B plaintext + 16 B AES-GCM tag).
+  bytes wrapped_privkey = 2;
+  // The wrap's first-class nonce, exactly 12 bytes.
+  bytes wrapped_privkey_nonce = 3;
+  // The KEK salt drawn fresh for this wrap, exactly 32 bytes.
+  bytes kek_salt = 4;
+}
+
+message StoreProviderWrappedKeysResponse {
+  // Stored lengths only — no key bytes cross back.
+  int64 pubkey_len = 1;
+  int64 wrapped_privkey_len = 2;
+  int64 wrapped_privkey_nonce_len = 3;
+  int64 kek_salt_len = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -354,4 +445,87 @@ message ReadCallerIdentityResponse {
   // The caller's tenant users-row id (`users.id`, UUID string) inside
   // the credential-bound tenant — the value the store leg consumes.
   string user_id = 1;
+}
+
+// ---------------------------------------------------------------------------
+// FetchProviderPubkey — TKT-125v: provider long-term X25519 public key.
+// ---------------------------------------------------------------------------
+
+message FetchProviderPubkeyRequest {
+  // Provider-row id (`providers.id`, UUID string) inside the JWT tenant.
+  // Malformed ids are INVALID_ARGUMENT (transport shape, not a verdict);
+  // unknown ids collapse onto the generic miss (no row-existence oracle).
+  string provider_id = 1;
+}
+
+message FetchProviderPubkeyResponse {
+  // The 32-byte provider long-term X25519 public key exactly as stored
+  // (`providers.pubkey`). Empty only on the miss path, which returns the
+  // generic NotFound instead — a defined empty value is never served.
+  bytes pubkey = 1;
+}
+
+// ---------------------------------------------------------------------------
+// IssueSessionTicket — TKT-207t: Core mints a wave-1 join ticket. The mint
+// + the standing check (principal's tenant + roles against the request
+// tenant) in one surface (ADR-022b D1, Deferred row 1). Error/denial
+// semantics: every standing-check refusal (mismatch, absent tenant,
+// empty/unknown roles, invalid/expired bearer) carries the surface's
+// single generic denial (UNAUTHENTICATED, "invalid or expired token" —
+// no enumeration by cause); a missing signing secret fails closed.
+// ---------------------------------------------------------------------------
+
+message IssueSessionTicketRequest {
+  // Tenant placeholder: the gateway-resolved tenant, sourced from
+  // the call's `x-tenant-id` metadata; never a client-supplied
+  // tenant in the body.
+  string tenant_id = 1;
+  // Room the peer joins (becomes the ticket's `aud`).
+  string room_id = 2;
+  // Fresh per-mint opaque peer handle (becomes the ticket's `sub`).
+  string peer_id = 3;
+}
+message IssueSessionTicketResponse {
+  // HS256 join ticket (kid `join-ticket-phase1-hs256`).
+  string ticket = 1;
+  // Ticket expiry, unix seconds.
+  int64 expires_at = 2;
+}
+
+// ---------------------------------------------------------------------------
+// MintServiceIdentity — TKT-293j §1: Core mints a service-identity JWT
+// for a mesh caller (the gateway's SubmitEvidence identity). A thin
+// wrapper over authz.MintServiceIdentity: the issuer is forced to the
+// request's configured identity name (never a literal, never the Core
+// user-JWT issuer), and signing/TTL/Transit discipline is inherited.
+// Mesh-internal only; no repository is consulted, so no existence
+// oracle exists. The minted JWT carries tenancy (293g ruling (a)).
+// ---------------------------------------------------------------------------
+
+message MintServiceIdentityRequest {
+  // The configured service-identity name (the issuer Core's
+  // CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS allowlist expects).
+  // Required; empty fails closed as INVALID_ARGUMENT.
+  string issuer = 1;
+  // The service subject (opaque deployment-configured identity).
+  string subject = 2;
+  // The tenancy the minted JWT carries (tenant id, UUID string).
+  string tenant_id = 3;
+  // The roles the minted JWT carries (e.g. the provider-side role).
+  repeated string roles = 4;
+}
+
+message MintServiceIdentityResponse {
+  // The minted service-identity JWT (Core JWT profile v1 with the
+  // service issuer).
+  bytes token = 1;
+  string token_type = 2;
+  // Lifetime the minter applied, seconds (the minting authority —
+  // the gateway uses it for its cache-expiry margin).
+  int64 expires_in = 3;
+  // Echo of the minted claims (no re-parse on either side).
+  string subject = 4;
+  string tenant_id = 5;
+  repeated string roles = 6;
+  string issuer = 7;
 }

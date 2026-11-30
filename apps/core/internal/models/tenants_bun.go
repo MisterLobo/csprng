@@ -1,33 +1,17 @@
 package models
 
-import (
-	"time"
-	"github.com/google/uuid"
-	"github.com/uptrace/bun"
-)
+import "github.com/uptrace/bun"
 
-// TenantBun — Bun-aware model for public.tenants (includes profile columns from 000006
-// and the wizard admin email from 000036).
+// TenantBun is the historical name for the Bun-aware public.tenants model.
+//
+// Canonical ruling (user, 2026-11-22; TKT-316f): Tenant in public.go is the
+// single source of truth. Both declarations mapped the same table with the
+// same 24 fields, and PublicModels() registers (*Tenant)(nil), so the duplicate
+// struct was a second tag set that could drift from the canonical one (it did:
+// the fee tags diverged). The alias keeps every historical call site and the
+// file home referenced by landed migration comments, while making an off-set
+// tag unrepresentable — there is now exactly one declaration to get right.
 type TenantBun struct {
-	bun.BaseModel `bun:"table:tenants"`
-
-	ID         uuid.UUID `bun:"id,pk,type:uuid,default:gen_random_uuid()"`
-	Subdomain  string    `bun:"subdomain,unique,notnull"`
-	Slug       string    `bun:"slug,unique,notnull"`
-	Name       string    `bun:"name,notnull"`
-	SchemaName string    `bun:"schema_name,notnull"`
-	Status     string    `bun:"status,notnull,default:'wizard_in_progress'"`
-	Plan       string    `bun:"plan,notnull,default:'starter'"`
-	Industry   string    `bun:"industry,nullzero"`
-	Timezone   string    `bun:"timezone,nullzero"`
-	Currency   string    `bun:"currency,nullzero"`
-	Website    string    `bun:"website,nullzero"`
-	// AdminEmail is the wizard founder's contact address (000036,
-	// TKT-125n): the seed derivation input, persisted at CreateTenant
-	// and read by Complete/RetryTenant onto the TenantRef seam. NULL =
-	// pre-column rows. Never PII-indexed: no tenant table carries it.
-	AdminEmail string     `bun:"admin_email,nullzero,type:text"`
-	CreatedAt  time.Time  `bun:"created_at,notnull,default:now()"`
-	UpdatedAt  time.Time  `bun:"updated_at,notnull,default:now()"`
-	DeletedAt  *time.Time `bun:"deleted_at,soft_delete,nullzero"`
+	bun.BaseModel `bun:"table:public.tenants"`
+	Tenant
 }

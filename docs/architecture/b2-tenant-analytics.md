@@ -300,7 +300,7 @@ the shape already exists in `bookingconfig`: org scope grants domain access, the
 narrow (`AuthorizeReasonRead`).
 
 **`provider` gets their own axis, not the tenant rollup.** Bounded-reader precedent again — a provider
-already reads their own availability (`GET /api/v1/availability`) and their own schedule. Tenant-wide
+already reads their own availability (via the gRPC `csprng.availability.v1` contract) and their own schedule. Tenant-wide
 demand data is the tenant's commercial information, not theirs.
 
 **`platform:admin` is denied, with no break-glass.** Same ruling as

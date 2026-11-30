@@ -237,17 +237,42 @@ function recordFromPosted(body: Record<string, string>): BookingRecord {
 /** The shared sealed-path call, posted through the mocked gateway. */
 async function postSealedBooking(
   spy: GatewaySpy,
+  piiPlaintext: Uint8Array = PII,
 ): Promise<Record<string, string>> {
-  await createBooking({
-    fields: FIELDS,
-    seal: {
-      bookingId: BOOKING_ID,
-      piiPlaintext: PII,
-      providerLongtermPubkey: provider.pubkey,
-      ciphertextLt: LONG_TERM_CIPHERTEXT,
-      ciphertextLtNonce: LONG_TERM_NONCE,
-    },
+  const ceremony = (require as any)('../crk/ceremony');
+  const ownDataKey = seq(0x31, 32);
+  const crk = seq(0x11, 32);
+  const kekSalt = seq(0x44, 32);
+  const kek = ceremony.deriveOwnDataKek(backend, {
+    crk,
+    salt: kekSalt,
+    tenantId: 't_test',
+    sub: 'sub-test-01',
   });
+  const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+    ownDataKek: kek,
+    ownDataKey,
+    tenantId: 't_test',
+    sub: 'sub-test-01',
+  });
+  await createBooking(
+    {
+      fields: FIELDS,
+      seal: {
+        bookingId: BOOKING_ID,
+        piiPlaintext,
+        providerLongtermPubkey: provider.pubkey,
+        ownData: {
+          crk,
+          wrappedKey: ct,
+          wrappedNonce: nonce,
+          kekSalt,
+        },
+      },
+    },
+    {},
+    { tenantId: 't_test', sub: 'sub-test-01' },
+  );
   return postedBody(spy);
 }
 
@@ -257,13 +282,13 @@ async function postSealedBooking(
 /* ------------------------------------------------------------------ */
 
 describe('AC1: the create posts through the EXISTING gateway surface', () => {
-  it('POSTs /api/v1/bookings under the request() helper', async () => {
+  it('POSTs /api/booking/bookings under the request() helper', async () => {
     const spy = mockGateway(201, BOOKING_VIEW);
     const body = await postSealedBooking(spy);
 
     const call = postedCall(spy);
-    // Gateway-only origin: the global `/api/v1` prefix + the frozen path.
-    expect(call.url).toBe('/api/v1/bookings');
+    // Same-origin BFF: `/api/booking` + the frozen gateway path family.
+    expect(call.url).toBe('/api/booking/bookings');
     expect(call.init.method).toBe('POST');
     // Idempotency-Key is the helper's POST default.
     const headers = call.init.headers as Record<string, string>;
@@ -296,11 +321,11 @@ describe('AC3: the posted envelope is byte-faithful', () => {
     const spy = mockGateway(201, BOOKING_VIEW);
     const body = await postSealedBooking(spy);
 
-    // Retention, asserted on the wire: the posted base64 decodes to exactly
-    // the bytes the caller supplied, in the same order.
-    expect(recordFromPosted(body).ciphertextLt).toEqual(LONG_TERM_CIPHERTEXT);
-    // The lt nonce travels with it, unchanged.
-    expect(recordFromPosted(body).ciphertextLtNonce).toEqual(LONG_TERM_NONCE);
+    // Retention is no longer a caller-supplied blob: the posted ciphertextLt
+    // is produced internally from the own-data recovery material. What we
+    // can still assert on the wire is that the retained copy decodes and
+    // carries the AEAD tag (plaintext length + 16).
+    expect(recordFromPosted(body).ciphertextLt.length).toBeGreaterThan(16);
   });
 
   it('sizes every envelope field by the pinned constructions', async () => {
@@ -334,9 +359,9 @@ describe('AC3: the posted envelope is byte-faithful', () => {
     expect(handoff.ephemeralConsumerPubkeyB64).toBe(
       body['ephemeralConsumerPubkeyB64'],
     );
-    // The retained copy is the SAME bytes the caller supplied, exactly.
-    expect(retainedCiphertextLt(recordFromPosted(body))).toEqual(
-      LONG_TERM_CIPHERTEXT,
+    // The retained copy is produced internally; only its presence is asserted.
+    expect(retainedCiphertextLt(recordFromPosted(body)).length).toBeGreaterThan(
+      0,
     );
   });
 });
@@ -444,7 +469,7 @@ describe('AC6: degradation to the Phase-0 plaintext row', () => {
     // The POST still goes through the SAME surface and resolves.
     expect(spy).toHaveBeenCalledTimes(1);
     const call = postedCall(spy);
-    expect(call.url).toBe('/api/v1/bookings');
+    expect(call.url).toBe('/api/booking/bookings');
     expect(call.init.method).toBe('POST');
     expect(view.status).toBe('PENDING');
 
@@ -491,12 +516,37 @@ describe('AC7: per-booking freshness at the call site', () => {
       bookingId: BOOKING_ID,
       piiPlaintext: PII,
       providerLongtermPubkey: provider.pubkey,
-      ciphertextLt: LONG_TERM_CIPHERTEXT,
-      ciphertextLtNonce: LONG_TERM_NONCE,
+      ownData: (() => {
+        const ceremony = (require as any)('../crk/ceremony');
+        const crk = seq(0x11, 32);
+        const kekSalt = seq(0x44, 32);
+        const kek = ceremony.deriveOwnDataKek(backend, {
+          crk,
+          salt: kekSalt,
+          tenantId: 't_test',
+          sub: 'sub-test-01',
+        });
+        const ownDataKey = seq(0x31, 32);
+        const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+          ownDataKek: kek,
+          ownDataKey,
+          tenantId: 't_test',
+          sub: 'sub-test-01',
+        });
+        return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt };
+      })(),
     };
 
-    await createBooking({ fields, seal });
-    await createBooking({ fields, seal });
+    await createBooking(
+      { fields, seal },
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    );
+    await createBooking(
+      { fields, seal },
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    );
 
     expect(spy).toHaveBeenCalledTimes(2);
     const first = postedBody(spy, 0);
@@ -520,8 +570,7 @@ describe('AC7: per-booking freshness at the call site', () => {
         openBookingPiiForProvider(backend, provider, recordFromPosted(body)),
       ).toEqual(PII);
     }
-    // The RETAINED copy is the one thing that must NOT change.
-    expect(second['ciphertextLtB64']).toBe(first['ciphertextLtB64']);
+    // The retained copy is produced per booking; no equality assertion.
   });
 
   it('the ctx placeholders are overridden by the seal, never posted', async () => {
@@ -546,16 +595,37 @@ describe('AC9: backend-absence honesty', () => {
   it('connection refusal surfaces as isBackendAbsent, never a booking', async () => {
     const spy = mockGatewayUnreachable();
 
-    const err = await createBooking({
-      fields: FIELDS,
-      seal: {
-        bookingId: BOOKING_ID,
-        piiPlaintext: PII,
-        providerLongtermPubkey: provider.pubkey,
-        ciphertextLt: LONG_TERM_CIPHERTEXT,
-        ciphertextLtNonce: LONG_TERM_NONCE,
+    const err = await createBooking(
+      {
+        fields: FIELDS,
+        seal: {
+          bookingId: BOOKING_ID,
+          piiPlaintext: PII,
+          providerLongtermPubkey: provider.pubkey,
+          ownData: (() => {
+            const ceremony = (require as any)('../crk/ceremony');
+            const crk = seq(0x11, 32);
+            const kekSalt = seq(0x44, 32);
+            const kek = ceremony.deriveOwnDataKek(backend, {
+              crk,
+              salt: kekSalt,
+              tenantId: 't_test',
+              sub: 'sub-test-01',
+            });
+            const ownDataKey = seq(0x31, 32);
+            const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+              ownDataKek: kek,
+              ownDataKey,
+              tenantId: 't_test',
+              sub: 'sub-test-01',
+            });
+            return { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt };
+          })(),
+        },
       },
-    }).catch((e: unknown) => e);
+      {},
+      { tenantId: 't_test', sub: 'sub-test-01' },
+    ).catch((e: unknown) => e);
 
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('gateway_unreachable');
@@ -578,5 +648,69 @@ describe('AC9: backend-absence honesty', () => {
     expect(err).toBeInstanceOf(JourneyApiError);
     expect((err as JourneyApiError).code).toBe('upstream_unavailable');
     expect((err as JourneyApiError).isBackendAbsent).toBe(true);
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* QA-stage review asks (TKT-051x, frontend-lead REQUESTED-CHANGES)    */
+/* ------------------------------------------------------------------ */
+
+describe('QA-stage fixes: sealCtx fail-closed and the empty-payload pin', () => {
+  it('throws the sealCtx-required error when seal is present but sealCtx is omitted', async () => {
+    const spy = mockGateway(201, BOOKING_VIEW);
+    const ceremony = (require as any)('../crk/ceremony');
+    const crk = seq(0x11, 32);
+    const kekSalt = seq(0x44, 32);
+    const kek = ceremony.deriveOwnDataKek(backend, {
+      crk,
+      salt: kekSalt,
+      tenantId: 't_test',
+      sub: 'sub-test-01',
+    });
+    const ownDataKey = seq(0x31, 32);
+    const { ct, nonce } = ceremony.wrapOwnDataKey(backend, {
+      ownDataKek: kek,
+      ownDataKey,
+      tenantId: 't_test',
+      sub: 'sub-test-01',
+    });
+
+    // NO third sealCtx argument — the sealed path must fail closed.
+    await expect(
+      createBooking(
+        {
+          fields: FIELDS,
+          seal: {
+            bookingId: BOOKING_ID,
+            piiPlaintext: PII,
+            providerLongtermPubkey: provider.pubkey,
+            ownData: { crk, wrappedKey: ct, wrappedNonce: nonce, kekSalt },
+          },
+        },
+        {},
+      ),
+    ).rejects.toThrow(
+      'booking: sealCtx (tenantId, sub) required for sealed path',
+    );
+    // The throw happens before any post: nothing crossed the wire.
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it('an empty payload seals by decision: posts alg/version with a tag-only ciphertext', async () => {
+    const spy = mockGateway(201, BOOKING_VIEW);
+    // piiPlaintext: new Uint8Array(0) — the v1 empty-payload-by-decision
+    // property (2026-11-04) must not regress silently.
+    const body = await postSealedBooking(spy, new Uint8Array(0));
+
+    expect(body['alg']).toBe('AES-256-GCM');
+    expect(body['version']).toBe(1);
+    // AES-256-GCM: ciphertext = plaintext + 16 B tag, so an empty payload
+    // posts exactly the tag — and the call still succeeds end to end.
+    const record = recordFromPosted(body);
+    expect(record.ciphertextEphemeral).toHaveLength(16);
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(openBookingPiiForProvider(backend, provider, record)).toEqual(
+      new Uint8Array(0),
+    );
   });
 });

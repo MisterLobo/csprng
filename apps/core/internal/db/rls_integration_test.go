@@ -67,6 +67,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csprng/core/internal/testvenue"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
@@ -253,7 +254,13 @@ func rlsChainDSN(t *testing.T, venueDSN string) string {
 // applyRLSSchemaMigrations.
 func openRLSTestDB(t *testing.T, ctx context.Context) *bun.DB {
 	t.Helper()
-	dsn := rlsVenueDSN(t)
+	// TKT-267: run the suite on its fixed per-package database, derived from
+	// the armed base DSN, dropped and recreated from template1 at start so
+	// reruns are deterministic and a poisoned run blocks only this package.
+	// MustDropAndRecreate fails loudly when the venue is unreachable — there
+	// is no silent fallback to a shared database.
+	base := rlsVenueDSN(t)
+	dsn := testvenue.MustDropAndRecreate(t, base, "db")
 	sqldb, err := sql.Open("pgx", dsn)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
@@ -1105,7 +1112,10 @@ func censusDedicatedChainVenue(ctx context.Context, db *bun.DB) error {
 }
 
 // censusCatalogSQL enumerates every ordinary table in the target database
-// outside PostgreSQL's own schemas. It is deliberately catalog-driven
+// outside PostgreSQL's own schemas and extension-owned schemas (ag_catalog:
+// AGE's catalog tables are extension objects, not user rows — enumerating
+// them trips permission checks for the NOSUPERUSER census role and mistakes
+// extension internals for tenant data). It is deliberately catalog-driven
 // rather than a hand-written table list: a list would have to be
 // re-derived every time a migration is added, and a list that fell behind
 // would be a guard that silently stopped protecting anything.
@@ -1113,7 +1123,7 @@ const censusCatalogSQL = `SELECT n.nspname, c.relname
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN ('r', 'p')
-  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+  AND n.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast', 'ag_catalog')
   AND n.nspname NOT LIKE 'pg_toast%'
   AND n.nspname NOT LIKE 'pg_temp_%'
 ORDER BY n.nspname, c.relname`

@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { status } from '@grpc/grpc-js';
+import type { Metadata } from '@grpc/grpc-js';
 import { AddressInfo } from 'net';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -18,17 +19,24 @@ import {
   CORE_AUTH_BACKEND,
   CoreAuthGrpcBackend,
   SIGNAL_AUTH_BACKEND,
+  SignalOpaqueGrpcBackend,
   type BackendCallContext,
   type CoreAuthBackend,
   type CoreToken,
   type SignalAuthBackend,
+  type ProviderWrappedKeysBlobs,
   type StoreWrappedKeysBlobs,
   type WrappedKeysBlobs,
 } from './backends';
 import type { ClientGrpc } from '@nestjs/microservices';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
-import { parseIdentityBody } from './dto';
+import {
+  decodeBase64Field,
+  MAX_INVITE_TOKEN_CHARS,
+  parseIdentityBody,
+} from './dto';
 import { AuthModule } from './auth.module';
+import { AuthMiddleware } from './auth.middleware';
 
 /**
  * Auth thin-proxy gateway slice tests (TKT-070 Phase 3).
@@ -131,6 +139,8 @@ interface StubCalls {
   startRegistration: Array<{ sub: string; registrationRequest: Buffer }>;
   finishRegistration: Array<{ sub: string; registrationUpload: Buffer }>;
   exchange: Array<{ assertion: Buffer }>;
+  /** TKT-416f: opt-in Core field-7 carrier; absent keeps pre-416f tests unchanged. */
+  refreshToken?: Buffer;
   fetchKeys: Array<{
     userId: string;
     request: Record<string, unknown>;
@@ -143,6 +153,15 @@ interface StubCalls {
   }>;
   mintBootstrap: Array<{ userId: string }>;
   identity: Array<{ bearer: string | undefined }>;
+  providerKeys: Array<{
+    blobs: ProviderWrappedKeysBlobs;
+    bearer: string | undefined;
+  }>;
+  mintTicket: Array<{
+    roomId: string;
+    peerId: string;
+    bearer: string | undefined;
+  }>;
 }
 
 function makeStubs(
@@ -192,6 +211,11 @@ function makeStubs(
           ...STUB_TOKEN,
           token: Buffer.from(STUB_TOKEN.token),
           roles: [...STUB_TOKEN.roles],
+          // TKT-416f: opt-in additive field 7, absent by default so
+          // every pre-416f flow keeps its exact response shape.
+          ...(calls.refreshToken
+            ? { refreshToken: Buffer.from(calls.refreshToken) }
+            : {}),
         };
       },
       fetchWrappedKeys: async (input, ctx) => {
@@ -247,6 +271,32 @@ function makeStubs(
         }
         return { stored: true };
       },
+      storeProviderWrappedKeys: async (input, ctx) => {
+        calls.providerKeys.push({
+          blobs: {
+            pubkey: Buffer.from(input.blobs.pubkey),
+            wrappedPrivkey: Buffer.from(input.blobs.wrappedPrivkey),
+            wrappedPrivkeyNonce: Buffer.from(input.blobs.wrappedPrivkeyNonce),
+            kekSalt: Buffer.from(input.blobs.kekSalt),
+          },
+          bearer: ctx.bearerToken,
+        });
+        maybeFail('storeProviderWrappedKeys');
+        // Same mock-Core validation posture as the other legs: no
+        // bearer means Core would deny UNAUTHENTICATED (generic 401).
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'StoreProviderWrappedKeys: missing credentials',
+          );
+        }
+        return {
+          pubkeyLen: input.blobs.pubkey.length,
+          wrappedPrivkeyLen: input.blobs.wrappedPrivkey.length,
+          wrappedPrivkeyNonceLen: input.blobs.wrappedPrivkeyNonce.length,
+          kekSaltLen: input.blobs.kekSalt.length,
+        };
+      },
       mintBootstrapCredential: async (input) => {
         calls.mintBootstrap.push({ userId: input.userId });
         maybeFail('mintBootstrapCredential');
@@ -269,6 +319,27 @@ function makeStubs(
           );
         }
         return { userId: IDENTITY_USER_ID };
+      },
+      issueSessionTicket: async (input, ctx) => {
+        calls.mintTicket.push({
+          roomId: input.roomId,
+          peerId: input.peerId,
+          bearer: ctx.bearerToken,
+        });
+        maybeFail('issueSessionTicket');
+        // Same mock-Core validation posture: no bearer means Core would
+        // deny UNAUTHENTICATED (generic 401 upstream). The ticket is a
+        // sentinel opaque value, never derived from the bearer.
+        if (!ctx.bearerToken) {
+          throw new BackendError(
+            status.UNAUTHENTICATED,
+            'IssueSessionTicket: missing credentials',
+          );
+        }
+        return {
+          ticket: 'sentinel-join-ticket-tkt207x',
+          expiresAt: 1700000000,
+        };
       },
     },
   };
@@ -368,6 +439,8 @@ describe('Auth thin-proxy gateway slice', () => {
       storeKeys: [],
       mintBootstrap: [],
       identity: [],
+      providerKeys: [],
+      mintTicket: [],
     };
     const stubs = makeStubs(calls);
     const started = await startApp(stubs);
@@ -529,7 +602,9 @@ describe('Auth thin-proxy gateway slice', () => {
         },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(body['token_type']).toBe('Bearer');
       expect(body['expires_in']).toBe(3600);
       expect(body['subject']).toBe('user-123');
@@ -545,6 +620,56 @@ describe('Auth thin-proxy gateway slice', () => {
       expect(exchange?.assertion.equals(ASSERTION)).toBe(true);
     });
 
+    it('gateway_emits_distinct_refresh_token', async () => {
+      // TKT-416f / AC4: the additive carrier is emitted, distinct from
+      // the access token, and strict-base64url decodable by the very
+      // seam parseRefreshBody uses. High-bit bytes force `-`/`_` in
+      // base64url so a standard-base64 or plain-UTF-8 flip is visible.
+      const refresh = Buffer.from([0xfb, 0xff, 0xbf, 0xfe, 0xfd, 0xfc, 0xfa]);
+      calls.refreshToken = refresh;
+      try {
+        const { status: code, body } = await postJson(
+          `${stubUrl}/api/v1/auth/login`,
+          {
+            attempt_id: ATTEMPT_ID.toString('base64'),
+            credential_finalization: B64('final-bytes'),
+          },
+        );
+        expect(code).toBe(200);
+        // The access token's framing is unchanged by the new field.
+        expect(body['token']).toBe(CORE_JWT.toString('utf8'));
+        const wire = body['refresh_token'];
+        expect(typeof wire).toBe('string');
+        expect(wire).toMatch(/^[A-Za-z0-9_-]+$/);
+        expect(decodeBase64Field(wire)).not.toBeNull();
+        expect(decodeBase64Field(wire)?.equals(refresh)).toBe(true);
+        expect(Buffer.from(wire as string, 'base64url').equals(refresh)).toBe(
+          true,
+        );
+        // Distinct on the wire AND in bytes: no copy of the access JWT.
+        expect(wire).not.toBe(body['token']);
+        expect(refresh.equals(CORE_JWT)).toBe(false);
+      } finally {
+        delete calls.refreshToken;
+      }
+    });
+
+    it('gateway_omits_refresh_token_when_core_carries_none', async () => {
+      // TKT-416f / R4: when Core sends no credential the KEY is absent
+      // — never an empty string that the BFF could plant as a credential.
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/login`,
+        {
+          attempt_id: ATTEMPT_ID.toString('base64'),
+          credential_finalization: B64('final-bytes'),
+        },
+      );
+      expect(code).toBe(200);
+      expect(Object.prototype.hasOwnProperty.call(body, 'refresh_token')).toBe(
+        false,
+      );
+    });
+
     it('validate forwards the assertion and returns the Core JWT unchanged', async () => {
       const before = calls.exchange.length;
       const { status: code, body } = await postJson(
@@ -552,7 +677,9 @@ describe('Auth thin-proxy gateway slice', () => {
         { assertion: ASSERTION.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(ASSERTION),
@@ -610,7 +737,9 @@ describe('Auth thin-proxy gateway slice', () => {
         { token: presented.toString('base64') },
       );
       expect(code).toBe(200);
-      expect(body['token']).toBe(CORE_JWT.toString('base64url'));
+      // TKT-416f F4: `token` is pinned plain UTF-8, NOT base64url —
+      // only the new `refresh_token` uses strict base64url framing.
+      expect(body['token']).toBe(CORE_JWT.toString('utf8'));
       expect(calls.exchange.length).toBe(before + 1);
       expect(
         calls.exchange[calls.exchange.length - 1]?.assertion.equals(presented),
@@ -720,6 +849,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'FetchWrappedKeys: down'),
@@ -875,6 +1006,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
     }
 
@@ -1036,6 +1169,82 @@ describe('Auth thin-proxy gateway slice', () => {
     });
   });
 
+  describe('TKT-051o provider-wrapped-keys store leg', () => {
+    const PROVIDER_BEARER = { authorization: 'Bearer provider-core-jwt' };
+    const PROVIDER_BLOBS = {
+      pubkey: B64('provider-pubkey-32bytes-fixed-len-0000'),
+      wrapped_privkey: B64('provider-wrapped-privkey-48-byte-len-000'),
+      wrapped_privkey_nonce: B64('provider-nonce'),
+      kek_salt: B64('provider-kek-salt-32-byte-len-000000000'),
+    };
+
+    it('stores provider wrapped keys', async () => {
+      const before = calls.providerKeys.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/provider-wrapped-keys`,
+        { ...PROVIDER_BLOBS },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(200);
+      expect(body).toEqual(
+        expect.objectContaining({
+          pubkey_len: Buffer.from('provider-pubkey-32bytes-fixed-len-0000')
+            .length,
+          wrapped_privkey_len: Buffer.from(
+            'provider-wrapped-privkey-48-byte-len-000',
+          ).length,
+          wrapped_privkey_nonce_len: Buffer.from('provider-nonce').length,
+          kek_salt_len: Buffer.from('provider-kek-salt-32-byte-len-000000000')
+            .length,
+        }),
+      );
+      // The four blobs rode to Core verbatim (base64 edge in,
+      // decoded bytes on the RPC leg, byte-identical), with no
+      // provider id — identity is the bearer.
+      expect(calls.providerKeys.length).toBe(before + 1);
+      const last = calls.providerKeys[calls.providerKeys.length - 1];
+      expect(last?.bearer).toBe('provider-core-jwt');
+      expect(
+        last?.blobs.pubkey.equals(
+          Buffer.from('provider-pubkey-32bytes-fixed-len-0000'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedPrivkey.equals(
+          Buffer.from('provider-wrapped-privkey-48-byte-len-000'),
+        ),
+      ).toBe(true);
+      expect(
+        last?.blobs.wrappedPrivkeyNonce.equals(Buffer.from('provider-nonce')),
+      ).toBe(true);
+      expect(
+        last?.blobs.kekSalt.equals(
+          Buffer.from('provider-kek-salt-32-byte-len-000000000'),
+        ),
+      ).toBe(true);
+    });
+
+    it('rejects a missing blob (400)', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/provider-wrapped-keys`,
+        { pubkey: PROVIDER_BLOBS.pubkey },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(400);
+      expect(body['code']).toBe('validation_failed');
+    });
+
+    it('fails 503 upstream_unavailable with no backend wired', async () => {
+      const { status: code, body } = await postJson(
+        `${baseUrl}/api/v1/auth/provider-wrapped-keys`,
+        { ...PROVIDER_BLOBS },
+        PROVIDER_BEARER,
+      );
+      expect(code).toBe(503);
+      expect(body['code']).toBe('upstream_unavailable');
+    });
+  });
+
   describe('TKT-125k wrapped-keys store leg', () => {
     const STORE_BEARER = { authorization: 'Bearer bootstrap-for-bound-tenant' };
     const STORE_USER = '123e4567-e89b-12d3-a456-426614174000';
@@ -1154,6 +1363,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'StoreWrappedKeys: down'),
@@ -1216,9 +1427,10 @@ describe('Auth thin-proxy gateway slice', () => {
       // No tenant exists at registration: the credential is unbound and
       // the tenant id is empty until the wizard's tenant step binds it.
       expect(body['tenant_id']).toBe('');
-      // The bootstrap credential rides the edge as base64, verbatim.
+      // The bootstrap credential rides the edge as unpadded base64url,
+      // matching the controller's `.toString('base64url')` emission.
       expect(body['bootstrap_credential']).toBe(
-        MINTED_BOOTSTRAP.toString('base64'),
+        MINTED_BOOTSTRAP.toString('base64url'),
       );
       expect(body['expires_in']).toBe(1800);
       // Signal stored the record once; Core minted once for a
@@ -1359,6 +1571,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(status.UNAVAILABLE, 'ReadCallerIdentity: down'),
@@ -1494,6 +1708,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(localCalls, {
         fail: new BackendError(
@@ -1533,6 +1749,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const revokedCalls: StubCalls = {
         startLogin: [],
@@ -1544,6 +1762,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const reuseModule = await Test.createTestingModule({
         controllers: [AuthController],
@@ -1871,6 +2091,8 @@ describe('Auth thin-proxy gateway slice', () => {
         storeKeys: [],
         mintBootstrap: [],
         identity: [],
+        providerKeys: [],
+        mintTicket: [],
       };
       const stubs = makeStubs(calls);
       stubs.core.fetchWrappedKeys = async (input, ctx) => {
@@ -2023,6 +2245,392 @@ describe('Auth thin-proxy gateway slice', () => {
       } finally {
         await app.close();
       }
+    });
+  });
+
+  describe('TKT-207x join-ticket mint route', () => {
+    const MINT_ALLOWED_ORIGIN = 'http://localhost:3000';
+    const MINT_SENTINEL_BEARER = 'sentinel-mint-bearer-7f3a-tkt207x';
+
+    it('TKT-207x mint: forwards bearer opaquely and never echoes it', async () => {
+      // Drive the REAL CoreAuthGrpcBackend against a fake gRPC client so
+      // the captured value is the actual `authorization` metadata
+      // metadataFor assembles (not just the service-layer ctx token).
+      const captured: Array<{
+        request: Record<string, unknown>;
+        metadata: Metadata;
+      }> = [];
+      const mintBackend = new CoreAuthGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            issueSessionTicket: (
+              request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ request, metadata });
+              return of({
+                ticket: 'sentinel-join-ticket-tkt207x',
+                expiresAt: 1700000000,
+              });
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      mintBackend.onModuleInit();
+      const localCalls: StubCalls = {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+        providerKeys: [],
+        mintTicket: [],
+      };
+      const stubs = makeStubs(localCalls);
+      const { app: mintApp, baseUrl: mintUrl } = await startApp({
+        signal: stubs.signal,
+        core: mintBackend,
+      });
+      let mintBody: Record<string, unknown> = {};
+      let mintStatus = 0;
+      const logged = await captureLogs(async () => {
+        const res = await postJson(
+          `${mintUrl}/api/v1/auth/join-ticket`,
+          { room_id: 'room-1', peer_id: 'peer-1' },
+          {
+            authorization: `Bearer ${MINT_SENTINEL_BEARER}`,
+            origin: MINT_ALLOWED_ORIGIN,
+          },
+        );
+        mintStatus = res.status;
+        mintBody = res.body;
+      });
+      try {
+        expect(mintStatus).toBe(200);
+        expect(captured.length).toBe(1);
+        expect(captured[0]?.metadata.get('authorization')).toEqual([
+          `Bearer ${MINT_SENTINEL_BEARER}`,
+        ]);
+        expect(JSON.stringify(mintBody)).not.toContain(MINT_SENTINEL_BEARER);
+        for (const line of logged) {
+          expect(line).not.toContain(MINT_SENTINEL_BEARER);
+        }
+      } finally {
+        await mintApp.close();
+      }
+    });
+
+    it('TKT-207x mint: drops absent Origin with no Core call', async () => {
+      const before = calls.mintTicket.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        { authorization: 'Bearer some-jwt' },
+      );
+      expect(code).not.toBe(200);
+      expect(body['ticket']).toBeUndefined();
+      expect(calls.mintTicket.length).toBe(before);
+    });
+
+    it('TKT-207x mint: drops non-allowlisted Origin with no Core call', async () => {
+      const before = calls.mintTicket.length;
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: 'Bearer some-jwt',
+          origin: 'http://evil.example',
+        },
+      );
+      expect(code).not.toBe(200);
+      expect(body['ticket']).toBeUndefined();
+      expect(calls.mintTicket.length).toBe(before);
+    });
+
+    it('TKT-207x mint: response keys are exactly ticket and expires_at', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: 'Bearer some-jwt',
+          origin: MINT_ALLOWED_ORIGIN,
+        },
+      );
+      expect(code).toBe(200);
+      expect(Object.keys(body).sort()).toEqual(['expires_at', 'ticket']);
+    });
+
+    it('TKT-207x mint: bearer is not among response keys', async () => {
+      const { status: code, body } = await postJson(
+        `${stubUrl}/api/v1/auth/join-ticket`,
+        { room_id: 'room-1', peer_id: 'peer-1' },
+        {
+          authorization: `Bearer ${MINT_SENTINEL_BEARER}`,
+          origin: MINT_ALLOWED_ORIGIN,
+        },
+      );
+      expect(code).toBe(200);
+      const flat = JSON.stringify(body);
+      expect(flat).not.toContain(MINT_SENTINEL_BEARER);
+      for (const key of Object.keys(body)) {
+        expect(key).not.toContain(MINT_SENTINEL_BEARER);
+      }
+      for (const value of Object.values(body)) {
+        expect(String(value)).not.toContain(MINT_SENTINEL_BEARER);
+      }
+    });
+
+    it('TKT-207x mint: denies unauthenticated request at middleware (401, no handler)', async () => {
+      // No middleware harness exists in this repo; the exported
+      // AuthMiddleware class IS the seam (unit-level). With no bearer and
+      // no Redis/Valkey URL the middleware fails closed synchronously —
+      // the denial is at pre-handler verification, before any controller
+      // or Core call. Full bearer-verification coverage (real RS256 via
+      // Valkey) needs a scratch venue and is a recorded follow-up.
+      const savedRedis = process.env.REDIS_URL;
+      const savedValkey = process.env.VALKEY_URL;
+      const savedJwt = process.env.JWT_SECRET;
+      delete process.env.REDIS_URL;
+      delete process.env.VALKEY_URL;
+      process.env.JWT_SECRET = '';
+      try {
+        const middleware = new AuthMiddleware();
+        const next = jest.fn();
+        let statusCode = 0;
+        let responseBody: Record<string, unknown> = {};
+        const res = {
+          status: (code: number) => {
+            statusCode = code;
+            return {
+              json: (payload: Record<string, unknown>) => {
+                responseBody = payload;
+                return undefined;
+              },
+            };
+          },
+        };
+        const req = {
+          path: '/api/v1/auth/join-ticket',
+          method: 'POST',
+          headers: {} as Record<string, string>,
+        };
+        middleware.use(req as never, res as never, next as never);
+        expect(next).not.toHaveBeenCalled();
+        expect(statusCode).toBe(401);
+        expect(responseBody['code']).toBe('invalid_or_expired');
+      } finally {
+        if (savedRedis !== undefined) process.env.REDIS_URL = savedRedis;
+        if (savedValkey !== undefined) process.env.VALKEY_URL = savedValkey;
+        if (savedJwt !== undefined) process.env.JWT_SECRET = savedJwt;
+      }
+    });
+  });
+
+  /**
+   * TKT-396: the signed auto-release capability is minted by Core into the
+   * wizard response, echoed by the web client as the `x-invite-token` HEADER
+   * on BOTH enroll legs, and must reach Core's `EnrollmentRequest.InviteToken`.
+   * Core reads gRPC metadata key `x-invite-token` (`enrollment_wiring.go:62`,
+   * bound at :441/:465). The Gateway is an OPAQUE carrier: it never
+   * interprets, verifies, logs, or echoes the token. The header is OPTIONAL:
+   * its absence proxies as absence and leaves the consumer path untouched.
+   *
+   * These fixtures drive the REAL `SignalOpaqueGrpcBackend` against a fake
+   * `ClientGrpc` (the fake IS the Signal answer), wired through the real
+   * controller + service — so the captured `Metadata` is exactly what
+   * `metadataFor` assembles after the header token crosses the whole path,
+   * not just a service-layer input assertion.
+   */
+  describe('TKT-396 invite-token reaches gRPC metadata opaquely', () => {
+    const INVITE_TOKEN = 'sentinel-provider-capability-jwt-tkt396';
+
+    interface CapturedCall {
+      method: 'startRegistration' | 'finishRegistration';
+      metadata: Metadata;
+    }
+
+    function capturingSignalBackend(
+      captured: CapturedCall[],
+    ): SignalOpaqueGrpcBackend {
+      const backend = new SignalOpaqueGrpcBackend({
+        getService: <T>(): T =>
+          ({
+            startRegistration: (
+              _request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ method: 'startRegistration', metadata });
+              return of({
+                registrationResponse: new Uint8Array(REGISTRATION_RESPONSE),
+              });
+            },
+            finishRegistration: (
+              _request: Record<string, unknown>,
+              metadata: Metadata,
+            ) => {
+              captured.push({ method: 'finishRegistration', metadata });
+              return of({});
+            },
+          }) as unknown as T,
+        getClientByServiceName: () => ({ close: () => undefined }),
+      } as unknown as ClientGrpc);
+      backend.onModuleInit();
+      return backend;
+    }
+
+    function emptyCalls(): StubCalls {
+      return {
+        startLogin: [],
+        finishLogin: [],
+        startRegistration: [],
+        finishRegistration: [],
+        exchange: [],
+        fetchKeys: [],
+        storeKeys: [],
+        mintBootstrap: [],
+        identity: [],
+        providerKeys: [],
+        mintTicket: [],
+      };
+    }
+
+    async function postEnrollCapturing(
+      body: Record<string, unknown>,
+      captured: CapturedCall[],
+      headers: Record<string, string> = {},
+    ): Promise<{
+      status: number;
+      body: Record<string, unknown>;
+      logs: string[];
+    }> {
+      const stubs = makeStubs(emptyCalls());
+      const { app, baseUrl } = await startApp({
+        signal: capturingSignalBackend(captured),
+        core: stubs.core,
+      });
+      let status = 0;
+      let responseBody: Record<string, unknown> = {};
+      const logs = await captureLogs(async () => {
+        const res = await postJson(
+          `${baseUrl}/api/v1/auth/enroll`,
+          body,
+          headers,
+        );
+        status = res.status;
+        responseBody = res.body;
+      });
+      await app.close();
+      return { status, body: responseBody, logs };
+    }
+
+    it('TKT-396 start leg: header x-invite-token reaches gRPC metadata, never logged or echoed', async () => {
+      const captured: CapturedCall[] = [];
+      const { status, body, logs } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_request: B64('reg-request'),
+        },
+        captured,
+        { 'x-invite-token': INVITE_TOKEN },
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.method).toBe('startRegistration');
+      // Core's exact metadata key, with the header value byte-for-byte.
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([
+        INVITE_TOKEN,
+      ]);
+      // The established per-call metadata is untouched.
+      expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
+      // Opaque pass-through: never logged, never echoed in the response.
+      expect(JSON.stringify(body)).not.toContain(INVITE_TOKEN);
+      for (const line of logs) {
+        expect(line).not.toContain(INVITE_TOKEN);
+      }
+    });
+
+    it('TKT-396 finish leg: header x-invite-token reaches gRPC metadata, never logged or echoed', async () => {
+      const captured: CapturedCall[] = [];
+      const { status, body, logs } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_upload: B64('reg-upload'),
+        },
+        captured,
+        { 'x-invite-token': INVITE_TOKEN },
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.method).toBe('finishRegistration');
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([
+        INVITE_TOKEN,
+      ]);
+      expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
+      expect(JSON.stringify(body)).not.toContain(INVITE_TOKEN);
+      for (const line of logs) {
+        expect(line).not.toContain(INVITE_TOKEN);
+      }
+    });
+
+    it('TKT-396 absent x-invite-token header: both legs proceed normally with no metadata', async () => {
+      for (const paque of [
+        { registration_request: B64('reg-request') },
+        { registration_upload: B64('reg-upload') },
+      ]) {
+        const captured: CapturedCall[] = [];
+        const { status } = await postEnrollCapturing(
+          { sub: 'alice@example.com', ...paque },
+          captured,
+        );
+        expect(status).toBe(200);
+        expect(captured.length).toBe(1);
+        expect(captured[0]?.metadata.get('x-invite-token')).toEqual([]);
+        expect(captured[0]?.metadata.get('x-request-id')).toHaveLength(1);
+      }
+    });
+
+    it('TKT-396 present-but-invalid x-invite-token header fails closed with 400', async () => {
+      const oversized = 'x'.repeat(MAX_INVITE_TOKEN_CHARS + 1);
+      for (const invalid of ['', oversized]) {
+        const captured: CapturedCall[] = [];
+        const { status, body, logs } = await postEnrollCapturing(
+          {
+            sub: 'alice@example.com',
+            registration_request: B64('reg-request'),
+          },
+          captured,
+          { 'x-invite-token': invalid },
+        );
+        expect(status).toBe(400);
+        expect(body['code']).toBe('validation_failed');
+        expect(captured).toHaveLength(0);
+        // The oversized sentinel is never logged; an empty value carries no
+        // bytes to leak (and `not.toContain('')` is vacuously false).
+        if (invalid.length > 0) {
+          for (const line of logs) {
+            expect(line).not.toContain(invalid);
+          }
+        }
+      }
+    });
+
+    it('TKT-396 the header is authoritative: a body invite_token is never forwarded', async () => {
+      const captured: CapturedCall[] = [];
+      const { status } = await postEnrollCapturing(
+        {
+          sub: 'alice@example.com',
+          registration_request: B64('reg-request'),
+          invite_token: INVITE_TOKEN,
+        },
+        captured,
+      );
+      expect(status).toBe(200);
+      expect(captured.length).toBe(1);
+      expect(captured[0]?.metadata.get('x-invite-token')).toEqual([]);
     });
   });
 });

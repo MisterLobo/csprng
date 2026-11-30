@@ -24,7 +24,7 @@ types with envelope discipline and rotation cadences, blind-index and key-ID con
 | ------------------- | ------------------------------------------------ | ------------------------------------- | --------------------------------------------------------- |
 | L1 client-side E2EE | live session media, confidential doc bodies      | session endpoints (client + provider) | B1 platform/admin, backend, infra, other tenants          |
 | L2 tenant/org keys  | stored PII, booking fields, doc envelopes        | tenant scope via Vault Transit        | platform operators, other tenants/orgs                    |
-| L3 platform keys    | system-wide secrets, service tokens, infra creds | platform ops via SOPS/age             | tenants, app clients                                      |
+| L3 platform keys    | system-wide secrets, service tokens, infra creds | platform ops via OpenBao Transit (the KMS); sealed at rest with SOPS/age | tenants, app clients                                      |
 | L4 TDE              | database files, filesystem volumes at rest       | host/storage subsystem                | plaintext rows (encrypted blocks only, never row content) |
 
 ## 2. Hard non-unwrap rule

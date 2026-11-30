@@ -31,6 +31,8 @@ pub mod dh_transport;
 
 pub mod initializers;
 
+pub mod rtc;
+
 pub mod services;
 
 pub mod workers;

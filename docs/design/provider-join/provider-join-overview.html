@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Join — Journey Map · CSPRNG Design</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 1080px;
+        margin: 0 auto;
+      }
+      header {
+        margin-bottom: 24px;
+      }
+      h1 {
+        font-size: 26px;
+        color: var(--color-gray-900);
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--color-gray-500);
+        font-size: 14px;
+        margin-top: 4px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 24px;
+        margin-bottom: 20px;
+      }
+      h2 {
+        font-size: 16px;
+        color: var(--color-gray-900);
+        margin-bottom: 12px;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+      }
+      th {
+        text-align: left;
+        color: var(--color-gray-600);
+        padding: 8px;
+        border-bottom: 1px solid var(--color-gray-200);
+      }
+      td {
+        padding: 8px;
+        border-bottom: 1px solid var(--color-gray-100);
+        vertical-align: top;
+      }
+      code {
+        background: var(--color-gray-100);
+        padding: 1px 5px;
+        border-radius: 4px;
+        font-size: 12px;
+      }
+      .flow {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12.5px;
+        white-space: pre-wrap;
+        background: var(--color-gray-50);
+        border: 1px dashed var(--color-gray-300);
+        border-radius: 10px;
+        padding: 16px;
+      }
+      .pill {
+        display: inline-block;
+        padding: 3px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      footer {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 8px;
+      }
+      a {
+        color: var(--color-primary-600);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <h1>Provider Join — Journey Map</h1>
+        <p class="sub">
+          Design-only mockup ·
+          <a href="provider-join-spec.md">provider-join-spec.md</a> · Ticket
+          TKT-050c (design child of TKT-050). No production code.
+        </p>
+      </header>
+      <section class="card">
+        <h2>
+          Entry points — all land on one wizard at <code>/provider/join</code>
+        </h2>
+        <table>
+          <tr>
+            <th>Entry</th>
+            <th>What happens</th>
+            <th>Stage landed on</th>
+          </tr>
+          <tr>
+            <td>Front-door / landing CTA (self-join)</td>
+            <td>No token, no account. Tenancy from Host slug only.</td>
+            <td><span class="pill">1 · Intake</span></td>
+          </tr>
+          <tr>
+            <td>
+              Emailed approval link
+              <code>/auth/provider-invite-accept?token=…</code>
+            </td>
+            <td>
+              Link page is a pure caller — pushes
+              <code>/provider/join?token=…</code>, never calls accept. Wizard
+              strips token from URL, advances.
+            </td>
+            <td><span class="pill">2 · Password</span></td>
+          </tr>
+          <tr>
+            <td>Post-login return (cached JWT)</td>
+            <td>Wizard resumes where the ceremony left off.</td>
+            <td><span class="pill">3 · Profile</span></td>
+          </tr>
+          <tr>
+            <td>
+              Direct <code>/provider/profile</code> or
+              <code>/provider/availability</code> without JWT
+            </td>
+            <td>Redirects into the wizard. Never a bare 401.</td>
+            <td><span class="pill">1 · Intake</span></td>
+          </tr>
+        </table>
+      </section>
+      <section class="card">
+        <h2>Flow</h2>
+        <div class="flow">
+          STAGE 1 intake (email + evidence, no auth) ├─ non-empty requirements
+          ─► pending_review TERMINAL (no token, no next stage) ├─ empty +
+          attached ────────► submit ─► auto-release ─► STAGE 2 └─ empty + not
+          attached ────► submit ─► pending_review TERMINAL STAGE 2 password
+          (OPAQUE enroll → login mint → acceptInvite(token, record)) └─ success
+          ─► STAGE 3 profile (shared ProfileForm) ─► onSaved STAGE 4
+          availability (shared AvailabilityForm) ─► wizard complete
+          (availability is NOT a booking-path precondition — ADR-040 Step 6,
+          TKT-331n) Abandon: refresh loses in-memory JWT → no token: intake ·
+          ?token=: password · JWT: profile. Duplicate submit (same key):
+          idempotent return — never "already exists" copy.
+        </div>
+      </section>
+      <section class="card">
+        <h2>Happy-path screens</h2>
+        <p style="font-size: 13px">
+          <a href="provider-join-intake.html">1 · Intake</a> ·
+          <a href="provider-join-password.html">2 · Password</a> ·
+          <a href="provider-join-profile.html">3 · Profile</a> ·
+          <a href="provider-join-availability.html">4 · Availability</a> ·
+          <a href="provider-join-states.html"
+            >States (terminal / abandon / resume / errors)</a
+          >
+          · <a href="provider-join-mobile.html">Mobile variant</a>
+        </p>
+      </section>
+      <footer>
+        Design-only artifact (TKT-050c). Supersedes the TKT-044 provider pages
+        as design reference; legacy files untouched. Source of truth for rules:
+        ADR-040 (D1–D7).
+      </footer>
+    </div>
+  </body>
+</html>

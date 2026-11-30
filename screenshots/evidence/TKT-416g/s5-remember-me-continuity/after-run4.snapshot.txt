@@ -1,0 +1,29 @@
+uid=110_0 RootWebArea "CSPRNG" url="http://localhost:3000/auth/login?reason=unauthorized"
+  uid=110_1 banner
+    uid=110_2 link "CSPRNG home" url="http://localhost:3000/"
+      uid=110_3 "csprng"
+      uid=110_4 "."
+    uid=110_5 navigation "Main navigation"
+      uid=110_6 link "Home" url="http://localhost:3000/"
+      uid=110_8 link "Sign in" url="http://localhost:3000/auth/login"
+      uid=110_10 link "Get started" url="http://localhost:3000/auth/register"
+    uid=110_12 button "Switch to light mode"
+  uid=110_13 main
+    uid=110_14 button "Switch workspace" expandable
+    uid=110_15 heading "Welcome Back" level="1"
+    uid=110_16 "Sign in to your workspace with OPAQUE authentication"
+    uid=110_17 form "Sign in form"
+      uid=110_18 "Email"
+      uid=110_19 textbox "Email" required
+      uid=110_20 "Password"
+      uid=110_21 textbox "Password" required
+      uid=110_22 button "Show password"
+      uid=110_23 checkbox "Remember me"
+      uid=110_24 "Remember me"
+      uid=110_25 link "Forgot password?" url="http://localhost:3000/auth/forgot-password"
+      uid=110_27 button "Sign In"
+    uid=110_28 "Your password never leaves your device — pure OPAQUE PAKE authentication"
+    uid=110_29 "Don't have an account? "
+    uid=110_30 link "Create one" url="http://localhost:3000/auth/register"
+  uid=110_32 button "Open Next.js Dev Tools" expandable haspopup="menu"
+  uid=110_33 alert atomic live="assertive" relevant="additions text"

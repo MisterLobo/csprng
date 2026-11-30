@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/csprng/core/internal/db"
+	"github.com/csprng/core/internal/feetypes"
 	"github.com/csprng/core/internal/models"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -39,45 +40,81 @@ func tenantIDToUUID(id string) uuid.UUID {
 	return uuid.NewSHA1(uuid.Nil, []byte(id))
 }
 
-func toDBTenant(t *Tenant) *models.TenantBun {
-	return &models.TenantBun{
-		ID:         tenantIDToUUID(t.ID),
-		Subdomain:  t.Subdomain,
-		Slug:       t.Slug,
-		Name:       t.Name,
-		SchemaName: t.SchemaName,
-		Status:     string(t.Status),
-		Plan:       t.Plan,
-		Industry:   t.Industry,
-		Timezone:   t.Timezone,
-		Currency:   t.Currency,
-		Website:    t.Website,
-		AdminEmail: t.AdminEmail,
-		CreatedAt:  t.CreatedAt,
-		UpdatedAt:  t.UpdatedAt,
+func toDBTenant(t *Tenant) *models.Tenant {
+	return &models.Tenant{
+		ID:                 tenantIDToUUID(t.ID),
+		Subdomain:          t.Subdomain,
+		Slug:               t.Slug,
+		Name:               t.Name,
+		SchemaName:         t.SchemaName,
+		Status:             string(t.Status),
+		Plan:               t.Plan,
+		Class:              t.Class,
+		Industry:           t.Industry,
+		IndustrySource:     t.IndustrySource,
+		RequirementList:    t.RequirementList,
+		Timezone:           t.Timezone,
+		Currency:           t.Currency,
+		Website:            t.Website,
+		AdminEmail:         t.AdminEmail,
+		CreatedAt:          t.CreatedAt,
+		UpdatedAt:          t.UpdatedAt,
+		SubscriptionID:     t.SubscriptionID,
+		SubscriptionStatus: t.SubscriptionStatus,
+		PaymentMethodID:    t.PaymentMethodID,
+		Fee: feetypes.FeeConfig{
+			Application: feetypes.FeeApplication(orDefault(t.FeeApplication, defaultFeeApplication)),
+			Kind:        feetypes.FeeKind(orDefault(t.FeeKind, defaultFeeKind)),
+			Value:       t.FeeValue,
+		},
 	}
 }
 
-func fromDBTenant(dbT *models.TenantBun) *Tenant {
+// bunTenantModel unwraps the canonical Tenant row from a TenantBun scan
+// row. The registered model embeds the value; tolerate a pointer embed as
+// well so the TKT-383 binding fix is independent of the embed shape.
+func bunTenantModel(dbT *models.TenantBun) *models.Tenant {
+	if m, ok := any(dbT.Tenant).(*models.Tenant); ok {
+		return m
+	}
+	if m, ok := any(dbT.Tenant).(models.Tenant); ok {
+		return &m
+	}
+	return new(models.Tenant)
+}
+
+func fromDBTenant(dbT *models.Tenant) *Tenant {
 	return &Tenant{
-		ID:         dbT.ID.String(),
-		Slug:       dbT.Slug,
-		Subdomain:  dbT.Subdomain,
-		Name:       dbT.Name,
-		SchemaName: dbT.SchemaName,
-		Status:     TenantStatus(dbT.Status),
-		Plan:       dbT.Plan,
-		Industry:   dbT.Industry,
-		Timezone:   dbT.Timezone,
-		Currency:   dbT.Currency,
-		Website:    dbT.Website,
-		AdminEmail: dbT.AdminEmail,
-		CreatedAt:  dbT.CreatedAt,
-		UpdatedAt:  dbT.UpdatedAt,
+		ID:                 dbT.ID.String(),
+		Slug:               dbT.Slug,
+		Subdomain:          dbT.Subdomain,
+		Name:               dbT.Name,
+		SchemaName:         dbT.SchemaName,
+		Status:             TenantStatus(dbT.Status),
+		Plan:               dbT.Plan,
+		Class:              dbT.Class,
+		Industry:           dbT.Industry,
+		IndustrySource:     dbT.IndustrySource,
+		RequirementList:    dbT.RequirementList,
+		Timezone:           dbT.Timezone,
+		Currency:           dbT.Currency,
+		Website:            dbT.Website,
+		AdminEmail:         dbT.AdminEmail,
+		CreatedAt:          dbT.CreatedAt,
+		UpdatedAt:          dbT.UpdatedAt,
+		SubscriptionID:     dbT.SubscriptionID,
+		SubscriptionStatus: dbT.SubscriptionStatus,
+		PaymentMethodID:    dbT.PaymentMethodID,
+		FeeApplication:     orDefault(string(dbT.Fee.Application), defaultFeeApplication),
+		FeeKind:            orDefault(string(dbT.Fee.Kind), defaultFeeKind),
+		FeeValue:           dbT.Fee.Value,
 	}
 }
 
 func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, error) {
+	// TKT-383: bind TenantBun so the model's Bun alias is `tenant_bun`,
+	// matching the qualifier on the lookup column. Binding models.Tenant
+	// (alias `tenant`) with a `tenant_bun.*` predicate is 42P01.
 	dbT := new(models.TenantBun)
 	// Use tenant_bun alias to avoid ambiguous column references when
 	// bun auto-joins the model's table with the explicit Table() target.
@@ -88,10 +125,11 @@ func (s *BunTenantStore) FindBySlug(ctx context.Context, slug string) (*Tenant, 
 	if err != nil {
 		return nil, err
 	}
-	return fromDBTenant(dbT), nil
+	return fromDBTenant(bunTenantModel(dbT)), nil
 }
 
 func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, error) {
+	// TKT-383: TenantBun binds alias `tenant_bun` for the qualified predicate.
 	dbT := new(models.TenantBun)
 	err := s.db.NewSelect().Table("public.tenants").Model(dbT).Where("tenant_bun.id = ?", tenantIDToUUID(id)).Scan(ctx, dbT)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -100,7 +138,7 @@ func (s *BunTenantStore) FindByID(ctx context.Context, id string) (*Tenant, erro
 	if err != nil {
 		return nil, err
 	}
-	return fromDBTenant(dbT), nil
+	return fromDBTenant(bunTenantModel(dbT)), nil
 }
 
 func (s *BunTenantStore) Insert(ctx context.Context, t *Tenant) error {

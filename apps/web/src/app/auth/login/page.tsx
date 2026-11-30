@@ -13,6 +13,7 @@ import { mapWrappedKeysToLoginUnwrapBlobs } from '@/lib/auth/login-blobs';
 import { setCachedToken, getCachedToken } from '@/lib/token-store';
 import { loadCryptoBackend } from '@/lib/crk/wasm-crypto';
 import { loginUnwrap, base64ToBytes } from '@/lib/crk/ceremony';
+import { setCrkStore } from '@/lib/stores/crk-store';
 import { stageEnrollmentExportKey } from '@/lib/crk/handoff';
 import WorkspaceSwitcher from '../../../components/WorkspaceSwitcher';
 
@@ -42,15 +43,24 @@ function safeRedirectTarget(raw: string | null): string {
   return decoded.length > 0 ? decoded : '/dashboard';
 }
 
-/** Plant the session cookie server-side (HttpOnly requires Set-Cookie). */
+/**
+ * Plant the session cookie server-side (HttpOnly requires Set-Cookie).
+ * TKT-416f: the Gateway's distinct refresh credential is forwarded
+ * transiently in this same body and is never kept in a JS store.
+ */
 async function establishServerSession(
   token: string,
-  maxAge: number,
+  remember: boolean,
+  refreshToken?: string,
 ): Promise<void> {
   const res = await fetch('/api/auth/session', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token, maxAge }),
+    body: JSON.stringify({
+      token,
+      remember,
+      ...(refreshToken ? { refresh_token: refreshToken } : {}),
+    }),
   });
   if (!res.ok) {
     throw new Error('Session could not be established.');
@@ -78,6 +88,7 @@ export default function AuthLoginPage() {
   const [success, setSuccess] = useState(false);
   const [opaqueReady, setOpaqueReady] = useState(false);
   const [ceremony, setCeremony] = useState<CeremonyState>('idle');
+  const [remember, setRemember] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,7 +105,7 @@ export default function AuthLoginPage() {
   }, []);
 
   const handleLogin = useCallback(
-    async (e: React.FormEvent) => {
+    async (e: React.SubmitEvent) => {
       e.preventDefault();
       setError('');
       setSuccess(false);
@@ -138,7 +149,11 @@ export default function AuthLoginPage() {
         );
 
         setCachedToken(tokenResult.token);
-        await establishServerSession(tokenResult.token, tokenResult.expires_in);
+        await establishServerSession(
+          tokenResult.token,
+          remember,
+          tokenResult.refresh_token,
+        );
 
         // TKT-125i: post-login CRK unwrap ceremony (client-only).
         // Runs AFTER OPAQUE login succeeds; the protocol flow above is
@@ -160,7 +175,7 @@ export default function AuthLoginPage() {
           const fetchWrappedBlobs = (ctx: { tenantId: string; sub: string }) =>
             Promise.resolve(mapWrappedKeysToLoginUnwrapBlobs(wrappedKeys, ctx));
 
-          await loginUnwrap(
+          const unwrapped = await loginUnwrap(
             backend,
             {
               tenantId: tokenResult.tenant_id,
@@ -178,6 +193,31 @@ export default function AuthLoginPage() {
               fetchWrappedBlobs,
             },
           );
+          // **TKT-051x**: persist the unwrapped CRK into the global
+          // in-memory store so the booking page can read it and wire
+          // wrapEphemeralConsumerPrivkey / ownData into createBooking.
+          // TKT-125u own-data wrap material (positions 9-11): present when
+          // the server served the wrap, absent on pre-125u rows. Empty
+          // arrays mean "not wrapped" — the booking page degrades to
+          // Phase-0 rather than fabricating placeholder bytes.
+          const ownDataWrappedKey = wrappedKeys.wrapped_own_data_key
+            ? base64ToBytes(wrappedKeys.wrapped_own_data_key)
+            : new Uint8Array(0);
+          const ownDataWrappedNonce = wrappedKeys.wrapped_own_data_key_nonce
+            ? base64ToBytes(wrappedKeys.wrapped_own_data_key_nonce)
+            : new Uint8Array(0);
+          const ownDataKekSalt = wrappedKeys.own_data_kek_salt
+            ? base64ToBytes(wrappedKeys.own_data_kek_salt)
+            : new Uint8Array(0);
+          setCrkStore({
+            crk: unwrapped.crk,
+            ephemeralHandle: new Uint8Array(0),
+            tenantId: tokenResult.tenant_id,
+            sub: tokenResult.subject,
+            wrappedKey: ownDataWrappedKey,
+            wrappedNonce: ownDataWrappedNonce,
+            kekSalt: ownDataKekSalt,
+          });
           setCeremony('ready');
         } catch {
           setCeremony('deferred');
@@ -202,7 +242,7 @@ export default function AuthLoginPage() {
         setLoading(false);
       }
     },
-    [sub, password, opaqueReady, router],
+    [sub, password, opaqueReady, remember, router],
   );
 
   const handleLogout = useCallback(async () => {
@@ -358,6 +398,8 @@ export default function AuthLoginPage() {
                   type="checkbox"
                   id="remember"
                   name="remember"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
                   className="w-4 h-4 rounded border-slate-300 text-[#667eea] focus:ring-[#667eea]/20 accent-violet-600"
                 />
                 <span>Remember me</span>

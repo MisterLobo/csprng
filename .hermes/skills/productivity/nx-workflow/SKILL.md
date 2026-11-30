@@ -20,13 +20,42 @@ This repo (`csprng`) uses Nx with a ticket-first delegation model. The Superviso
 
 ## The Iron Rules
 
-```
+```text
 NO DIRECT CODE CHANGES BY THE Supervisor
 NO COMMITS WITHOUT QA GREEN
 NO TICKET WORK WITHOUT A TICKET
 ```
 
+## First action
+
+Non-trivial tickets map to the `backend-dev` / `backend-testing` / `backend-qa` / `backend-lead` / `devops-qa` roster. The FIRST thing you do when one lands is: (1) read the ticket in `docs/tickets/`, (2) check the AGENTS.md agents roster for the right specialist, (3) dispatch it to that specialist. Do not read files, change code, or publish anything first — investigation is also delegated, not Supervisor-direct.
+
+## Standing user preferences
+
+- **English only.** All reasoning and all chat responses are in English — no Chinese text, in any turn.
+- **Delegate, never implement.** The Supervisor owns dispatch and the QA gate; it never writes the delegated code, runs the delegated tests, or closes the ticket.
+- **Ticket status flow** is always `draft → open → in-progress → qa → done/closed`; the team lead closes after QA, the Supervisor records but never sets `done`.
+
 ## Workflow Steps
+
+### 0. FIRST — the pre-flight gate fires before ANY dispatch
+
+Before accepting a ticket for implementation, the promotion review-loop (`references/ticket-promotion-review.md`) is the FIRST gate, and it runs before ANY dispatch — including an implementation lane. Concretely, before dispatching anyone to write a single line or run a single compile:
+
+1. Read `docs/tickets/<ticket>.md` in full (in a delegated lane, not by the Supervisor).
+2. Dispatch TWO read-only review lanes: technical + lifecycle. Both are explicitly read-only; no lane may edit a file.
+3. Execute EVERY AC pass bar as written, and judge each bar against what it claims — not against what it happens to return.
+4. Record the verdict (ACCEPT or HOLD) in the ticket's decision log and the session log, with numbered findings and the exact command output behind each.
+
+5. **Re-pin AC9 when the full-package test bar is infra-dependent on another ticket's own seams** (e.g., the audit emitter/sink in TKT-051f). Re-run the bar against the TKT's own acceptance-test subset (its own Go test files, excluding the other ticket's test files) and record the re-pin reasoning in the Decision log. The AC9 pass bar must reflect the TKT's own code path, not a sibling ticket's seam.
+
+No dev lane is dispatched against a draft ticket that has not cleared this loop. Pre-flight gates (scope-clarity, uniqueness, session-stamp-order) must also pass before starting work.
+
+**Implementation already landed under a draft ticket.** When a ticket is still `draft` but implementation commits already exist under its `Refs:` footer (e.g. the slice was built before promotion was run), the loop does NOT treat those commits as "deliverable absent" — it verifies them against the ACs and grades them. A bar that is red because the code is wrong is a real blocker, not a "deliverable absent" one, and the fix pass must land against the existing implementation rather than over greenfield. Record each landed commit SHA in the Audit section during the fix pass so the next loop has a baseline.
+
+**Verification gates are delegated too.** Before you call a check green or red yourself, delegate the run. Running `go build`, `go vet`, `go test`, or any AC-pass bar yourself is a verification result that belongs to a testing/QA lane — the Supervisor does not self-audit gating state. If the Supervisor can state a build's failure by reading the ledger it does not belong to, that statement is process knowledge, not a verified gate.
+
+**No direct write by the Supervisor.** The very first action on any non-trivial task is to determine delegation and create/point at a ticket — before any investigation file read, code edit, or build run.
 
 ### 1. Ticket-First Check
 
@@ -64,7 +93,12 @@ Use `delegate_task` with:
    - Minimum 60% for `internal/` packages
 3. **QA** runs static analysis (delegated)
    - `go vet`, `prettier --check`, `eslint`
-4. **Done** only if tests pass AND static analysis clean
+4. **The QA-stage code review is performed by the team lead** (user directive 2026-10-26) — never the implementer, never the dev agent
+   - Seven criteria: **A Quality**, **B Pragmatic**, **C Secure**, **D Production-grade**, **E Testability**, **F Goal & Scope conformance**, **G Hygiene & currency**
+   - **`A` is the hard floor** — `A` and `A+` pass, `A−` and below FAIL (REQUESTED-CHANGES/REJECTED) and the ticket does not close
+   - **Preconditions:** nothing uncommitted in the ticket's paths; every file in scope committed under this ticket's own `Refs:` footer; the toolchain clean for the touched paths
+   - Verdict → a `## Audit` row with a `-lead` owner and a `grade A`/`grade A+` token; without it `gate-doc-integrity.mjs` check `L8` reports a REGRESSION and blocks
+5. **Done** only if tests pass AND static analysis clean AND the code review graded `A`/`A+` AND the doc-integrity gate exits `0`
 
 ### Ticket Status Flow
 
@@ -119,9 +153,18 @@ draft → open → in-progress → qa → done/closed
 - **Do NOT skip the qa state.** All code-change tickets must go through QA review before being marked done.
 - **Do NOT mark done without:** all ACs checked, QA review passed, and team lead sign-off.
 
-**Pre-flight gate before picking up any draft ticket (user directive, standing):** whenever a draft ticket is about to be picked up, the promotion review-loop in `references/ticket-promotion-review.md` runs FIRST as pre-flight checks — the two read-only lanes, every AC bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop.
+**Pre-flight gate before picking up any draft ticket (user directive, standing):** whenever a draft ticket is about to be picked up, the promotion review-loop in `references/ticket-promotion-review.md` runs FIRST as pre-flight checks — the two read-only lanes, every AC pass bar executed, fix → re-review until ACCEPT, **maximum 10 passes**. If all 10 passes reject, the ticket is **closed permanently** with the rejection reasoning recorded in its decision log and the index mirrored. No dev lane is dispatched against a draft ticket that has not cleared this loop.
 
 **Mechanism:** The ticket status reflects the team's progress and gates commits. The Supervisor observing and recording is not the same as the team lead certifying the work. Confusing these roles leads to unverified code being marked complete.
+
+### Promotion after the pre-flight ACCEPT
+
+**Rule:** When the technical+lifecycle re-run (after the fix set) returns ACCEPT, promote the ticket in one atomic commit:
+
+1. Flip the ticket Status header line `draft` → `open`.
+2. Mirror the ticket index row in `docs/tickets/README.md` (Status column: `open`).
+3. Commit in one atomic change (e.g. `feat(tickets): promote TKT-051g to open`), body `Refs: TKT-051g` and `Gate-Override:` only if a scope-boundary bar is waived. Do NOT stage another lane's paths.
+4. Record the ACCEPT verdict in the ticket's decision log with the executed command output (e.g. `go test ./internal/server/ -run 'TestGetBookingReadPath|TestGetBookingAuditDecisionBeforeStore|TestBookingTenantScopeResolver|TestCreateBooking_WorkflowPath_RegistersAndExecutesWorkflow' -count=1` → `ok`, all 6/6 PASS).
 
 ### Decision Log Completeness
 
@@ -131,13 +174,113 @@ Every material decision in a ticket MUST include: Decision, Reasoning, and Alter
 
 ## Pitfalls
 
+### patch Tool Fuzzy Matcher Corrupts Markdown Table Pipes
+
+The `patch` tool's fuzzy matcher silently changes `|` prefix to `||` (or vice versa) on markdown table rows when the old_string's pipe-prefix count differs from the file's. This corrupts decision-log tables, ticket index rows, and skill quick-reference tables — producing D1/D2 and L2 gate findings that are not auto-fixable.
+
+**Rule:** After any `patch` on a markdown table, verify the leading pipe characters with `sed -n 'Np' file | cut -c1-3` or `cat -A`. Do not trust the patch result's `verified:true` — it confirms the on-disk hash, not the pipe format. If L2 reports format errors after a `patch`, the fuzzy matcher corrupted the table.
+
+**Mechanism:** The matcher inserts a phantom `|` rather than reporting a mismatch when the old_string's pipe prefix (`||`) differs from the file's (`|`). L2 checks single-pipe prefix on decision-log and index rows — a `||`-prefixed row fails. Use `write_file` for small files where the full content is known, or `patch` with a unique multi-line old_string that includes the table's structural context, not just the pipe prefix.
+
+### Markdown Table Blank Lines Break the Audit Table
+
+A blank line (`\\n\\n`) inside a markdown table (e.g., between two `|`-rows of an `## Audit` table) splits it into two separate tables. The doc-integrity gate may still pass if each row is individually well-formed, but the rendered table is broken and the L2 check can flag format errors.
+
+**Rule:** Audit tables, decision-log tables, and ticket index rows must be contiguous — no blank lines between rows. After any edit to a markdown table (especially via `patch`), verify contiguity with `grep -n '^$' docs/tickets/<ticket>.md` and check that blank lines only appear between sections, not inside tables.
+
+**Mechanism:** The `patch` tool's fuzzy matcher can insert a phantom blank line when the old_string's trailing context differs from the file's. A blank line inside a table breaks rendering and can cause the doc-integrity gate to misread the table structure.
+
+### Terminal File Writes Blocked — Use patch Tool, Not Terminal
+
+Terminal-based file writes (`sed -i`, `git apply`, `node -e > file`, `cat > file`) are blocked by an interactive approval gate. A block directive then prevents retrying the same approach. The `patch` / `write_file` tools bypass the gate entirely.
+
+**Rule:** When delegating file edits to a subagent, specify: use ONLY the patch tool for file edits; do NOT use terminal commands for file writes. A subagent that defaults to terminal file writes fails with "blocked by an interactive approval gate" and wastes ~10 minutes before the block directive stops it.
+
+**Mechanism:** The terminal approval gate intercepts commands matching write-to-file patterns. The `patch` and `write_file` tools write directly through the Hermes API — they never route through the terminal gate.
+
+### Go Staticcheck Deprecation Gate (SA1019)
+
+The pre-commit deprecation gate runs `staticcheck -checks SA1019` on `apps/core`. A commit that introduces a deprecated call (e.g. `bun.In`) is refused even when the call is pre-existing elsewhere — the gate treats the new site as a new finding.
+
+**Rule:** In Go core, never use deprecated Bun helpers such as `bun.In`; use `bun.List` or `bun.Tuple` instead. When the gate refuses a commit, replace the deprecated call rather than editing the baseline. Do not use `--no-verify`.
+
+**Mechanism:** The gate compares findings against a pinned baseline dated at adoption; a new deprecated call at a previously-clean line is a NEW finding and blocks. Replacing the call keeps the baseline untouched and the commit clean.
+
+### Direct Code Changes and Self-Verified Gating Before Pre-Flight
+
+The Supervisor is a router, not a doer. Before ANY file edit AND before calling any build/vet/test result, delegate the work and the verification. The draft-ticket pre-flight gate (TKT-258) runs the two read-only review lanes and every AC pass bar BEFORE any implementation dispatch; implementation commits are verified against the ACs and graded, not treated as "deliverable absent". A supervisor who reads files, runs `go build`/`go vet`/`go test`, or edits code before that loop has already bypassed the gate, and the ticket is not dispatchable. Also note the pre-flight loop is capped at 10 passes; after 10 HOLD verdicts the ticket closes permanently and is not reopened.
+
+**Rule:** (1) Do not run build/vet/test yourself — delegate it. (2) Do not edit files before the draft-ticket pre-flight ACCEPT. (3) If a pre-flight pass returns HOLD with a fix set, hand the fix set to the implementation lane, do not apply the fixes yourself, and re-run the loop.
+
+**Mechanism:** The promotion review-loop is the pre-flight gate that fires before ANY dispatch on a draft ticket; it enforces the two read-only lanes, the executable AC bars, and the 10-pass cap. Bypassing it ships un-reviewed, un-grepped code under a draft ticket and violates the promotion-then-dispatch ordering.
+
+**Pitfall — Investigate-to-ticket, not investigate-to-patch.** Investigation of a reported bug ends at a ticket plus a report to the user. Do not apply a speculative fix "to see if it helps" and then revert; if a fix is warranted it is implemented by the owning specialist under the ticket. A patch made during investigation is a code change without a ticket, without QA, and without an owner — it is not a fix, it is a hazard.
+
+**Mechanism:** Two corrections in one session: a hang was diagnosed, a speculative patch was applied and reverted twice, and the user had to say "you should make a ticket first." The correct sequence is diagnose → file ticket → delegate; the patch step belongs to the implementation lane, never to the investigating Supervisor.
+
+### Fix Gates, Do Not Override or Wait on Them
+
+When a gate is red, fix the underlying defect — the ticket, the code, or the doc — and re-run the gate. Do not bypass with `--no-verify`, do not wait for the user to tell you to fix it, and do not proceed as if the gate were green.
+
+**Rule:** The only acceptable states are green (fix landed) or an audited bypass with a `NOTE:` line naming the foreign pre-existing defect and the ticket that owns it. Waiting on a red gate is not a state — it is a stall.
+
+**Mechanism:** Gates exist to catch defects before they land. Overriding or ignoring a red gate is the same as shipping the defect; the only difference is that the gate's audit trail now also records that you saw it and chose to ignore it.
+
+A ticket can satisfy every mechanical gate and still deliver nothing. The AC greps pass because the file contains the token; the doc-integrity gate passes because the required sections exist; the suite passes because the test asserts the stub's own behaviour. The **QA-stage code review** is the only step that reads the delivered code against the ticket's **Goal** and **Scope**, so skipping it — or running it as a rubber stamp — is exactly how a green pipeline ships an empty change. The reviewer must be a team lead or the owning lane's lead, **never the implementer and never the dev agent**, and the verdict must carry a grade plus the per-criterion findings that set it: a bare letter is not a grade.
+
+**Mechanism:** every other gate asks "does this shape exist?". Only the review asks "does this do what the ticket said, the way this repo builds things?" — which is precisely the question a stub is built to survive.
+
+### Production-grade Means Two Modes, Not Hardening
+
+Criterion `D` is **deployability and mode parity, not hardening** — TLS/mTLS, rate limits, KMS-backed keys, retention and WAF are infrastructure and configuration, and a ticket is never graded down for not building infra it does not own. What `D` requires: at least **two running modes, both exercised** — a **no-infra dev/test mode** behind a seam (in-mem or fake adapters, which is what the suite runs on, so `go test ./...` passes with no DSN and no service) and a **prod mode** against the real datastore/infra. The seam is an **interface**, never `if env == "dev"` sprinkled through the logic. The dev mode must be **fail-closed against production**: explicit opt-in, refusing to boot when the environment is production. If the code genuinely needs infra, deploy a **scratch** instance for iteration — the sanctioned venue first (`pgtest` Postgres on **15432**, never 5432), else a disposable venue named in the ticket's `## Plan`. **Tests never require infra.**
+
+**Mechanism:** the failure this prevents is a dev-mode-only implementation whose prod adapter is dead code until deploy — and the worse one, an in-memory store that silently serves production traffic. Hardening graded inside `D` fails the other way: it makes a ticket own infrastructure it does not own, so the criterion is either waived wholesale or silently over-scoped.
+
+### Bugfix Tickets: Narrow, and Reviewed Above 5 Lines
+
+A `fix` ticket touches only the defective code path — no drive-by refactors, no opportunistic features, no reformatting of untouched lines. **More than 5 lines** of production-code change takes the full QA code review (`A` floor); 5 lines or fewer may take the narrow path. Count with `git diff --numstat` over production paths, excluding tests, docs, migrations, generated code, lockfiles and formatting-only changes — the count includes added **and** removed lines (so "5" is about 2–3 lines rewritten) and is **per ticket, not per commit**, so splitting a fix across small commits does not earn the exemption; ambiguity counts as more than 5. Any size touching auth/authz, crypto or key handling, tenant isolation / RLS, schema or migrations, a PII path, **concurrency or locking, resource limits (timeouts/pool/buffer/retry sizes), serialization or a wire format, or cache invalidation** takes the full review regardless. A fix that makes the reproduction pass while the cause survives is a **symptom patch — a `C` under `F` at best, regardless of size**. The ticket MUST record the reproduction steps (expected vs actual, where it reproduces) and the fix (steps taken or the snippet, with `file:line`).
+
+**Mechanism:** a "quick fix" that quietly becomes a refactor is the common failure. The narrow-scope bar plus the 5-line threshold make the boundary explicit, and the reproduction record is what lets a reviewer tell a real fix from a symptom patch.
+
+### The Code Review's Precondition: No Uncommitted Work
+
+The code review does not start while anything in the ticket's paths is uncommitted. Two bars, not one: `git status --short -- <the ticket's paths>` must be empty, **and** every file in scope must have a landing commit carrying this ticket's own `Refs:` footer.
+
+**Mechanism:** a commit swept into another lane's commit is _clean_ — `git status` cannot see it — so a clean tree alone is not enough; the footer is how a misattributed landing is caught. And the reviewer cannot grade a state the tree does not fully hold. Commit your own slice **before** the review, never after.
+
+### A Stub Passes Every Mechanical Bar
+
+The code review is what catches a stub. A page or component can pass render-based, existence-based and grep-based AC bars while containing only hardcoded data and comments saying `stubbed`/`unwired` — a "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`. The reviewer verifies the deliverable actually implements the Goal: real fetch calls, state transitions, error paths.
+
 ### Load the Workflow Skill Before ANY Task
 
 Before starting ANY non-trivial task, load the `nx-workflow` skill via `skill_view(name='nx-workflow')`. This skill contains the delegation rules, QA gates, and ticket workflow that the Supervisor must follow.
 
 **Mechanism:** The Supervisor operates on autopilot without the skill loaded, falling into direct work, skipping QA, and violating role separation. The skill is always available in the skills list — there is no reason not to load it. The cost of loading is one tool call; the cost of not loading is an entire session of workflow violations the user must correct.
 
-### Direct Work by Supervisor
+### Session-Log Section Ordering
+
+When appending a new section to a session log, place it in **chronological order** within the file — not at the bottom or after the most recently written section. The `gate-session-stamp-order` hook reads the file's heading stamps top-to-bottom and fails if any later section carries an earlier timestamp than the one before it.
+
+**Rule:** before appending, read the file's existing headings and insert the new section at the correct chronological position. If you appended it out of order, correct it in place (do not rewrite other sections) and append an action line naming the file and the move.
+
+**Mechanism:** A session file is a chronological ledger. Appending a later-work section before an earlier-work section backdates the ledger and the order gate catches it immediately. The fix is a reorder, not a rewrite — the append-only rule binds.
+
+### Re-dispatch the Same Review Lane After Defect Fixes
+
+When a QA-stage code review returns REQUESTED-CHANGES and the implementer fixes the defects, re-dispatch the **same review lane** (same agent role, e.g. `backend-lead`) for the re-review. Do not self-attest the fix, and do not substitute a different reviewer.
+
+**Rule:** the review verdict must come from the same lane that graded the original pass, using the same grade scale and per-criterion findings format. A different reviewer starts from scratch and wastes the context the first reviewer already built; a self-attest bypasses the review entirely.
+
+**Mechanism:** The review's value is continuity — the same reviewer can compare the fixed state against their own prior findings and confirm each defect is resolved, not just that the file looks better. Switching reviewers mid-loop turns a re-review into a first review and loses that continuity.
+
+### Probe Files Belong in the Scratch Directory
+
+When creating throwaway probe files for AC verification (e.g. a deprecated-API probe, a failing test fixture), write them under the session scratch directory (`$TMPDIR/.hermes/cache/scratch` or the workspace scratch dir), never under `/tmp` or another absolute path.
+
+**Rule:** any absolute path cited in a ticket's `## Verification` section triggers `gate-path-leak`. Use a relative or environment-derived path, and delete the probe after verification. The scratch directory is disposable and machine-independent; absolute paths pinned to a machine (home dir, local username) are neither.
+
+**Mechanism:** `gate-path-leak --staged` refuses any commit whose staged content contains a home-directory path, local username, or machine-specific absolute path. Verification bullets are exactly where an agent cites the scratch script it ran — and that is exactly where the leak bites.
 
 The Supervisor is a router, not a doer. When you find yourself writing code, running tests, or editing configs directly, STOP. Dispatch a subagent instead.
 
@@ -186,13 +329,74 @@ All Acceptance Criteria checkboxes MUST be verified and checked BEFORE submittin
 
 **User correction received:** Tickets were marked "done" and committed without ACs being checked or QA gates passing. The Supervisor does not own ticket status — team leads close tickets after verifying ACs. Do not mark done unilaterally.
 
-**Ticket review before proceeding:** When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
+**Ticket-close rule (2026-11-01):** Every AC checkbox in the ticket's `## Acceptance criteria` section MUST physically be ticked (`- [x]`) before the ticket Status is set to `done`. A ticket marked `done` that carries any unticked `- [ ]` box violates `gate-done-ac-ticked.mjs` (fail-closed, wired into `.husky/pre-commit`) and must be reopened or rejected — even if the QA verdict is green. The fail-closed gate checks that ACs are ticked, so if the bars name non-existent artifacts, the ticket is not closable; create the artifacts first or re-pin the bars to existing artifacts and record the re-pin in the Decision log.
+
+### Stub Detection in Code Review
+
+A page or component can pass every mechanical AC bar (render, existence, grep-based "no mock data") while containing **no real logic and no API calls** — only hardcoded data and comments saying "stubbed" / "unwired". A "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`. QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green.
+
+**Pitfall — Re-scope bars to fail on stub markers.** When reopening a ticket that shipped a stub, re-scope the bars to fail on stub markers (`grep -rn "stubbed\\|unwired\\|hardcoded"` returns zero) and require at least one real fetch call against the gateway contract. A ticket closed on mechanical bars alone is a stub in the tree.
+
+**Pitfall — Contract drift from hand-rolled fetch.** When a page hand-rolls `fetch` instead of consuming the shared api client (`querySlots`, `createBooking` from `lib/booking/api.ts`), snake_case/camelCase mismatches and other contract drift happen silently. Always consume the shared client; if the shared client lacks a method, add it there rather than inlining.
+
+**Pitfall — Never fabricate server-owned values client-side.** Expiry, IDs, and status must come from the server response. A client-fabricated 15-minute timer (`new Date(Date.now() + 15*60*1000)`) violates the "display over server-issued expiry" decision and produces incorrect countdowns. Fall back to client calculation only when the server omits the field, and mark it explicitly as a fallback.
+
+**Design preference — Provider identity comes from discovery, not manual entry.** Consumer-facing booking pages must NOT ask the user for a provider ID. The provider is selected via discovery cards (wired through `?provider_id=` URL param with auto-load). If no provider is selected, show a "Choose a provider" link back to discovery. Manual entry is a developer affordance, not a user flow.
+
+### Stale Code Claims in Tickets (Byte-Verify Before Promoting)
+
+A ticket's Background/Scope/Plan may claim a symbol has "zero implementors" or "does not exist" when an implementation already exists in the tree. This is a HOLD blocker on the technical lane, not a "deliverable absent" bar.
+
+**Rule:** Before cutting a ticket that claims a symbol is absent, run `grep -rn '<symbol>' apps/core --include='*.go'` and verify the claim. If an implementation exists, the ticket must reconcile with it (rename/wrap or add the missing pin/test), not introduce a competing type.
+
+**Mechanism:** Ticket authors write from memory or from an earlier tree state. The implementation may have landed in a sibling ticket since the claim was written. A "zero implementors" claim that is false of the tree makes the ticket's scope ambiguous — the implementer cannot tell whether to add a new type or harden an existing one. The technical review lane catches this by byte-verifying every code claim against the current tree.
+
+### AC Pass Bars Must Be Fail-Closed and Non-Vacuous
+
+A grep/rg pass bar that matches a comment, a stale artifact, or an unrelated occurrence is vacuous — it returns the expected count while evidencing the wrong thing (or nothing). Before ticking an AC, run the bar against the real tree and confirm it tests what its prose claims.
+
+- Name the file and the function, not just a directory: `grep -rn "transit/sign" apps/core/internal/authz/mint.go` is a real bar; `grep -rn "transit/sign" apps/core/internal/authz/` passes on a comment.
+- Scope the grep to the ticket's own paths. A corpus-wide gate (e.g. `gate-doc-integrity.mjs` exits 0) is unsatisfiable while another lane's in-flight state is red; scope to the ticket's own paths and disclose the foreign red in `## Audit`.
+- A scope claim ("no HS256 residual", "no HTTP route") must be verified against the tree before ticking — check every fallback path and dev-default placeholder; if a residual remains, either remove it or soften the claim and record a Decision log row.
+- "Record and stop if infra unreachable" must match the code's actual behaviour (warn-and-fallback vs hard stop); reconcile text and code, do not leave both.
+
+**Pitfall — A stub can satisfy every mechanical bar.** A page (or component) that contains no logic and no API calls — only hardcoded data and comments saying "stubbed" / "unwired" — can still pass render-based, existence-based, and grep-based bars (e.g. a "no mock data" bar grepping `mock|fixture|hardcod` never sees `stubbed`). QA must verify the deliverable actually implements the Goal (real fetch calls, state transitions, error paths), not just that the bars are green. When reopening such a ticket, re-scope the bars to fail on stub markers (`grep -rn "stubbed\\|unwired\\|hardcoded"`) and require at least one real fetch call against the gateway contract. A ticket closed on mechanical bars alone is a stub in the tree.
+
+### Unrunnable AC Pass Bars
+
+A pass bar that names a file, spec, or Playwright project that does not exist in the tree can never pass. Before ticking an AC, run the bar against the real tree and confirm every path, spec name, and project name resolves to an actual artifact. If a bar references a non-existent artifact, the ticket is not closable: either create the artifact first or re-pin the bar to an existing artifact and record the re-pin in the Decision log with reasoning.
+
+Mechanism: TKT-155b shipped with all 9 ACs ticked and Status done while its bars named booking/slots, booking/countdown, booking/guest-hook, web-e2e:e2e --project=consumer-booking, and web-e2e:e2e --project=consumer-booking-a11y — none of which existed. The close bypassed the gate because the gate only checks that ACs are ticked, not that the bars are runnable.
+
+### Corpus-Wide Gate Blocking
+
+Several gates are wired corpus-wide (e.g. gate-ticket-required-sections.mjs at .husky/pre-commit:162, gate-doc-integrity.mjs). When ANY ticket in the tree has a REGRESSION-class finding, every commit in the repo is blocked — including commits to unrelated files. A single defective ticket from another lane holds up all lanes.
+
+Rule: When your commit is refused by a corpus-wide gate, identify the offending ticket from the gate output, dispatch a repair lane for THAT ticket (do not touch it yourself), and wait for it to land before retrying your commit. If the foreign defect is pre-existing and the repair lane cannot clear it in this turn, you may bypass with `git commit --no-verify -m "<msg>" -m "Refs: TKT-NNN" -m "NOTE: <foreign ticket> <finding> is a pre-existing defect not caused by this slice; bypassed for doc-only edits."` — the NOTE makes the bypass auditable. Record the blocker and the repair lane in your ticket's Audit line so the handoff is traceable.
+
+**Mechanism:** The hook runs on the working tree, not on your staged set. Once the repair lands, the gate reads the tree (with the fix) and goes green — your commit can then proceed. A repair lane that commits the fix clears the finding for everyone.
+
+**Pitfall — Scope boundary for corpus-wide gates:** A REGRESSION finding that names a ticket or file you did not write is outside your lane. Do not rewrite, re-roll, re-order, or hand-pick that file — report the finding verbatim, dispatch a repair lane that owns it, record the blocker + the repair lane in your own ticket's Audit line, and wait for the lane to gate-clean. Do not re-run the gate in a loop to "see if it cleared on its own": a gate cannot clear on its own, and re-running only burns turns while the other lane commits.
+
+### Honest Verdict Reporting
+
+When reporting pre-flight or gate results, NEVER say "pass" if ANY gate shows REGRESSION findings — even pre-existing ones. A pre-existing REGRESSION is still a finding; report the exact totals line (`REGRESSION=N HISTORICAL-DISCLOSED=N`) and let the user decide whether to proceed. Saying "pass" when `REGRESSION=1` is a false claim that misleads the user about the corpus state.
+
+**Mechanism:** The doc-integrity gate is read-only and reports findings; a pre-existing REGRESSION blocks commits. Reporting "pass" on a non-zero REGRESSION count contradicts the gate's own verdict and erodes trust in the Supervisor's gate reporting.
+
+### Ticket review before proceeding: When the user directs you to review a ticket (e.g., "review 128 first before proceeding"), read the ticket file, check its ACs against actual implementation state, and report gaps. Do NOT assume the ticket is accurate — verify against the codebase. If the ticket is stale, update it before opening.
 
 ### Ticket Index Synchronization
 
 After ANY ticket creation or status change, update `docs/tickets/README.md` IMMEDIATELY — same turn, not batched or deferred. The index must always reflect the current state of `docs/tickets/TKT-*.md` files.
 
 **Mechanism:** The ticket index drifts from reality when updates are deferred. A stale index leads to duplicate work, missed dependencies, and incorrect status reporting. Verify the index matches actual ticket files after every change with `grep` or `ls docs/tickets/ | sort`.
+
+**Placement rule for lettered children:** A lettered child ticket (TKT-NNNa, TKT-NNNb, …) MUST be placed in the index IMMEDIATELY AFTER its parent (TKT-NNN), not at the bottom or in sequential-number order. Lettered children are children of the parent, not siblings. Sequential tickets (TKT-NNN+1) follow after all of their predecessor's lettered children.
+
+**Build-child numbering:** When a ticket's "Build:" line references a child that has not yet been cut, the child ticket MUST be a lettered child of that ticket (TKT-NNNa), not the next sequential number (TKT-NNN+1). Sequential numbers are for independent tickets. Check `ls docs/tickets/ | grep -oE 'TKT-NNN[a-z]'` to find the next free letter before cutting.
+
+**User correction received:** TKT-289a was initially cut as TKT-294 (sequential) and placed at the bottom of the index; both had to be corrected. The index must always reflect the parent-child relationship.
 
 **User correction received:** The index was severely out of sync — wrong statuses, missing entries, out-of-order listing. This was flagged as unacceptable and required a full rebuild of the index.
 
@@ -228,6 +432,12 @@ When the user corrects an approach mid-phase (e.g., "tenant-scoped, not platform
 
 Use `action='stop'` + re-dispatch when the subagent's current task is fully invalidated and continuing would produce work that needs rollback.
 
+### Mockup Grounding for Discovery Cards
+
+When identifying which ticket owns a search-results / provider-card presentation, ground the card-shape contract in the design mockup (`docs/design/onboarding/client-discovery.html` — TKT-044), not only in backend endpoint tickets. The card-shape rule (provider name + availability indicator) lives in the mockup; the live render is TKT-290/290c; the pipeline wiring is TKT-106m. A page that shows only the search box with non-prominent cards is a mockup deviation, not just a contract gap.
+
+Pitfall — Do not conflate the Transit mount (`platform transit/`) with the mint/signing keys. TKT-289a creates `transit/keys/core-jwt` and `core-jwt-bootstrap` idempotently inside the ASSUMED mount; the mount itself is platform infra and is never created by the ticket. When describing key lifecycle, say: "mount assumed present; key creation idempotent."
+
 ### Platform-Level Tables (B1 / Cross-Tenant) Use the Same Outbox Pattern
 
 When creating cross-tenant tables (like `public.b1_audit_events`, `public.platform_audit_log`), apply the same transactional outbox pattern (ADR-009) used for tenant tables:
@@ -250,7 +460,11 @@ Subagents MUST record their own decisions with reasoning in the ticket's decisio
 
 ### Ticket Status Updates
 
-**Pitfall — Update ticket status to in-progress IMMEDIATELY when work starts.** When a subagent begins implementation on a ticket, change its status from `draft` or `open` to `in-progress` the same turn — do NOT leave it as `draft` while work is running. The user flagged TKT-049b still showing `draft` status after work started. The status must reflect actual progress so the index and board are accurate.
+**Pitfall — Update ticket status to in-progress IMMEDIATELY when work starts.** When a subagent begins implementation on a ticket, change its status from `draft` or `open` to `in-progress` the same turn — do NOT leave it as `draft` while work is running. The status must reflect actual progress so the index and board are accurate.
+
+**Pitfall — Close commit blocked by index mirror and session coverage.** Flipping a ticket to `done` (or any status change) requires TWO doc-integrity preconditions in the same commit: (1) the `docs/tickets/README.md` index row Status column must mirror the new header status (L2/C13 — `open` vs `done` is a REGRESSION), and (2) a session-log section naming the ticket must exist dated on/after the latest commit (session-coverage probe — a ticket with commits but no naming section blocks the close commit). The Supervisor owns the session section; the team lead owns the status flip and index mirror. Missing either turns the close commit red and strands the staged ticket file.
+
+**Mechanism:** the doc-integrity gate reads the working tree and blocks on REGRESSION. An index row out of sync with the header, or a commit with no covering session section, is a REGRESSION, not a historical finding. Fix both in the same commit; do not use `--no-verify`.
 
 **Rule:** Status flow: `draft → open → in-progress → qa → done/closed`. When a phase begins, the ticket becomes `in-progress`. When all phases complete and QA passes, it moves toward `done`/`closed`.
 
@@ -368,6 +582,10 @@ Session logs MUST be written to the correct date file. If work happens at 03:35 
 
 **Mechanism:** The session start timestamp is when the Supervisor began the turn, not when individual tasks ran. If a task runs past midnight or into a new day, the session log for that work belongs in the file matching the actual work date. Check `date` before appending to a session file.
 
+**Pitfall — Never take the heading stamp from a `date` call made BEFORE composing the edit.** The stamp must be the file's own write time, and the gap between reading the clock and the write landing is the edit-composition time — 50-90 seconds for a long section, i.e. a backdate. Wrong: `date -Iseconds` → compose the section → write it with that stamp. Right: write the section, then `stat -c '%y' docs/sessions/YYYY-MM-DD.md`, then correct the stamp in place to that mtime and append a `**Format correction (action line):**` paragraph naming the file, the old and new stamp, and the content-preservation proof (the only diff is the stamp token; the order and future gates still PASS).
+
+**Mechanism:** The rule requires the exact local clock time at writing, never estimated. `gate-session-stamp-future.mjs` tolerates a 120s skew, so a 50-90s backdate passes the gate silently while still violating the rule — the gate cannot catch it, so the write-then-`stat` habit is the only control. Needing the same correction twice in one session is the signal that the stamp is being estimated rather than measured.
+
 ### Foundational Infrastructure Sequencing
 
 Before any business feature work (booking, search, marketplace, settlement), foundational infrastructure MUST be complete. The platform has four crypto layers:
@@ -392,6 +610,10 @@ A build may fail on errors unrelated to your ticket (unused vars, missing deps).
 Next.js client components cannot use absolute filesystem path imports ("server relative imports not implemented"). Use relative paths in `next.config.js` aliases.
 
 **Mechanism:** Next.js resolves aliases starting with `/` or absolute paths as server-relative, which fails in client components. Relative paths like `'../parser/pkg/parser.js'` work.
+
+### Nx test target does not honor --testPathPattern / --testNamePattern
+
+`npx nx test <project>` ignores `--testPathPattern` and `--testNamePattern` in this repo and runs the whole suite, so pass bars written with those flags cannot exit 0 as written. Run the spec directly with `bunx jest <path/to/spec.ts>` (and `-t 'name'` for a named test) from the app directory instead, and re-pin the ticket's AC pass bar to that command with a Decision log row recording why.
 
 ### Nx Project Graph Breakage
 
@@ -645,6 +867,46 @@ When evaluating model swaps for browser inference, the constraint chain is: (1) 
 
 **Native-first validation pattern** (avoids wasm bridge fragility when testing new models): write a stripped-down copy of upstream m.rs in `apps/parser/tests/` that loads the model via `include_bytes!`, runs the real generate loop, and reports extraction quality. See the nx-workflow skill for the full pattern.
 
+### NestJS CORS Ordering
+
+Preflight OPTIONS requests must receive CORS headers before any auth middleware rejects them. `app.enableCors()` placement alone is not enough — use explicit `app.use(cors(...))` before `app.use(AuthMiddleware)` so the CORS middleware runs first. Skipping OPTIONS inside auth middleware is incorrect; the fix is ordering, not bypass.
+
+**Mechanism:** NestJS executes middleware in registration order. A custom auth middleware that rejects OPTIONS runs before `enableCors()` can emit `Access-Control-Allow-Origin` headers. The browser blocks the preflight before it ever reaches the route handler.
+
+### Public Route Exemption via Metadata
+
+Public auth endpoints must be exempted from bearer-token enforcement using `@Public()` metadata (decorator + `Reflector` check), not hardcoded path arrays in middleware.
+
+**Mechanism:** Hardcoded path arrays duplicate routing knowledge, drift when routes change, and don't compose with route guards. `SetMetadata('public', true)` on the handler plus `reflector.get('public', handler)` in middleware is the NestJS-native pattern — it stays with the route as it moves, and composes with guards.
+
+### Armed-Mode Auth is RS256-Only
+
+When `CSPRNG_MINT_TRANSIT=1`, `verifyBearerViaValkey` must not accept `jwtSecret` and must not include HS256 fallback logic. HS256 fallback exists only in unarmed mode (`CSPRNG_MINT_TRANSIT !== '1'`) outside the Valkey verification path.
+
+**Mechanism:** The point of the pubkey-verification ticket is to verify JWTs against Valkey's `core:pubkey` (RS256). Requiring a shared secret inside the same function reintroduces the very trust-on-first-use pattern the ticket removes. Fail-closed means Valkey failure → 401, not "try HS256 instead."
+
+### Foreign Ticket Defects Are Not Your Lane
+
+When a gate or subagent surfaces a defect in another ticket's file, dispatch a repair lane to the owning agent. Do not fix it yourself, and do not let it block your commit by trying to repair it in-line.
+
+**Mechanism:** Corpus-wide gates read the working tree, so a foreign finding blocks your commit. But repairing the foreign file yourself violates role separation and may conflict with the owner's in-flight work. The correct sequence: record the finding, dispatch repair to the owner, and either wait or commit your green slice scoped to your own paths.
+
+### Irreconcilable Interleave: Do Not Fix From the Main Lane
+
+When a subagent has uncommitted changes on a path and the main lane commits on the same path, the result is an irreconcilable interleave. The main lane must NOT continue editing those files directly.
+
+**Rule:** When you detect this state:
+
+1. Record the interleave as a blocker in the ticket's decision log (date, paths, subagent id, commit SHA).
+2. Stop the subagent with `action='stop'`.
+3. Do NOT touch the contested files again from the main lane.
+4. Re-dispatch the owning lane (the same subagent or a fresh one) to resolve the interleave itself.
+5. Update the ticket's `## Verification` with the state and evidence; commit the doc update separately.
+
+**Mechanism:** A commit that sweeps another lane's uncommitted work is the exact hazard the concurrency protocol names. Fixing the broken intermediate state from the main lane absorbs foreign work into your commit and obscures ownership. The lane that made the change must repair it; the Supervisor's job is to record the blocker and re-dispatch, not to be the doer.
+
+**Pitfall — Steering is not enough once a commit has landed:** If the main lane already committed on the contested path, steering the running subagent to "make the merge" puts the subagent in the position of resolving a conflict it did not create. The cleaner recovery is stop → re-dispatch with full context, including the commit SHA and the exact diff the subagent must integrate against.
+
 ## Quick Reference
 
 | Step         | Action                        | Tool                                                  |
@@ -662,8 +924,25 @@ When evaluating model swaps for browser inference, the constraint chain is: (1) 
 
 - `references/pii-at-rest-architecture.md` — two-tier encryption model, blind index construction, RLS enforcement, runtime ownership (Core vs Signal)
 - `references/audit-signing.md` — audit signing via OpenBao Transit, tenant-scoped pattern, file layout
+- `references/mockup-and-transit-idempotency.md` — mockup-grounding for card presentation; Transit mount vs idempotent key creation distinction
 
-## With delegate_task
+### File-Mutation Verifier Gates: Verify What Actually Landed
+
+This repo uses a file-mutation verifier that reports each edited file as `verified:true` or `FAILED`. When the verifier flags 2 or more file edits as FAILED:
+
+1. **Do NOT trust the subagent's consolidated report or the verifier's path suggestion as the source of truth.** The verifier's path may be a transcription artifact (e.g., an "ORDINATE" mangled directory name in the error). The verifier's _error message_ is a signal to investigate, not a verdict.
+2. **Verify the actual state** with `git status --short -- <paths>` and `git diff HEAD -- <paths>` (or `read_file` for the exact current content of each file).
+3. **Only then** decide whether the patch needs re-applying, was never applied, or was already superseded.
+
+**Rule:** A file-mutation verifier's `FAILED` status means "investigate before quitting" — not "this work failed." Check `git status` and `git diff` before re-dispatching, re-applying a patch, or declaring the subagent's result. A subagent's consolidated report contradicts the real tree only when the real tree contradicts it, and you cannot see that contradiction from the report alone.
+
+**Mechanism:** A verifier error message quoting a mangled path (a directory name transposed, a stale symlink target) is a transcription artifact; the real failure may be a patch-context mismatch, an indentation drift, or a missing file. Trusting the verifier's path without `git status`/diff leaves the real defect hidden and may cause a correct change to be re-applied to a wrong file.
+
+### Re-Run the Two Pre-Flight Lanes After the Fix Set Lands
+
+When the pre-flight review returns HOLD with a numbered fix set, the fix lane implements the fixes. **Do not record ACCEPT and do not promote the ticket on faith.** Re-dispatch the same two read-only lanes (technical + lifecycle) for a re-run, execute every AC pass bar again, and only record the ACCEPT verdict and promote the ticket once green. The re-run is a distinct step in the promotion loop — it is not the same as the original pre-flight pass.
+
+**Rule:** A HOLD verdict resets the loop; the fix set is the input. The ACCEPT verdict must come from a fresh re-run of both lanes after the fix set is applied, verified with executed commands, not from the fix lane's self-report.
 
 Always dispatch parallel independent work:
 

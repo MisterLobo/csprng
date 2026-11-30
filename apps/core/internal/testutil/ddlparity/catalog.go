@@ -36,6 +36,10 @@ type ForeignKey struct {
 type Catalog struct {
 	Tables      map[string]map[string]Column
 	ForeignKeys map[string][]ForeignKey
+	// Public reports the public-table mode (TKT-103g AC7): the catalog
+	// accepts public.* tables (e.g. public.tenants). The zero value is
+	// the shipped tenant-template mode.
+	Public bool
 }
 
 func NewCatalog() Catalog {
@@ -45,11 +49,20 @@ func NewCatalog() Catalog {
 	}
 }
 
+// NewPublicCatalog returns a Catalog in public-table mode: it accepts
+// public.* CREATE/ALTER statements (schema stripped, matching Bun's
+// schema-qualified model key bun:"table:public.tenants").
+func NewPublicCatalog() Catalog {
+	c := NewCatalog()
+	c.Public = true
+	return c
+}
+
 var (
 	createTableRE = regexp.MustCompile(`(?is)^CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?([a-zA-Z_][a-zA-Z0-9_$]*(?:\.[a-zA-Z_][a-zA-Z0-9_$]*){0,2})\s*\((.*)\)\s*$`)
 	alterTableRE  = regexp.MustCompile(`(?is)^ALTER\s+TABLE\s+([a-zA-Z_][a-zA-Z0-9_$]*(?:\.[a-zA-Z_][a-zA-Z0-9_$]*){0,2})\s+(.+)$`)
 	identifierRE  = regexp.MustCompile(`(?i)^"([a-zA-Z_][a-zA-Z0-9_$]*)"$`)
-	columnTypeRE  = regexp.MustCompile(`(?i)^ALTER\s+COLUMN\s+([a-zA-Z_][a-zA-Z0-9_$]*)\s+TYPE\s+([a-zA-Z0-9_ ]+?)(?:\s+USING\b.*)?$`)
+	columnTypeRE  = regexp.MustCompile(`(?i)^ALTER\s+COLUMN\s+([a-zA-Z_][a-zA-Z0-9_$]*)\s+TYPE\s+([a-zA-Z0-9_ ]+(?:\([^)]*\))?)(?:\s+USING\b.*)?$`)
 	defaultRE     = regexp.MustCompile(`(?i)\bDEFAULT\b`)
 	typeCastRE    = regexp.MustCompile(`(?is)^(.+)::[a-z_][a-z0-9_ ]*(?:\([^)]*\))?$`)
 )
@@ -78,7 +91,7 @@ func (c *Catalog) applyStatement(statement string) error {
 		if match == nil {
 			return fmt.Errorf("parse CREATE TABLE statement: %q", statement)
 		}
-		if !isTemplateTable(match[1]) {
+		if !c.acceptTable(match[1]) {
 			return nil
 		}
 		table := tableIdentifier(match[1])
@@ -97,7 +110,7 @@ func (c *Catalog) applyStatement(statement string) error {
 		if match == nil {
 			return fmt.Errorf("parse ALTER TABLE statement: %q", statement)
 		}
-		if !isTemplateTable(match[1]) {
+		if !c.acceptTable(match[1]) {
 			return nil
 		}
 		return c.applyAlter(tableIdentifier(match[1]), match[2])
@@ -182,6 +195,18 @@ func (c *Catalog) applyAlter(table, operation string) error {
 		if _, exists := columns[column.name]; !exists {
 			columns[column.name] = column.contract
 		}
+		return nil
+	case strings.HasPrefix(upper, "DROP COLUMN"):
+		definition := strings.TrimSpace(operation[len("DROP COLUMN"):])
+		definition = regexp.MustCompile(`(?i)^IF\s+EXISTS\s+`).ReplaceAllString(definition, "")
+		name := columnName(strings.TrimSpace(definition))
+		if name == "" {
+			return fmt.Errorf("%s: malformed DROP COLUMN %q", table, operation)
+		}
+		if _, exists := columns[name]; !exists {
+			return fmt.Errorf("%s DROP COLUMN references unknown column %q", table, name)
+		}
+		delete(columns, name)
 		return nil
 	case strings.HasPrefix(upper, "ADD CONSTRAINT"):
 		definition := strings.TrimSpace(operation[len("ADD CONSTRAINT"):])
@@ -471,6 +496,25 @@ func NormalizeDefault(value string) string {
 		return "now()"
 	}
 	return normalized
+}
+
+// acceptTable reports whether the catalog accepts this qualified table:
+// template mode accepts tenant_template.* only; public mode accepts
+// public.* only.
+func (c *Catalog) acceptTable(qualified string) bool {
+	if c.Public {
+		return isPublicTable(qualified)
+	}
+	return isTemplateTable(qualified)
+}
+
+func isPublicTable(qualified string) bool {
+	for _, part := range strings.Split(qualified, ".") {
+		if strings.EqualFold(unquoteIdentifier(part), "public") {
+			return true
+		}
+	}
+	return false
 }
 
 func isTemplateTable(qualified string) bool {

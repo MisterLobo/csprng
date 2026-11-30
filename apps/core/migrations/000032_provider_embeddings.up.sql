@@ -31,6 +31,31 @@
 --
 -- IDEMPOTENCY: CREATE TABLE IF NOT EXISTS is natively idempotent.
 --
+-- DIMENSION PIN (2026-10-14, in-file amendment — disclosed, see below):
+-- the `embedding` column carries a FIXED dimension, `vector(1536)`, per
+-- docs/architecture/table-schemas.md ("Provider Embeddings (pgvector)":
+-- `embedding vector(1536) NOT NULL` — dimension varies by model). The
+-- UNCONSTRAINED `vector` this file originally carried made its own HNSW
+-- index (statement 2 below) uncreatable: pgvector refuses any vector
+-- index on a dimension-less column — `ERROR: column does not have
+-- dimensions (SQLSTATE 22023)`, reproduced 2026-10-14 on the sanctioned
+-- 15432 venue at vector 0.8.6 (every opclass and both hnsw/ivfflat fail;
+-- `vector(1536)` + hnsw passes). That means this file's up NEVER applied
+-- on ANY venue — a vector-less venue fails at the type, a vector-enabled
+-- venue fails at the index — so no venue holds the old shape and this
+-- amendment is drift-free; there is no later-migration alternative
+-- either, because a chain dies HERE, at this file's own index creation,
+-- and never reaches any follow-up ALTER.
+--
+-- The amended column is exactly Bun's regenerated output for the changed
+-- model (`Embedding []int32, type:vector(1536)` — apps/core/internal/
+-- models/provider_embeddings.go): migrate.NewAutoMigrator(...).CreateSQLMigrations
+-- was re-run 2026-10-14 against a throwaway database on the 15432 venue
+-- (the 000034-header recipe) and emits `"embedding" vector(1536) NOT NULL`
+-- verbatim. The HNSW index statement below is unchanged (Bun does not
+-- model indexes; it is now creatable because the column has dimensions).
+-- Model + SQL land in the same commit per migration-policy Go-first.
+--
 -- Naming note: the template schema is addressed as bare `tenant_template`
 -- (the executable form per the 000020 header; three-part names are
 -- rejected by Postgres).
@@ -42,7 +67,7 @@
 CREATE TABLE IF NOT EXISTS tenant_template.provider_embeddings (
     "id" uuid NOT NULL DEFAULT gen_random_uuid(),
     "provider_id" uuid NOT NULL,
-    "embedding" vector NOT NULL,
+    "embedding" vector(1536) NOT NULL,
     "model_version" text NOT NULL,
     "model_dimension" integer NOT NULL,
     "is_stale" BOOLEAN NOT NULL DEFAULT false,

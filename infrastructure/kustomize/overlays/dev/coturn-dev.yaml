@@ -1,0 +1,33 @@
+# TKT-207k — dev-only coturn carrier patch (R2, R4, R9). Same runtime Secret
+# key as the signal deployment, so the minter and coturn agree. The render
+# script is packed into a ConfigMap by kustomization.yaml and mounted at
+# /usr/local/bin/render-coturn-config.sh; it fails closed before writing
+# static-auth-secret into coturn's config and execs turnserver.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: coturn
+spec:
+  template:
+    spec:
+      containers:
+        - name: coturn
+          env:
+            - name: CSPRNG_TURN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: csprng-turn-secret
+                  key: static-auth-secret
+          command:
+            - /usr/local/bin/render-coturn-config.sh
+          volumeMounts:
+            - name: coturn-dev-render
+              mountPath: /usr/local/bin/render-coturn-config.sh
+              subPath: render-coturn-config.sh
+              readOnly: true
+      volumes:
+        - name: coturn-dev-render
+          configMap:
+            name: coturn-dev-render
+            # 493 decimal == 0755: the render script is exec'd directly.
+            defaultMode: 493

@@ -1,0 +1,55 @@
+[
+  { "msgid": 44, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 45,
+    "type": "log",
+    "text": "[Fast Refresh] done in 259ms (1 args)"
+  },
+  {
+    "msgid": 46,
+    "type": "warn",
+    "text": "You may test your Stripe.js integration over HTTP. However, live Stripe.js integrations must use HTTPS. (1 args) [2 times]"
+  },
+  {
+    "msgid": 48,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)"
+  },
+  {
+    "msgid": 49,
+    "type": "warn",
+    "text": "Origin trial controlled feature not enabled: 'tools'. (0 args)"
+  },
+  {
+    "msgid": 50,
+    "type": "warn",
+    "text": "[Stripe.js] Your Elements integration is using an older API. We recommend migrating to the Checkout Sessions API to reduce code, maintenance, and tokens (for AI agents). Additionally, you can easily turn on advanced features like Adaptive Pricing.\nView migration guide: https://docs.stripe.com/payments/payment-element/migration-ewcs (2 args)"
+  },
+  {
+    "msgid": 51,
+    "type": "error",
+    "text": "Failed to load resource: the server responded with a status of 404 (Not Found) (0 args)"
+  },
+  {
+    "msgid": 52,
+    "type": "warn",
+    "text": "[Stripe.js] If you are testing Apple Pay or Google Pay, you must serve this page over HTTPS as it will not work over HTTP. Please read https://stripe.com/docs/stripe-js/elements/payment-request-button#html-js-prerequisites for more details. (2 args)"
+  },
+  {
+    "msgid": 53,
+    "type": "warn",
+    "text": "[Stripe.js] You have not registered or verified the domain, so the following payment methods are not enabled in the Payment Element: \n\n- apple_pay\n\nPlease follow https://stripe.com/docs/payments/payment-methods/pmd-registration to register and verify the domain. (2 args)"
+  },
+  { "msgid": 54, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 55,
+    "type": "log",
+    "text": "[Fast Refresh] done in 1009ms (1 args)"
+  },
+  { "msgid": 56, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 57,
+    "type": "log",
+    "text": "[Fast Refresh] done in 304ms (1 args)"
+  }
+]

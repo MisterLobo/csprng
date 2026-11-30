@@ -1,0 +1,97 @@
+VERBATIM UI MESSAGES — TKT-207ao AC16/AC17 quick run
+Captured via page-side innerText and a11y snapshots; both peers in-call, neither left/ended.
+
+ALICE (page 14, isolatedContext=proof-alice), URL http://localhost:3000/session/bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+←
+
+bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+
+LIVE
+00:01:26
+Excellent
+Show navigation
+⚙
+⋯
+You
+Remote participant
+
+router_id: bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+connection_state: connected
+rtp_counters: in=1 out=1
+
+🎙
+Mute
+📷
+Camera
+🖥
+Share
+▦
+Workflow
+💬
+Chat
+●
+Record
+📝
+Transcript
+⋯
+More
+📞
+End
+
+PROVIDER2 (page 15, isolatedContext=proof-provider2), URL http://localhost:3000/session/bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+←
+
+bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+
+LIVE
+00:00:57
+Excellent
+Show navigation
+⚙
+⋯
+You
+Remote participant
+
+router_id: bf33d34c-0e34-49eb-a9fb-0ae882e49c74
+connection_state: connected
+rtp_counters: in=1 out=1
+
+🎙
+Mute
+📷
+Camera
+🖥
+Share
+▦
+Workflow
+💬
+Chat
+●
+Record
+📝
+Transcript
+⋯
+More
+📞
+End
+
+Video tiles per peer at capture: 2 <video> elements, both paused=false, readyState=4, tracks audio:live + video:live.
+A11y snapshots: after-alice.txt, after-provider2.txt (verbatim role/name tree).
+
+AC BAR OUTPUTS — CSPRNG_207AO_LOG_SINCE=2026-11-29T08:55:27Z, run verbatim from docs/tickets/TKT-207ao-signal-consumer-handle-lifetime.md
+=== AC15 ===
+GRANTS=4 FAILED=0
+AC15_EXIT=0
+=== AC16 ===
+DROPS=0
+AC16_EXIT=0
+=== AC17 ===
+CLOSES=0
+AC17_EXIT=0
+=== AC4 ===
+consume=4 drop=0 close=0
+OK
+AC4_EXIT=0
+=== END ===

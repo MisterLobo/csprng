@@ -1,0 +1,116 @@
+import { RequestMethod } from '@nestjs/common';
+import { PATH_METADATA, METHOD_METADATA } from '@nestjs/common/constants';
+import { Test } from '@nestjs/testing';
+import { BookingModule } from './booking.module';
+import { BookingController } from './booking.controller';
+import {
+  BOOKING_GRPC_CHANNEL,
+  BOOKING_JOURNEY_GRPC_CLIENT,
+} from './booking-grpc-tokens';
+import {
+  AVAILABILITY_GRPC_CHANNEL,
+  AVAILABILITY_GRPC_CLIENT,
+} from '../availability/availability-grpc-tokens';
+import { AvailabilityController } from '../availability/availability.controller';
+
+/**
+ * Booking route registration (TKT-051a AC13/AC20).
+ *
+ * The browser contract is a SET of six paths under the global `api` prefix.
+ * The tenant-agnostic payment webhook lane was retired (TKT-354, user ruling
+ * 2026-11-12): the six booking/slots paths are the complete served set. This
+ * asserts the real `BookingModule` registers controllers that compose EXACTLY
+ * those paths — not a vacuous "class exists" check.
+ */
+
+interface RouteEntry {
+  method: string;
+  path: string;
+}
+
+/** Read Nest's route metadata and compose the browser path (`api` prefix). */
+function routesOf(controller: any): RouteEntry[] {
+  const base: string = Reflect.getMetadata(PATH_METADATA, controller) ?? '';
+  const prototype = controller.prototype;
+  const routes: RouteEntry[] = [];
+
+  for (const name of Object.getOwnPropertyNames(prototype)) {
+    if (name === 'constructor') continue;
+    const handler = prototype[name];
+    if (typeof handler !== 'function') continue;
+
+    const path = Reflect.getMetadata(PATH_METADATA, handler);
+    const method = Reflect.getMetadata(METHOD_METADATA, handler);
+    if (path === undefined || method === undefined) continue;
+
+    const joined = [base, path]
+      .filter((segment) => segment !== '')
+      .join('/')
+      .replace(/\/+/g, '/')
+      .replace(/^\/|\/$/g, '');
+    // main.ts mounts everything under the global `api` prefix.
+    const full = `/${['api', joined].filter(Boolean).join('/')}`;
+    routes.push({
+      method: RequestMethod[method as number],
+      path: full.replace(/:bookingId/g, '{id}').replace(/:booking_id/g, '{id}'),
+    });
+  }
+  return routes;
+}
+
+describe('Booking route registration (TKT-051a AC13/AC20)', () => {
+  let routes: RouteEntry[];
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [BookingModule],
+    })
+      // No network: only the DI graph / controller registration is under test.
+      .overrideProvider(BOOKING_GRPC_CHANNEL)
+      .useValue({})
+      .overrideProvider(AVAILABILITY_GRPC_CHANNEL)
+      .useValue({})
+      .overrideProvider(BOOKING_JOURNEY_GRPC_CLIENT)
+      .useValue({})
+      .overrideProvider(AVAILABILITY_GRPC_CLIENT)
+      .useValue({})
+      .compile();
+
+    // Registration is real: the module resolves the controllers.
+    expect(moduleRef.get(BookingController)).toBeInstanceOf(BookingController);
+    // The slots controller comes from the imported AvailabilityModule; a real
+    // app registers it alongside the booking controllers.
+    expect(
+      moduleRef.get(AvailabilityController, { strict: false }),
+    ).toBeInstanceOf(AvailabilityController);
+    await moduleRef.close();
+
+    routes = [
+      ...routesOf(BookingController),
+      ...routesOf(AvailabilityController),
+    ];
+  });
+
+  it('registers the six AC13 browser paths with the right verbs', () => {
+    const expected: RouteEntry[] = [
+      { method: 'GET', path: '/api/v1/availability/slots' },
+      { method: 'POST', path: '/api/v1/bookings' },
+      { method: 'GET', path: '/api/v1/bookings/{id}' },
+      { method: 'POST', path: '/api/v1/bookings/{id}/confirm' },
+      { method: 'POST', path: '/api/v1/bookings/{id}/reject' },
+      { method: 'POST', path: '/api/v1/bookings/{id}/cancel' },
+    ];
+
+    for (const route of expected) {
+      expect(routes).toEqual(
+        expect.arrayContaining([expect.objectContaining(route)]),
+      );
+    }
+  });
+
+  it('registers NO webhook route: the webhook lane is retired (TKT-354)', () => {
+    for (const route of routes) {
+      expect(route.path.startsWith('/api/v1/webhooks/')).toBe(false);
+    }
+  });
+});

@@ -1,0 +1,37 @@
+# Staging overlay - pre-production cluster
+# (Same Helm-free pattern as ../../dev: runtime apps from ../../base plus
+# shared infra from ../../infra; no namePrefix — workloads keep bare names.)
+#
+# Wired into Tilt via --staging (TKT-386): setup-local.sh --staging hands off
+# to Tilt `staging` mode, which loads this overlay instead of overlays/infra.
+# Can still be applied manually:
+#   kubectl apply -k infrastructure/kustomize/overlays/staging
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: csprng
+
+resources:
+  - ../../base
+  - ../../infra
+
+# TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — keeps the
+# environment marker on pods/services but OUT of Deployment/StatefulSet
+# selectors, so applying on the same cluster as overlays/infra does not trip
+# `spec.selector field is immutable`.
+labels:
+  - pairs:
+      environment: staging
+    includeSelectors: false
+
+images:
+  - name: csprng/gateway
+    newTag: staging
+  - name: csprng/core
+    newTag: staging
+  - name: csprng/signal
+    newTag: staging
+  - name: csprng/ai
+    newTag: staging
+  - name: csprng/ops
+    newTag: staging

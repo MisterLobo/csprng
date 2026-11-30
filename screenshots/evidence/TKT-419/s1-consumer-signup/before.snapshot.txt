@@ -1,0 +1,28 @@
+uid=1_0 RootWebArea "CSPRNG" url="http://localhost:3000/auth/register"
+  uid=1_1 banner
+    uid=1_2 link "CSPRNG home" url="http://localhost:3000/"
+      uid=1_3 "csprng"
+      uid=1_4 "."
+    uid=1_5 navigation "Main navigation"
+      uid=1_6 link "Home" url="http://localhost:3000/"
+      uid=1_8 link "Sign in" url="http://localhost:3000/auth/login"
+      uid=1_10 link "Get started" url="http://localhost:3000/auth/register"
+    uid=1_12 button "Switch to light mode"
+  uid=1_13 main
+    uid=1_14 heading "Create Account" level="1"
+    uid=1_15 "Join the platform with privacy-first authentication"
+    uid=1_16 form
+      uid=1_17 "Full name"
+      uid=1_18 textbox "Full name" required
+      uid=1_19 "Email"
+      uid=1_20 textbox "Email" required
+      uid=1_21 "Password"
+      uid=1_22 textbox "Password" required
+      uid=1_23 checkbox "I agree to the Terms of Service"
+      uid=1_24 "I agree to the Terms of Service"
+      uid=1_25 button "Create Account"
+    uid=1_26 "Your password never leaves your device — pure OPAQUE PAKE authentication"
+    uid=1_27 "Already have an account? "
+    uid=1_28 link "Sign in" url="http://localhost:3000/auth/login"
+  uid=1_30 button "Open Next.js Dev Tools" expandable haspopup="menu"
+  uid=1_31 alert atomic live="assertive" relevant="additions text"

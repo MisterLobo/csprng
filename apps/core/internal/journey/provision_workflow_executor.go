@@ -39,7 +39,7 @@ type ExecutorStart struct {
 // Steps holds settled records in activity order; live (in-flight)
 // steps derive "in_progress" from position — len(Steps) indexes the
 // currently running activity in the canonical sequence (infra steps
-// then seed), which the handler slice maps onto steps[].
+// then the final email send), which the handler slice maps onto steps[].
 type WorkflowSnapshot struct {
 	WorkflowID string
 	Input      ProvisionWorkflowInput
@@ -74,33 +74,28 @@ type ExecutorDeps struct {
 	// RunStep runs one infra step once (single attempt; retry wraps it).
 	// Nil means a provisioner must be supplied via ExecutorDepsFromProvisioner.
 	RunStep func(ctx context.Context, step provision.StepName, slug string) error
-	// CompleteSeed runs the founder grant-then-revoke rule once.
-	CompleteSeed func(ctx context.Context, tenantID, slug, creatorUserID string) error
+	// SendEmail runs the final noop invite-email send once. The
+	// composition root injects the TKT-099 EmailSender seam; nil is a
+	// silent no-op for legacy/test constructors.
+	SendEmail func(ctx context.Context, tenantID string) error
 	// Retry is the per-activity policy; zero value means DefaultRetryPolicy.
 	Retry RetryPolicy
 }
 
-// ExecutorDepsFromProvisioner adapts one *provision.DefaultProvisioner
-// (or any Seeder + step runner) to ExecutorDeps: infra activities call
+// ExecutorDepsFromProvisioner adapts a step runner (production:
+// *provision.DefaultProvisioner) to ExecutorDeps: infra activities call
 // RunStep in-process — the CLI's co-caller per the TKT-049 provisioner
-// clarification — and the seed activity enforces the TKT-080
-// grant-before-revoke rule via provision.CompleteSeed.
+// clarification. The retired grant step (TKT-377) is not part of this
+// adapter; the final email step is injected separately by the caller.
 func ExecutorDepsFromProvisioner(
 	runner interface {
 		RunStep(ctx context.Context, step provision.StepName, slug string) error
 	},
-	seeder provision.Seeder,
 	retry RetryPolicy,
 ) ExecutorDeps {
 	return ExecutorDeps{
 		RunStep: runner.RunStep,
-		CompleteSeed: func(ctx context.Context, tenantID, slug, creatorUserID string) error {
-			return provision.CompleteSeed(ctx, seeder, provision.SeedRequest{
-				TenantID: tenantID,
-				UserID:   creatorUserID,
-			})
-		},
-		Retry: retry,
+		Retry:   retry,
 	}
 }
 
@@ -208,25 +203,11 @@ func (e *InProcessExecutor) Wait(ctx context.Context, workflowID string) (Workfl
 // request's 202 already returned; cancellation of the HTTP request must
 // not cancel provisioning) and settles the record.
 func (e *InProcessExecutor) execute(id string, run *execRun) {
-	retry := e.deps.Retry.withDefaults()
-	if retry.Retryable == nil {
-		// Default still retries infra errors; the seed layer
-		// short-circuits deferral per-activity (see below).
-		r := retry
-		outer := r.Retryable
-		r.Retryable = func(err error) bool {
-			if outer != nil && !outer(err) {
-				return false
-			}
-			return seedRetryable(err)
-		}
-		retry = r
-	}
-	invoke := retry.Invoke(e.Sleep)
+	invoke := e.deps.Retry.withDefaults().Invoke(e.Sleep)
 
 	deps := WorkflowDeps{
-		RunStep:      e.deps.RunStep,
-		CompleteSeed: e.deps.CompleteSeed,
+		RunStep:   e.deps.RunStep,
+		SendEmail: e.deps.SendEmail,
 		Observe: func(sr StepResult) {
 			e.mu.Lock()
 			run.steps = append(run.steps, sr)
@@ -236,7 +217,7 @@ func (e *InProcessExecutor) execute(id string, run *execRun) {
 
 	// Guard against nil work funcs (miswired executor): fail fast with a
 	// recorded step instead of panicking the goroutine.
-	if deps.RunStep == nil || deps.CompleteSeed == nil {
+	if deps.RunStep == nil {
 		e.settle(id, run, WorkflowResult{
 			TenantID: run.input.TenantID,
 			Slug:     run.input.Slug,
@@ -244,7 +225,7 @@ func (e *InProcessExecutor) execute(id string, run *execRun) {
 				Name:     string(provision.OrderedSteps[0]),
 				Activity: ActivityProvisionStep,
 				Status:   StepFailed,
-				Error:    "executor miswired: nil RunStep or CompleteSeed",
+				Error:    "executor miswired: nil RunStep",
 			}},
 		})
 		return

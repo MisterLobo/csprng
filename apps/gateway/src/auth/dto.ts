@@ -457,6 +457,16 @@ export interface WrappedKeysFetchRequest {
  * column. An empty value therefore reads exactly like an absent one —
  * "do not write" — which is the non-clobbering direction: neither can
  * overwrite a sealed identity wrap with an empty blob.
+ *
+ * TKT-125u: `wrappedOwnDataKey` / `wrappedOwnDataKeyNonce` /
+ * `ownDataKekSalt` are the own-data bundle, absent on a pre-ticket
+ * client. Absence is a legal body shape for the identical reason, but
+ * the write semantics differ from 7-8: Core writes the three under ONE
+ * presence predicate, so a PARTIAL body (one or two of the three) is a
+ * shape failure in Core, not a 400 here. The parser therefore maps each
+ * of the three independently — absent or empty to undefined, never to a
+ * fabricated value and never to a validation failure — and the shape
+ * judgement belongs to the writer that can see the stored row.
  */
 export interface WrappedKeysStoreRequest {
   kind: 'store';
@@ -468,6 +478,9 @@ export interface WrappedKeysStoreRequest {
   rootkekWrapSalt: Buffer;
   wrappedKekIdentity?: Buffer;
   wrappedKekIdentityNonce?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }
 
 /** `POST /api/v1/auth/wrapped-keys` request: fetch or store leg. */
@@ -555,6 +568,18 @@ export function parseWrappedKeysBody(
   const wrappedKekIdentityNonce = decodeBase64Field(
     record['wrapped_kek_identity_nonce'],
   );
+  // TKT-125u positions 9-11 are OPTIONAL on the identical reasoning to
+  // 7-8: absent is a pre-ticket client's legal shape, and an empty
+  // string decodes to null for the same "do not write" reason. They are
+  // NOT added to the denial above (still scoped to 1-5) and they are NOT
+  // rejected as a partial bundle here — the three travel independently
+  // to Core, which owns the one-presence-predicate shape judgement
+  // because only Core can see the stored row a mixed write would tear.
+  const wrappedOwnDataKey = decodeBase64Field(record['wrapped_own_data_key']);
+  const wrappedOwnDataKeyNonce = decodeBase64Field(
+    record['wrapped_own_data_key_nonce'],
+  );
+  const ownDataKekSalt = decodeBase64Field(record['own_data_kek_salt']);
   return {
     input: {
       kind: 'store',
@@ -566,6 +591,9 @@ export function parseWrappedKeysBody(
       rootkekWrapSalt,
       ...(wrappedKekIdentity ? { wrappedKekIdentity } : {}),
       ...(wrappedKekIdentityNonce ? { wrappedKekIdentityNonce } : {}),
+      ...(wrappedOwnDataKey ? { wrappedOwnDataKey } : {}),
+      ...(wrappedOwnDataKeyNonce ? { wrappedOwnDataKeyNonce } : {}),
+      ...(ownDataKekSalt ? { ownDataKekSalt } : {}),
     },
   };
 }
@@ -649,6 +677,62 @@ export function toWrappedKeysResponse(blobs: {
 }
 
 /**
+ * TKT-051o provider keypair store: `POST /api/v1/auth/provider-wrapped-keys`.
+ *
+ * The edge body is lowercase snake_case, no `kind`, no provider id,
+ * no `user_id`: `{ pubkey, wrapped_privkey, wrapped_privkey_nonce,
+ * kek_salt }` — all four required, base64-decoded via
+ * `decodeBase64Field`, any missing/empty/undecodable value is a 400.
+ * The response carries stored lengths only (no key bytes echoed):
+ * `{ pubkey_len, wrapped_privkey_len, wrapped_privkey_nonce_len,
+ * kek_salt_len }`. Identity is the bearer (Core resolves the row
+ * from the claim); the blobs are opaque (never unwrapped/derived/
+ * logged), forwarded verbatim as raw proto `bytes` on the Core leg.
+ */
+export interface ProviderWrappedKeysStoreRequest {
+  pubkey: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
+}
+
+export function parseProviderWrappedKeysBody(
+  body: unknown,
+): { input: ProviderWrappedKeysStoreRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  const record = body as Record<string, unknown>;
+  const pubkey = decodeBase64Field(record['pubkey']);
+  const wrappedPrivkey = decodeBase64Field(record['wrapped_privkey']);
+  const wrappedPrivkeyNonce = decodeBase64Field(
+    record['wrapped_privkey_nonce'],
+  );
+  const kekSalt = decodeBase64Field(record['kek_salt']);
+  if (!pubkey || !wrappedPrivkey || !wrappedPrivkeyNonce || !kekSalt) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'provider wrapped key blobs must be base64 bytes',
+      },
+    };
+  }
+  return {
+    input: { pubkey, wrappedPrivkey, wrappedPrivkeyNonce, kekSalt },
+  };
+}
+
+/** `POST /api/v1/auth/provider-wrapped-keys` response: stored lengths only. */
+export interface ProviderWrappedKeysStoreResponse {
+  pubkey_len: number;
+  wrapped_privkey_len: number;
+  wrapped_privkey_nonce_len: number;
+  kek_salt_len: number;
+}
+
+/**
  * TKT-125n identity edge DTO: `POST /api/v1/auth/identity`.
  *
  * The request carries NO identity fields and NO tenancy — identity is
@@ -663,6 +747,57 @@ export function toWrappedKeysResponse(blobs: {
 /** `POST /api/v1/auth/identity` request: empty (identity is the bearer). */
 export interface IdentityRequest {
   kind: 'identity';
+}
+
+/**
+ * TKT-207x join-ticket edge DTO: `POST /api/v1/auth/join-ticket`.
+ *
+ * The request carries `{ room_id, peer_id }` only — never a `tenant_id`
+ * (the tenant arrives as `x-tenant-id` gRPC metadata, never in the body).
+ * Both fields are opaque wire strings (room join target / fresh per-mint
+ * peer handle); the Gateway never interprets them, only forwards them
+ * verbatim to Core `IssueSessionTicket`. Boundary check only: object body,
+ * both fields non-empty strings. Anything else is a 400.
+ *
+ * The response carries exactly the RPC's two fields as
+ * `{ ticket, expires_at }` — echoing the bearer never happens here;
+ * the bearer travels on the non-cookie `Authorization: Bearer ***`
+ * header (row-4 pinned encoding) and is forwarded as gRPC metadata only.
+ */
+
+export interface JoinTicketRequest {
+  roomId: string;
+  peerId: string;
+}
+
+export function parseJoinTicketBody(
+  body: unknown,
+): { input: JoinTicketRequest } | { failure: ValidationFailure } {
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    return {
+      failure: { code: 'validation_failed', message: 'request body required' },
+    };
+  }
+  const record = body as Record<string, unknown>;
+  const roomId = record['room_id'];
+  const peerId = record['peer_id'];
+  if (typeof roomId !== 'string' || roomId.length === 0) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'room_id must be a non-empty string',
+      },
+    };
+  }
+  if (typeof peerId !== 'string' || peerId.length === 0) {
+    return {
+      failure: {
+        code: 'validation_failed',
+        message: 'peer_id must be a non-empty string',
+      },
+    };
+  }
+  return { input: { roomId, peerId } };
 }
 
 /**

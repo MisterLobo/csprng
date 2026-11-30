@@ -1,0 +1,23 @@
+-- 000042_orgs_schema_carrier (down) — TKT-317: rollback of the
+-- tenant-local orgs template table.
+--
+-- WHY: migration-policy §1 requires every up migration to have a
+-- matching reversible down ("Every migration file has a matching
+-- `.down.sql` rollback"). The single statement below drops the
+-- template table the up file creates. Runtime tenant schemas are
+-- unaffected (they are managed by EnsureTenantSchema, never by this
+-- template migration), and the providers→orgs FK — applied at runtime
+-- by EnsureTenantSchema from OrgsForeignKeys — drops with the
+-- providers table, not with this file.
+--
+-- NOTE ON LOSSINESS: dropping this table DESTROYS every org row
+-- written to the template, so the down migration is not a safe
+-- operation once the onboarding writer has written rows. That is
+-- inherent to a DROP TABLE rollback and is why the down file exists
+-- as an operator escape hatch for a rollback issued BEFORE any
+-- writer exists.
+--
+-- No RLS policy is involved in either direction (ADR-004:26 — the
+-- schema is the boundary for schema-per-tenant tables).
+
+DROP TABLE IF EXISTS tenant_template.orgs;

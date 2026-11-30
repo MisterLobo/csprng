@@ -30,9 +30,11 @@ package s5campaign
 //
 // CLEANUP: every fixture row, tenant schema and tenant-directory row is
 // removed afterwards with a zero-residue assertion. The chain-built
-// schema REMAINS — the shared disposable database cannot be dropped (the
-// venue role has no CREATEDB, and dropping it would harm parallel
-// lanes); its disposability rests on the pod-scoped emptyDir.
+// schema is rebuilt per venue open: the suite runs on its own fixed
+// per-package database (TKT-267, csprngtest_s5campaign), dropped and
+// recreated from template1 at every open, so no rows, no latch and no
+// poison survive from a previous run — and a poisoned run blocks only
+// this package, never the shared csprngtest database other lanes use.
 
 import (
 	"context"
@@ -53,6 +55,7 @@ import (
 	"github.com/uptrace/bun/migrate"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/testvenue"
 )
 
 const (
@@ -65,7 +68,8 @@ const (
 	campChainB1AdminGUC = "true"
 )
 
-// venueDSN resolves the armed venue DSN and asserts the 15432 port.
+// venueDSN resolves the armed venue DSN, asserts the 15432 port, and
+// derives the suite's fixed per-package database from it (TKT-267).
 func venueDSN(t *testing.T) string {
 	t.Helper()
 	raw, set := os.LookupEnv(envVenueDSN)
@@ -85,7 +89,14 @@ func venueDSN(t *testing.T) string {
 	if strings.Trim(u.Path, "/") == "" {
 		t.Fatalf("venue DSN names no database — refusing")
 	}
-	return raw
+	// TKT-267: run the suite on its fixed per-package database, derived
+	// from the armed base DSN (only the database path segment is
+	// replaced), dropped and recreated from template1 at every open —
+	// the same pattern the internal/db pilot uses. Drop-at-start is
+	// what makes reruns deterministic; MustDropAndRecreate fails loudly
+	// when the venue is unreachable, never falling back to the shared
+	// database.
+	return testvenue.MustDropAndRecreate(t, raw, "s5campaign")
 }
 
 // chainDSN attaches the two RLS GUCs as startup parameters (the RLS

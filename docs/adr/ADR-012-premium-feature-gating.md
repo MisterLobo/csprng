@@ -1,485 +1,314 @@
-# ADR-012: Premium Feature Gating (Paywall)
+# ADR-012: Entitlement matrices — per-layer ownership (platform capability vs tenant reselling)
 
-- **Status:** proposed
-- **Tags:** backend, frontend, payment, access-control
-- **Date:** 2026-09-07
+- **Status:** accepted
+- **Tags:** backend, security, access-control
+- **Date:** 2026-09-07 (authored) · **Re-scoped:** 2026-11-12 — this revision supersedes the 2026-09-07 text wholesale; see D5 and the 2026-11-12 Decision-log rows
+- **Linked ticket:** `docs/tickets/TKT-355-entitlement-matrix-adr-rescope.md`
+- **Author:** architect · **Reviewers:** `security` + `backend-lead` (named by the tags above)
+- **Audience routing (recorded 2026-11-12):** `security` and `backend-lead` review the whole text. This ADR carries **no `architecture` tag and is not an architecture decision** — it is a backend/security decision about which layer owns which entitlement matrix and at which seams it is enforced, and it stays that way. No structural reviewer is owed by this ADR and none may be substituted. If a future revision adds an `architecture` tag, a third non-author structural reviewer is owed before `reviewed` (`docs/adr/README.md:9-10` discipline); this one does not.
+
+### Amendment pass 2026-11-12
+
+**Amendment pass 2026-11-12 (user ruling, TKT-355):** the recorded-2026-11-12 amendments land in place, additive-only. A new tenant-layer inventory row **`catalog_attestation`** (opt-in, badged, platform-verified, tenant-pays; fail-closed at admission to the badge affordance — an unverified tenant cannot render the verified-attestation badge; failure ⇒ no badge + fee kept; platform failure ⇒ credit; the product's **second pricing path** — no price or cadence is encoded here) joins **D7.2**, with a matching Enforcement-surfaces row and new Deferred row **D-21**. The **D6 audit carrier is named in place** (the "REVISED (amendment, 2026-11-12)" annotation inside D6): `apps/core/internal/audit/platform_logger.go` + `public.platform_audit_log` (migration `000019_platform_audit_log.up.sql`) — platform leg ↔ the audit emitter on the platform-mt side (`deps.PlatformAudit`, TKT-049b); tenant leg ↔ the tenant-journey write of audit rows; no new emitter API is invented. A new Deferred row **D-22** owns the entitlement-enforcement build itself (owner **backend-dev**; trigger: dispatch of the entitlement-enforcement build). The **D-14** two-trigger cell is honoured — one row, whichever comes first closes (tenant-analytics build dispatch OR entitlement-enforcement dispatch). A new **Alternatives-rejected** row records why Stripe subscription metadata is not the entitlement source of truth. **`Status` stays `reviewed`** — acceptance is the user's alone; no agent sets `accepted`. No decision number is renumbered; D1–D8 and D-1…D-20 stand; the new rows join as D-21/D-22.
+
+## Purpose
+
+This ADR decides **which layer owns which entitlement matrix for the two-leg marketplace this system builds**, and it decides nothing else about plans, money or features.
+
+1. **Ownership follows the merchant of record (MoR) on each leg.** The platform owns the **platform catalog** — paid SaaS plan rows, operator capabilities, and usage envelopes — and binds it on the platform API seam. The tenant owns the **tenant catalog** — its marketplace memberships, provider-ranking boost purchase windows, provider-verified surfacing passes, consumer passes, and tenant-side premium treatments — bound on the tenant API seam.
+2. **Both legs fail-closed on breach.** A missing entitlement, an absent plan row, an over-envelope meter — each refuses at the gate with a notice, never silently degrades, never delays, never warns.
+3. **The 2026-09-07 text is superseded wholesale** (D5): the per-org paywall framing, the billing-engine integration, the illustrative Free/$49 price cells, the upgrade-prompt UX and the feature-flag middleware sketch of that text are **not carried forward**. No decision number survives from it. The only surviving shape is the per-feature-entitlement ambition itself, re-decided here per layer.
+4. This ADR takes **no position on pricing, plan composition, or what any plan contains** — those are product's rulings (R-number lane), carried as Deferred rows with owners and triggers, never as decisions made here.
+
+## Audience
+
+- **architect:** owns this ADR; owns the per-layer ownership rule, the fail-closed rules and the supersession record.
+- **backend-lead:** **reviewer.** Owns buildability — whether the named seams are real, whether the metering write belongs on the hot path, and whether the Enforcement surfaces table is an admission view rather than a wish list.
+- **security:** **reviewer.** Owns the trust model — fail-closed semantics, the mask-only read discipline, the audit obligations, and the negative test surface.
+- **backend-dev:** implementer — the enforcement seams: the plan-check middleware at the platform API seam, the marketplace entitlement gate at the tenant API seam, the metering counter buffer.
+- **backend-qa:** tests for the refuse-paths — every fail-closed rule in D2/D3/D8 states a refusal, and a refusal with no test is an aspiration.
+- **database-lead:** entitlement rows, envelope meters — schema for plan rows, capability rows, the meter counter/buffer and the flush ledger, and the `PlanCatalogLock` corpus.
+- **frontend-lead:** UI masks only — renders the masked representation per D4; builds no enforcement, decides no entitlement, carries no grant listing.
+- **product:** plan numbers, tier composition, pricing, meter constants, grandfathering — **not this ADR**; every such row is a Deferred row with product as owner.
+- **backend-auth:** gate at the edge seam for the tenant-side actions — the provider-ranking boost gate binds at rank-time (D2, D7), the member-action gate on the tenant API seam; both fail-closed.
 
 ## Context
 
-The platform needs to gate certain features (e.g., session recording playback, analytics, AI insights) behind a paywall. Free users can use basic features; paid subscribers unlock premium capabilities.
+Facts only. Every claim below was re-measured at HEAD on 2026-11-12 (this revision) or is cited to a record that was.
 
-### Example Feature Tiers
+### What this revision supersedes
 
-| Feature                    | Free | Basic | Premium |
-| -------------------------- | ---- | ----- | ------- |
-| Join live sessions         | ✅   | ✅    | ✅      |
-| Session recording playback | ❌   | ❌    | ✅      |
-| AI-generated transcripts   | ❌   | ✅    | ✅      |
-| Analytics dashboard        | ❌   | ❌    | ✅      |
-| Priority support           | ❌   | ❌    | ✅      |
-| Custom branding            | ❌   | ✅    | ✅      |
-| Team management            | ❌   | ❌    | ✅      |
+The 2026-09-07 text encoded a per-organization paywall: a free tier at $0, a Pro tier at an illustrative $49, an Enterprise-custom tier, a billing-engine integration with per-org subscription objects, a feature-flag entitlement middleware with a five-minute cache TTL, an upgrade-prompt paywall component, and all associated design/pricing cells. That shape contradicts the frozen two-MoR record (below) and the payment-provider decision (ADR-008). It is superseded wholesale by D5; it is not carried forward, and no decision number survives from it.
 
-### Questions to Answer
+### Context pins
 
-1. **What is the pricing model?** Per-seat, per-org, usage-based, or feature-tier flat rate?
-2. **How is entitlement checked?** At request time, cached, middleware-gated?
-3. **How is access enforced?** Feature flags, role checks, middleware?
-4. **How is the paywall presented?** Inline upgrade prompts, redirect to checkout?
-5. **How are recordings protected?** Signed URLs, DRM, token-gated playback?
-
-This ADR designs the feature gating system.
-
----
+1. **The two-MoR ruling (2026-10-05, user ruling).** Platform is MoR on B2B only; the tenant is MoR on B2C. Recorded in `TKT-093`'s Decision log rows dated 2026-10-05 (`docs/tickets/TKT-093-marketplace-settlement-model.md:58-63`): platform revenue is subscriptions, provisioned resources and enterprise features; **zero platform revenue from the marketplace side** (`:58`); the booking fee is the tenant's — "a fee the tenant must refund but never received is a fee it cannot refund" (`:59`); the funds-path facts — the platform never holds provider earnings, does no manual payouts, collects only from the tenant (`:60`). ADR-029 pins this as binding: **D1** (two MoR legs, `ADR-029:166-172`), **I1** (the platform revenue ledger is derived exclusively from B2B charges; a C-side subscription appearing in it is an I1 event that **errors**, round-9 revised — `ADR-029:174`), **I2** (no fee crosses an MoR boundary in attribution, retention or economic bearing — `ADR-029:182`), and **D2/D4** (the booking fee and the per-session dispute-window mechanics — `ADR-029:176-189`, `:209-233`). `monetization.md:10` ("Platform revenue is **B2B only**"), `:63-64` (the tenant sets, keeps and refunds the booking fee; the platform receives nothing), `:173` (platform monetizes via B2B subscriptions + enterprise features). `marketplace-settlement-model.md:63` (session fee row — Provider payout 100%), `:64` (booking-fee row — **Tenant revenue** (MoR)), `:65-67` (the C-side subscription rows read "UNRESOLVED — see §12.1"; the Enterprise row is platform revenue).
+2. **Platform collects only from tenants; never from C-side actors.** `TKT-093:60`; `ADR-029` I1/I4 (`ADR-029:174`, `:201`); a C-side subscription in the platform revenue ledger is an I1 event and the reconciliation **errors rather than warns**. `monetization.md:190-191` records both C-side premium tiers as UNRESOLVED with owner **product**; this ADR re-states that neither may be sold by the platform to a C-side actor, ever, without a product ruling that closes that row.
+3. **ADR-029 settlement layers** (D-1 Connect shape pending): **nothing in this ADR presumes the Stripe account model** — not D-1's adoption-first ordering, not destination charges, not separate charges and transfers. The entitlement matrixes are MoR-shaped, not Connect-shaped: the platform catalog binds the platform leg, the tenant catalog binds the tenant leg, and either answer to D-1 leaves that split true.
+4. **ADR-008 is the payment-provider decision.** Stripe is the only adopted provider (`ADR-008` header: "Status: accepted … Stripe ONLY adopted; Paddle, Lightning, Kill Bill rejected"; the provider table; "No JVM overhead: No self-hosted billing engine (Kill Bill rejected)"). **This ADR must not reintroduce a billing-engine choice.** No billing engine, no subscription store of record, no invoice generator is decided or implied here; plan rows and envelopes are entitlement state, not invoices, and Stripe remains ADR-008's to govern.
+5. **ADR-026 owns the key hierarchy and the recording gate.** Recording gating — Option A (host-mediated) vs Option B (per-client POV) — lives in `docs/adr/ADR-026-recording-key-hierarchy.md` and `docs/architecture/session-recording.md:21-28` (the two-tier table); v1 ships Option A only (`ADR-026:146`). **The recording-tier decision is NOT this ADR's.** This ADR decides only that the platform-side recording **capabilities** (recording ingest/playback as a plan capability and the `recording_gb` envelope meter) are platform-catalog artifacts (D7), while **which key construction gates playback stays in ADR-026**. The appeal path is never entitlement-gated (see Consequences and References, `TKT-247`).
+6. **ADR-041 carries the plans-as-journey-object pin.** The plan travels as a named field through the tenant-settings operation family — `patchTenant(slug, { plan })` — with no card fields, read back mask-only; the billing step of the tenant-admin journey is exactly this (`ADR-041` — the `/tenant-onboard/billing` row: `patchTenant(slug, { plan })` confirm/change only, `ADR-041:139`; the mask-only read discipline, `ADR-041:147`; and ADR-041 D10/D11, `:157`, `:173`, name the same class of masking rule this ADR's D4 requires of entitlement reads). The entitlement gate rides the same enforcement seams as the tenant-journey and integration lanes (ops edge → core domain); it does not get a parallel transport.
+7. **`docs/tickets/TKT-093-marketplace-settlement-model.md` is the source ruling** (two-MoR, 2026-10-05; its `:58-63` rows are cited throughout, and `:115` carries the "MUST be resolved before the refund saga is built" heading for the two-MoR bullets at `:117-122` — this ADR does not re-litigate them).
+8. **Paying-only ruling (user, this session 2026-11-12, recorded from conversation).** Platform SaaS plans are **paid only** — there is no Free tier for tenants. Tenant workspace plans are paid-only; consumers and providers join a tenant's marketplace **free**; the tenant may resell/offer its own consumer-side plans on its marketplace if it chooses (tenant-MoR leg, legal per the two-MoR split); the platform never collects from C-side actors and never from providers directly — only from the tenant on the B2B leg (`TKT-093:58-63`; `ADR-029` D1/I1).
+9. **Provider ranking purchase (Upwork-style promoted placement) is tenant-marketplace revenue, not platform revenue.** Tenants may sell promoted ranking windows to providers in their marketplace; the platform sells **no** ranking slots to C-side actors (parent ruling 2026-11-12). Provider boosts are legitimate tenant commerce and belong to the tenant catalog (D1, D7).
+10. **Enterprise = TBD per tenant, custom naming, fixed 3-tier structure, flat-rate per tier** (`monetization.md:95`; `marketplace-settlement-model.md:67`; `:298` — "3 fixed tiers", "custom naming"). **Pricing is not this ADR's to decide**; the Enterprise floor and the renegotiation policy are Deferred rows with owner product.
+11. **`TKT-316e`/`TKT-316f` — tenant fee configuration and the fee modes.** The booking fee is the tenant's (percent or fixed; commission or surcharge application mode); consumer or provider pays per the tenant's setting (`TKT-316e`, `TKT-316f`). The booking-fee award is tenant-only. This ADR does not decide pricing, only ownership and enforcement; the percent-of-deposit vs percent-of-session-fee capture base is **product's ruling owed** (referenced here, decided nowhere here).
+12. **Session-recording two-tier stays out of scope** — it lives in ADR-026 / `session-recording.md` and is named here only to mark the boundary.
+13. **Enforcement surfaces at HEAD (measured 2026-11-12).** There is **no entitlement middleware, no plan-check seam, no seat quota, no consumer-count gate, no envelope meter** anywhere in `apps/core`, `apps/gateway`, `apps/signal` or `apps/ai` at HEAD. What exists: the composed-search entrypoint with its uniform refusal and rate-limit charge (`apps/core/internal/server/pipeline_wiring.go`), the search visibility gate (`apps/core/internal/ranking/search_gate.go:175`), the ranking engine (`apps/core/internal/ranking/ranking.go:257`), the enrollment path (`apps/core/internal/authz/enrollment.go`), the membership/invitation tables (`public.users` / `public.memberships` / `public.invitations`, `apps/core/internal/models/membership.go`), the provider-evidence/verification pipeline seam (`apps/core/internal/providerjourney/service.go:51-54`, `:125-129`), the enrollment/invariant audits, and the tenant-admin journey seam (ADR-041). The inventory in D7 is therefore **authored as a contract at ADR altitude, with every row's HEAD state stated** — not as a description of built code.
+14. **Appeal access is never gated by entitlement.** The recording-appeal mechanism (`docs/tickets/TKT-247-recording-appeal-break-glass.md`, break-glass/appeal tradeoff) is reachable by any participant, premium or not; no entitlement row in D7 may name the appeal path as a gate point.
 
 ## Decision
 
-### 1. Pricing Model: Per-Org Tiered Subscription
-
-**Chosen model: Per-organization tiered subscription (Kill Bill)**
-
-```
-Plans:
-├── Free       ($0/org/month)
-│   ├── Up to 3 providers
-│   └── Basic features only
-├── Pro        ($49/org/month)
-│   ├── Up to 15 providers
-│   └── Premium features
-└── Enterprise (custom)
-    └── Unlimited + SLA + SSO
-```
-
-**Why per-org (not per-seat):**
-
-- B2B2C model: orgs (clinics, tutoring centers) subscribe, not individual providers
-- Simpler billing, predictable MRR
-- Org admin assigns licenses to providers within org
-
-**Why tiered flat-rate (not usage-based):**
-
-- Predictable costs for orgs
-- Easier to implement with Kill Bill
-- Industry standard for B2B SaaS (Calendly, Zoom, etc.)
-
----
-
-### 2. Feature Flag System
-
-#### 2.1 Flag Definition
-
-```go
-type FeatureFlag string
-
-const (
-    FlagLiveSessions      FeatureFlag = "live_sessions"        // All tiers
-    FlagRecordings        FeatureFlag = "recordings"          // Premium only
-    FlagTranscripts       FeatureFlag = "transcripts"         // Basic+ (verify)
-    FlagAnalytics         FeatureFlag = "analytics"           // Premium only
-    FlagPrioritySupport   FeatureFlag = "priority_support"    // Premium only
-    FlagCustomBranding    FeatureFlag = "custom_branding"     // Pro only
-    FlagTeamManagement    FeatureFlag = "team_management"    // Premium only
-    FlagApiAccess         FeatureFlag = "api_access"         // Enterprise only
-)
-```
-
-#### 2.2 Plan Capability Matrix
-
-```go
-type PlanCapabilities struct {
-    LiveSessions      bool
-    Recordings        bool
-    Transcripts       bool
-    Analytics         bool
-    PrioritySupport   bool
-    CustomBranding    bool
-    TeamManagement    bool
-    ApiAccess         bool
-    MaxProviders      int
-    MaxStorageGB      int
-}
-
-var PlanMatrix = map[SubscriptionTier]PlanCapabilities{
-    Free: {
-        LiveSessions:    true,
-        Recordings:       false,
-        Transcripts:      false,
-        Analytics:        false,
-        PrioritySupport:  false,
-        CustomBranding:   false,
-        TeamManagement:   false,
-        ApiAccess:        false,
-        MaxProviders:     3,
-        MaxStorageGB:     5,
-    },
-    Pro: {
-        LiveSessions:     true,
-        Recordings:       true,
-        Transcripts:      true,
-        Analytics:        true,
-        PrioritySupport:  false,
-        CustomBranding:   true,
-        TeamManagement:   true,
-        ApiAccess:        false,
-        MaxProviders:     15,
-        MaxStorageGB:     100,
-    },
-    Enterprise: {
-        LiveSessions:     true,
-        Recordings:       true,
-        Transcripts:      true,
-        Analytics:        true,
-        PrioritySupport:  true,
-        CustomBranding:   true,
-        TeamManagement:   true,
-        ApiAccess:        true,
-        MaxProviders:     -1, // unlimited
-        MaxStorageGB:     1000,
-    },
-}
-```
+Numbering note: D1–D6 are the original mandate's blocks; **D7** (the entitlement inventory) and **D8** (the `PlanCatalogLock` invariant) are added by the 2026-11-12 amendment to this re-scope, as fresh numbers after D6. No prior D-number is renumbered or reused; every 2026-09-07 D (Kill Bill-era) is retired and none survives.
 
----
+**D1 — Ownership of the entitlement matrix follows the MoR on that layer.**
 
-### 3. Entitlement Checking
+- **The platform owns the platform catalog** — the plan rows for paid SaaS plans and the operator capabilities sold to tenants: analytics, verification-as-a-service, the recording capabilities, priority support, dedicated support, custom integrations, Enterprise SSO/SLA — plus **usage envelopes**: named meters `search_queries_per_day`, `sfu_minutes_per_month`, `recording_gb`, `transcript_minutes`, `embedding_ops`, `provider_seats`, `marketplace_consumers`.
+- **The tenant owns the tenant catalog** — its white-label marketplace grants: marketplace memberships, provider-ranking boost purchase windows, provider-verified surfacing passes, consumer passes, tenant-side premium treatments. The platform cannot grant any of these to a tenant C-side actor.
+- **Grant vectors are named:** platform→tenant grants (plan purchase/activation/entitlement write; additive only, delivered by the platform's billing-of-record under ADR-008 — never by a browser); tenant→marketplace grants (the tenant's own commerce layer, entitlement-gated by D2). Marketplace-side grants ride the same fail-closed gate as platform-side grants; neither is advisory.
+- The **tenant cannot exceed its platform envelope**: however rich the tenant catalog is, a tenant over its platform envelope is refused by the platform leg per D3.
 
-#### 3.1 Check Strategy: Middleware + Cached
+**D2 — Enforcement seams, named.**
 
-**Every API request that touches a gated feature goes through entitlement middleware:**
+- **Platform leg.** A plan-check middleware at the **platform API seam**. Every billable action binds the attribution tuple **`(tenant_id, feature, unit, period, count)`**; every billable action emits that row to the metering path (D3). **Attribution emit happens at the ingress**: this plan-check middleware, at the handler entry point, stamps the tuple into the request context — **no other handler emits the tuple**. At HEAD no such middleware exists (Context pin 13) — owner **backend-dev**; trigger: dispatch of the entitlement-enforcement build. The middleware is authoritative — there is no "advisory mode", no warn-then-allow, no delayed degrade, no "soft block".
+- **Tenant leg.** A marketplace entitlement gate at the **tenant API seam**. Provider-boost windows are honoured **only at rank-time** via this gate (`apps/core/internal/ranking/ranking.go:257` — the tenant-policy layer of the rank pipeline is where a sold window applies). Memberships gate member-only actions. Consumer passes gate consumer actions.
+- Both legs **fail-closed**. On any unreadable, absent or ambiguous entitlement state, the seam refuses; it never defaults to allow.
 
-```
-Request → Middleware → Check Entitlement Cache → ✅ Allow / ❌ 402 Upgrade Required
-                                      ↓ (cache miss)
-                              Fetch from Kill Bill → Update Cache → Decision
-```
+**D3 — Fail-closed envelope enforcement.**
 
-**Cache layer:** Redis, TTL 5 minutes (balance freshness vs performance)
+Over-envelope (`tenant_id`, `feature`) within a period → the **next** request for that feature on that tenant is **blocked with notice** — blocked plus alerted, with a renegotiation/upgrade request surfaced. Never silently degraded. Never delayed (no "allow now, block later"). Never "soft". The gate blocks **at the concrete handler**, never at a generic middleware that cannot name the feature: search path, recording ingest/playback path, embedding path, provider-seat gate, and the consumer-count gate (next consumer admission) — enumerated row-by-row in the Enforcement surfaces table (D7 rows). **The ceiling check (the over-envelope tripwire) fires at the same handler's concrete action surface** — the concrete gate point each D7 / Enforcement-surfaces row names; no other handler blocks on over-envelope, and no generic middleware blocks.
 
-**Cache key:** `entitlement:{org_id}:{feature_flag}`
+**D4 — Mask-only surfaces for entitlements.**
 
-#### 3.2 Entitlement Service
+Any read of entitlement or plan state at a browser/journey surface renders a **masked representation** of the `connected|not_connected|misconfigured|error` class (ADR-041 D10's mask-only class; `ADR-041:147` for the shape) — never a raw grant listing. Raw entitlement state, meter counts, plan internals and catalog rows **never render** in any client. Logging is mask-only: logs carry the tuple `(tenant_id, feature, verdict)` and never a grant listing, a plan document, or a catalog dump.
 
-```go
-type EntitlementService interface {
-    // CheckFeature checks if org has access to a specific feature
-    CheckFeature(ctx context.Context, orgID string, flag FeatureFlag) (bool, error)
+**D5 — Supersession recorded.**
 
-    // CheckAllFeatures returns all features enabled for org (for UI to show/hide)
-    CheckAllFeatures(ctx context.Context, orgID string) (PlanCapabilities, error)
+Decision-log row 2026-11-12 (below): this revision supersedes the 2026-09-07 text wholesale — the per-org paywall framing, the billing-engine subscription pin, the $0/$49 illustrative price cells, the feature-flag entitlement middleware with a five-minute cache TTL, the upgrade-prompt paywall component, the recording-protection section, the subscription-table sketch and every pricing/design cell of that text. **No decision number survives from it.** The surviving shape is the two-layer ownership ruling only. The old text carried **no Review record at all** (it sat unreviewed at `proposed` — the cautionary case); nothing historical remains to preserve byte-identically, and the append-only discipline binds the Review record from the rows below forward. `Status` remains `proposed` through this revision; promotion to `reviewed` follows the two full re-reads (`security`, `backend-lead`) at ACCEPT at ≥B−; **acceptance is the user's alone**; no agent sets `reviewed` or `accepted`.
 
-    // GetPlan returns current subscription plan for org
-    GetPlan(ctx context.Context, orgID string) (SubscriptionTier, error)
-}
+**D6 — Audit obligations.**
 
-type EntitlementMiddleware struct {
-    entitlementService EntitlementService
-    featureFlags      []FeatureFlag  // flags that require this middleware
-}
-```
+Every entitlement state transition writes an audit row: plan activation/defer; envelope breach block (with the meter, the period, the count, and the notice sent); administrative override — the platform admin has **never** a grant/Deny at runtime except through renegotiation flows, and any such exception is an explicit recorded deny or an explicit recorded renegotiation row, never a silent override; tenant-side member grant/revoke (member-only action admitted or refused, with the pass class). An audit row is written on the refuse path as well as the allow path — a refusal with no audit row is indistinguishable from a bug, and this ADR forbids that ambiguity. **REVISED (amendment, 2026-11-12) — the audit carrier, named; both halves picked.** The D6 obligations are carried at HEAD by `apps/core/internal/audit/platform_logger.go` — `PlatformAuditLogger.Log(ctx, action, actor, resource, opts ...Option)` (signed with the platform Transit key, `transit/keys/platform-audit-signing`; inserts into `public.platform_audit_log` and `public.platform_audit_log_outbox` in a single transaction; migration `000019_platform_audit_log.up.sql`). **Platform leg** ↔ the audit emitter on the platform-mt side — the platform emitters behind the `AuditLogger` contract (e.g. `apps/core/internal/audit/emitter.go`) and the server wiring's `deps.PlatformAudit` (TKT-049b; `apps/core/internal/server/server.go` builds it via `audit.NewPlatformAuditLogger(serverDB, transitClient)` before the journey handler wiring). **Tenant leg** ↔ the tenant-journey write of audit rows — the journey handler emits its lifecycle events (CreateTenant → Complete → Retry) through the same injected `deps.PlatformAudit` before the tenant schema exists (rows land in `public.platform_audit_log` with `tenant_id` set); tenant domain events land in `tenant.audit_log` through the tenant-scoped `AuditLogger` (`apps/core/internal/audit/logger.go`) once the tenant schema exists. No new emitter API is invented or required by this amendment; where a field shape is needed — `tenant_id`, `feature`, `verdict` — it cites the mask-only tuple D4 already pins, carried in the row's `action`/`stage`/`metadata` fields, never as a raw grant listing, a plan document or a catalog dump. Refusal-path audit rows ride the same carriers — a refusal with no audit row remains indistinguishable from a bug.
 
-#### 3.3 Kill Bill Integration
+**D7 — The entitlement inventory.**
 
-Kill Bill stores subscriptions with custom fields for plan metadata:
+*Numbering: D7 is the amendment's new block, placed after D6; the amendment's `PlanCatalogLock` is D8. Fresh numbers only; nothing renumbered.*
 
-```json
-// Kill Bill account custom fields
-{
-  "org_id": "org_abc123",
-  "plan_tier": "pro",
-  "max_providers": "15",
-  "features": "recordings,transcripts,analytics,custom_branding,team_management"
-}
-```
+This is the **inventory**, not the assignment: which plans buy which entitlements is Deferred (product, R-number lane) and this ADR assigns nothing. The named-key tables below pin every gate point as of 2026-11-12; rows are extensible **by amendment** (D7.5) with the same fail-closed class and the same mask-only read discipline.
 
-Entitlement service reads from Kill Bill, caches result.
+**D7.1 — Platform layer.** Meter column: the named envelope meter (`max per period`) or `flag` (no meter; presence/absence).
 
----
+| Entitlement key | Layer | Seam where enforced (HEAD anchor) | Failure direction | Meter |
+| --- | --- | --- | --- | --- |
+| `provider_seats` | platform | B2 org-seat acceptance — `apps/core/internal/authz/tenant_invite.go:133` (`AcceptInvite`, invitation/seat grant); provider admission rides the provider journey (`apps/core/internal/providerjourney/service.go`) | refuse admission past quota | `provider_seats_per_month` |
+| `marketplace_consumers` | platform | consumer-create admission — `apps/core/internal/authz/enrollment.go` (the enrollment triple) + `tenant_template.consumers` (`apps/core/migrations/000001_init.up.sql:152`) | refuse admission | `marketplace_consumers_per_month` |
+| `search_queries_per_day` | platform | composed-search handler entry — `apps/core/internal/server/pipeline_wiring.go:133` (`SemanticRetrievalGRPCServer.Search`); scope gate `apps/core/internal/ranking/search_gate.go:175` | block with notice + renegotiation link | `search_queries_per_day` |
+| `sfu_minutes_per_month` | platform | **not built at HEAD** — room lifecycle lives in-process at `apps/signal/src/rtc/room_map.rs` (and `apps/signal/src/rtc/signaling/room_lifecycle.rs`); the `Rtc` gRPC stub exists only as generated client stubs; no envelope meter can ride it yet; owner product + backend-dev; trigger: dispatch of the SFU metering seam | block at ceiling + notice | `sfu_minutes_per_month` |
+| `recording_gb` | platform | recording ingest path — **not built at HEAD** (design `docs/architecture/session-recording.md`; consent seam `apps/core/internal/recordingconsent/consent.go`); when built, the meter rides the ingest seam | refuse upload | `recording_gb` |
+| `transcript_minutes` | platform | transcript service seam — **not built at HEAD** (no transcript service exists in `apps/core`, `apps/ai` or elsewhere); the meter rides it when built | block at ceiling | `transcript_minutes` |
+| `embedding_ops` | platform | embedding path — `apps/core/internal/server/embedding_client.go` + `provider_embeddings_writer.go` (core→AI client); embedding service `apps/ai` (e.g. `apps/ai/src/embedding_servicer.py`) | block at ceiling | `embedding_ops` |
+| `recording_option_b` | platform | recording tier select — tier table `docs/architecture/session-recording.md:21-28`; tier scope `ADR-026:146` | degrade to Option A (host-mediated), loudly labelled | `flag` |
+| `analytics_dashboard` | platform | analytics read seam — **not built at HEAD** (design `docs/architecture/b2-tenant-analytics.md`; models at `:333-336` of that doc); the flag rides the read seam when built | 403 + upgrade notice | `flag` |
+| `verification_as_service` | platform | verification pipeline entry — `apps/core/internal/providerjourney/service.go:51-54` (`Verification` writer seam) and `:125-129` | refuse at pipeline admission | `flag` |
+| `priority_support` | platform | tenant-tier admission + support-route seam — **not built at HEAD** (no support-routing code exists; Enterprise is sales-led, `monetization.md:95`) | upgrade-only path | `flag` |
+| `dedicated_support` | platform | tenant-tier admission + support-route seam — **not built at HEAD** | upgrade-only path | `flag` |
+| `custom_integrations` | platform | tenant-tier admission + integration allowlist seam (ADR-041 D11/D12 lane) | upgrade-only path | `flag` |
+| `sso_sla` | platform | tenant-tier admission + Enterprise SSO/SLA seam — **not built at HEAD** (`sso` appears only in design surfaces) | upgrade-only path | `flag` |
+| `durable_whiteboard` *(added 2026-11-29; by addition under D7.5)* | platform | the platform API seam's plan-check middleware (D2) evaluates the key at the booking/session **durable-whiteboard flag confirmation** under the ADR-051/ADR-052 session authority; Signal's teardown artifact writer (`ADR-022e` D7/D10) writes `whiteboards/{tid}/{sid}/{artifact_id}` **only on a confirmed grant**. No ad-hoc plan check in the web app or in Signal. **Not built at HEAD** (Context pin 13; no middleware, catalog or lock exists); owner backend-dev; trigger: ADR-012 D-22 / `TKT-356` build dispatch **and** the product/user ruling naming the carrying plan value | **refuse the durable flag and refuse the artifact write** — no persistence at all; room-lifetime-only continues. Never silently grant persistence, never a warn-then-allow, never a cached grant | `flag` |
 
-### 4. Paywall UX
+**D7.1 amendment note — `durable_whiteboard` (added 2026-11-29; by addition, no existing byte edited).** The gate covers both durable persistence and whiteboard export, because export is a read of the durable artifact — **one key, not two rows**. **Closed plan value(s) that carry it:** only a value in the product-frozen closed `plan_key` enum (ADR-012a D2/D-7, `ADR-012a:70-74`); **no new plan value is invented here** and no value is assigned by this row — per-plan assignment stays product's (D7.4; ADR-012a Deferred D-3) pending the user ruling named in the row above. **Enforcement seam:** D2's plan-check middleware at the platform API seam, evaluated at the durable-flag confirmation; the refusal travels to Signal's teardown writer, which fails closed. **Fail-closed class (D3/D7.3):** refuse the flag + refuse the write + D6 refusal audit on the platform carrier. **Mask-only read discipline (D4):** the gate's state renders only as the `(tenant_id, feature, verdict)` mask tuple — never a grant listing, plan document or catalog dump; `durable_whiteboard`'s state is not rendered as board content or entitlement internals at any browser surface. **`PlanCatalogLock` coverage (D8):** the key joins the platform keyset — `public.entitlement_catalog` (`ADR-012a` D10/D11) and the compile-time `EntitlementKeyset`; an unenforced catalog key or an unenforced enforcement is a REJECT of the change. **Interim rule, binding until enforcement exists:** **no durable board for anyone** — room-lifetime-only remains the behavior for every plan, and no implementation may treat an absent/unbuilt gate as a grant. Crypto for shared strokes is **not** entitlement-gated (`ADR-022e` D10); D7 gates persistence/export only.
 
-#### 4.1 API Response: 402 Payment Required
+**D7.2 — Tenant layer.**
 
-When a free/basic user tries to access a premium feature:
+| Entitlement key | Layer | Seam where enforced (HEAD anchor) | Failure direction | Meter |
+| --- | --- | --- | --- | --- |
+| `membership_pass` | tenant | consumer-create admission + member-action seam — consumer admission `apps/core/internal/authz/enrollment.go`; member-only actions on the tenant API seam (tenant-journey lane) — **tenant pass commerce not built at HEAD** | refuse member-only action | `flag` |
+| `consumer_pass` | tenant | consumer admission (gates the consumer's own actions, e.g. pass-gated search/booking surfaces) — same admission seam — **not built at HEAD** | refuse consumer action | `flag` |
+| `provider_ranking_boost` | tenant | discovery rank-time seam — `apps/core/internal/ranking/ranking.go:257` (`Rank`; the `tenant_policy_filter` layer, `:18`) invoked from `apps/core/internal/server/pipeline_wiring.go` (Stage 7); gate on the tenant API seam at purchase time, honoured **only at rank-time** | window not applied | `flag` |
+| `verified_placement` | tenant | search render path at rank-time — rank-time seam above; render at `apps/web/src/app/discovery/components/provider-card.tsx` (provider card at HEAD; badge absence is a fact, not a bug) — **surfacing passes not built at HEAD** | unbadged listing renders | `flag` |
+| `catalog_attestation` | tenant | tenant-admin journey surfaces — the badge/affordance slot on the tenant-admin journey (ADR-041 lane; mask-only display) — **not built at HEAD**. The **Enterprise catalog-integrity attestation** is an **opt-in** product entitlement **sold to the tenant (tenant pays)** — the product's **second pricing path**; this ADR encodes no price and no cadence | fail-closed at admission to the badge affordance: an unverified tenant cannot render the verified-attestation badge; failure ⇒ no badge + fee kept; platform verification failure ⇒ credit | `flag` |
 
-```json
-// HTTP 402 Upgrade Required
-{
-  "error": "premium_feature_required",
-  "message": "This feature requires a Pro subscription",
-  "feature": "recordings",
-  "current_plan": "free",
-  "upgrade_to": "pro",
-  "upgrade_url": "/billing/upgrade?feature=recordings",
-  "plans": [
-    {"tier": "pro", "price": 49, "features": ["recordings", "transcripts", ...]},
-    {"tier": "enterprise", "price": "custom", "features": [...]}
-  ]
-}
-```
-
-#### 4.2 Frontend Paywall Components
+**D7.3 — Envelope mechanics.** The meter rows bind by D2 (attribution tuple on the billable action) and D3 (next-request-blocked-with-notice at the ceiling; no silent degrade; no soft block; the block is an alert + a renegotiation request) and D6 (an audit row on every block). `flag` rows carry no meter; presence/absence of the grant is the check, and its refusal is identical in shape.
 
-**Option A: Inline Upgrade Prompt (Recommended for recordings)**
-
-```
-┌─────────────────────────────────────────────┐
-│ 🔒 Session Recording                         │
-│                                             │
-│ Upgrade to Pro to watch past sessions       │
-│                                             │
-│ [$49/mo] [Start Free Trial]                │
-│                                             │
-│ ✓ Session recordings                        │
-│ ✓ AI transcripts                           │
-│ ✓ Advanced analytics                        │
-└─────────────────────────────────────────────┘
-```
-
-**Option B: Modal Paywall (for rich features like analytics)**
-
-Modal appears when user clicks analytics tab:
-
-- Shows feature preview (blurred dashboard)
-- Explains value proposition
-- Two CTAs: "Upgrade" or "Start Trial"
-
-**Option C: Soft Gating (for some features)**
-
-Show feature in UI but disabled with tooltip:
-
-- "Available on Pro plan — $49/mo"
-- Clicking opens upgrade flow
-
-#### 4.3 Upgrade Flow
-
-```
-User clicks "Upgrade" → /billing/upgrade?feature=recordings
-                        ↓
-               Kill Bill checkout session
-                        ↓
-               Success → Webhook updates entitlement cache
-                        ↓
-               Redirect back with unlocked feature
-```
-
----
-
-### 5. Recording Playback Protection
-
-Recordings are E2EE-protected: clients encrypt before upload, server never sees plaintext (see ADR-001). Playback requires:
-
-1. **Entitlement check** — user must have Premium
-2. **Access to encrypted blob** — signed S3 URL (same as before)
-3. **Decryption key** — held by client, never sent to server
-
-The server verifies entitlement before returning anything.
-
-#### 5.1 Playback Flow with E2EE
-
-```
-1. User requests: GET /api/v1/recordings/{id}/playback
-2. Backend checks entitlement (org has Premium)
-3. If entitled:
-   a. Fetch recording metadata (StorageKey, encrypted key bundle)
-   b. Generate pre-signed S3 URL (expires in 1 hour)
-   c. Return { signedURL, encryptedKeyBundle } to client
-4. Client:
-   a. Downloads encrypted blob from signed URL
-   b. Decrypts using keys from key bundle (client-side)
-   c. Decodes and plays video
-```
-
-**Key point:** Server never handles plaintext recording data. The `encryptedKeyBundle` contains the E2EE key material encrypted under the user's key (per ADR-001), which only the client can decrypt.
-
-#### 5.2 API Response
-
-```json
-// GET /api/v1/recordings/{id}/playback
-// 200 OK (entitled)
-{
-  "recording_id": "rec_abc123",
-  "expires_at": "2026-09-07T15:00:00Z",
-  "playback_url": "https://s3...signed...",
-  "encrypted_key_bundle": "<base64-encoded key material>",
-  "mime_type": "video/webm",
-  "duration_seconds": 3600
-}
-
-// 402 Upgrade Required (not entitled)
-{
-  "error": "premium_feature_required",
-  "feature": "recordings",
-  "upgrade_url": "/billing/upgrade?feature=recordings"
-}
-```
-
-#### 5.3 Signed URL with Expiry
-
-**Signed URL generation:**
-
-```go
-func (s *RecordingService) GetPlaybackURL(ctx context.Context, orgID, recordingID string) (*PlaybackResponse, error) {
-    // 1. Check entitlement
-    entitled, err := s.entitlement.CheckFeature(ctx, orgID, FlagRecordings)
-    if err != nil || !entitled {
-        return nil, ErrPremiumFeatureRequired
-    }
-
-    // 2. Get recording metadata
-    rec, err := s.repo.GetRecording(ctx, recordingID)
-    if err != nil {
-        return nil, err
-    }
-
-    // 3. Verify org owns this recording
-    if rec.OrgID != orgID {
-        return nil, ErrNotFound  // Don't leak existence
-    }
-
-    // 4. Generate signed URL (1 hour expiry)
-    signedURL, err := s.storage.PresignGet(rec.StorageKey, 1*time.Hour)
-    if err != nil {
-        return nil, err
-    }
-
-    // 5. Return playback info (client decrypts key bundle)
-    return &PlaybackResponse{
-        RecordingID:       rec.ID,
-        ExpiresAt:        time.Now().Add(1 * time.Hour),
-        PlaybackURL:      signedURL,
-        EncryptedKeyBundle: rec.EncryptedKeyBundle,  // E2EE key material
-        MimeType:         rec.MimeType,
-        DurationSeconds:   rec.DurationSeconds,
-    }, nil
-}
-```
-
-#### 5.4 Access Logging
-
-All playback requests are logged for audit:
-
-```sql
-recording_access_log
-├── id              UUID PK
-├── recording_id    TEXT NOT NULL
-├── org_id         TEXT NOT NULL
-├── user_id        TEXT NOT NULL
-├── accessed_at     TIMESTAMPTZ NOT NULL
-└── ip_address     INET
-```
-
-#### 5.5 Security Properties
-
-| Property            | How Enforced                                   |
-| ------------------- | ---------------------------------------------- |
-| **Confidentiality** | E2EE — server cannot read recording            |
-| **Entitlement**     | Signed URL only issued after entitlement check |
-| **Expiry**          | Signed URLs expire (1hr) to limit shared links |
-| **Audit**           | All playback requests logged                   |
-| **Key isolation**   | Server never sees decryption keys              |
-
-#### 5.6 Watermarking (Future Enhancement)
-
-For sensitive content (legal, medical), add visible watermark:
-
-- Watermark applied **client-side** before encryption (not server-side)
-- User email/ID or session ID burned into video frames
-- Server never processes plaintext video
-
----
-
-### 6. Data Model Additions
-
-#### 6.1 Subscription Tables (Platform Schema)
-
-```sql
--- Platform-level subscription record
-CREATE TABLE platform.subscriptions (
-    org_id              TEXT PRIMARY KEY,
-    kill_bill_account   TEXT NOT NULL,
-    kill_bill_subscription TEXT TEXT NOT NULL,
-    tier                TEXT NOT NULL,  -- 'free' | 'pro' | 'enterprise'
-    status              TEXT NOT NULL,  -- 'active' | 'cancelled' | 'past_due'
-    current_period_end  TIMESTAMPTZ NOT NULL,
-    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
-    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-
--- Feature usage tracking (for limits)
-CREATE TABLE platform.feature_usage (
-    org_id          TEXT NOT NULL,
-    feature         TEXT NOT NULL,
-    usage_value     BIGINT NOT NULL DEFAULT 0,
-    usage_unit      TEXT NOT NULL,  -- 'providers' | 'storage_gb' | 'sessions'
-    period_start    TIMESTAMPTZ NOT NULL,
-    period_end      TIMESTAMPTZ NOT NULL,
-    PRIMARY KEY (org_id, feature, period_start)
-);
-
--- Entitlements cache (local cache backup, Redis primary)
-CREATE TABLE platform.entitlements_cache (
-    org_id      TEXT PRIMARY KEY,
-    features    JSONB NOT NULL,  -- cached PlanCapabilities
-    cached_at   TIMESTAMPTZ NOT NULL DEFAULT now()
-);
-```
-
-#### 6.2 Recording Tables
-
-```sql
--- Already exists per ADR-010 (object storage reference)
--- ADD:
-ALTER TABLE tenant_{tid}.recordings
-    ADD COLUMN requires_premium BOOLEAN NOT NULL DEFAULT true;
-```
-
----
+**D7.4 — Explicit non-decisions (carried as Deferred rows, owner product + trigger).**
+
+- Per-plan assignment — which plan buys which entitlement, at what tier: **owner product**; trigger: the R1/R2/R5 rulings recorded in their tickets, then this ADR's user acceptance.
+- The concrete meter constants and the reset periods: **owner product**; trigger: same.
+- The grandfathering rule on tier change: **owner product**; trigger: same.
+- Pricing — never this ADR's; **owner product** (R-number lane).
+
+**D7.5 — Extensibility.** A new gate **is** a new inventory row **plus** the same fail-closed class **plus** `PlanCatalogLock` coverage (D8). No row without an enforcement seam named. No seam without a mask-only read discipline for its state (D4). No row is added by a code change alone; adding a row is an ADR amendment (or a new ADR superseding this one) and names the same reviewers by its tags.
+
+**D8 — `PlanCatalogLock`.**
+
+The platform's plan/catalog rows and the platform's enforcement middleware **must agree on the key set**: an enforcement for an absent catalog key, or a catalog key that nobody enforces, is a **REJECT** of the whole change that introduces it — this is the I1 shape of this surface (`ADR-029:174`), applied to the catalog↔enforcement pair. The check is a paired-consistency assertion over the **carrier class: platform catalog rows keyset** (read from the plan/catalog table) **≡ enforcement middleware keyset** (read from the gate's compiled map) — the assertion is `middleware.enrolled_keyset ≡ catalog.keyset`. It is runnable in CI and in the suite; it fails closed like everything else in this ADR. **At HEAD no such test exists, no such middleware exists, and no such catalog exists** — the lock is owed to the build, not claimed present. Owner for the Enforcement-surfaces row: **backend-dev** (authors the lock test with the entitlement middleware) with **backend-qa** (the refuse-paths suite carries it); trigger: dispatch of the entitlement-enforcement build.
+
+## Enforcement surfaces
+
+Named honestly, including current state — **none of the entitlement gates below is built; every row's state column says so**:
+
+| Seam → check | Failure direction | Audit / measurement hook | HEAD state |
+| --- | --- | --- | --- |
+| Platform API seam → plan-check middleware binds `(tenant_id, feature, unit, period, count)`; every billable action emits the attribution row | refuse 4xx + notice (never allow) | attribution row per billable action; D6 audit row on refuse and allow | **does not exist**; no middleware, no meter, no catalog |
+| Search handler entry (`pipeline_wiring.go:133`) → `search_queries_per_day` meter check before retrieval | block with notice + renegotiation link | meter row (tenant_id, feature, period, count) + D6 audit on block | meter **not built**; search path exists (`SemanticRetrievalGRPCServer.Search`) |
+| Search visibility gate (`ranking/search_gate.go:175`) → scope resolution feeds the same seam | refuse (uniform refusal, `searchNotPermitted` — never an oracle) | existing scope-resolution audit | exists at HEAD (visibility, not envelope) |
+| SFU allocate (`apps/signal/src/rtc/room_map.rs` / `apps/signal/src/rtc/signaling/room_lifecycle.rs` — in-process; `Rtc/CreateRoom` RPC absent at HEAD, client-only generated stubs) → `sfu_minutes_per_month` meter check at allocation | block at ceiling + notice | meter row per allocated minute-block + D6 audit on block | meter **not built**; allocation is in-process (no gRPC hop); `Rtc/CreateRoom` RPC absent at HEAD (TKT-207d); gate rides the in-process allocation when built |
+| Recording ingest path → `recording_gb` meter/refuse; playback gate (entitlement AND ADR-026 key-hierarchy gate — both required, neither sufficient) | refuse upload (ingest) / refuse playback (entitlement; keys fail separately) | meter row + D6 audit on block | **not built** (ADR-026 owns the key gate; consent seam `recordingconsent/consent.go` exists) |
+| Recording tier select (`session-recording.md:21-28`) → `recording_option_b` flag | degrade to Option A, loudly labelled | D6 audit on degrade | flag **not built** |
+| Embedding path (`embedding_client.go` / `provider_embeddings_writer.go` / `apps/ai`) → `embedding_ops` meter check | block at ceiling | meter row + D6 audit on block | meter **not built**; path exists |
+| Provider-seat gate (`tenant_invite.go:133` `AcceptInvite`; provider journey `service.go`) → `provider_seats_per_month` check at admission | refuse admission past quota | D6 audit on refuse; membership row written only under quota | quota **not built**; seam exists |
+| Consumer-count gate (`authz/enrollment.go`; `tenant_template.consumers` `:152`) → `marketplace_consumers_per_month` check at admission | refuse next consumer admission | D6 audit on refuse | quota **not built**; seam exists |
+| Tenant API seam → marketplace entitlement gate (member member-only actions; consumer consumer actions; **provider-boost windows honoured only at rank-time** via `ranking.go:257`) | refuse member-only / consumer action; rank-time: window not applied | D6 audit on refuse/grant; membership grant/revoke rows | gate **not built**; rank seam exists |
+| Rank-time boost window application (`ranking.go:257`, `tenant_policy_filter` layer `:18`) → window honoured or not | window not applied (unboosted order) | rank audit layer trace (`LayerTrace`) records the policy layer's verdict | window **not built**; trace exists |
+| Transcript seam → `transcript_minutes` meter | block at ceiling | meter row + D6 audit | **not built** (no transcript service at HEAD) |
+| Analytics read seam → `analytics_dashboard` flag | 403 + upgrade notice | D6 audit on refuse | **not built** (design `b2-tenant-analytics.md`) |
+| Verification pipeline entry (`providerjourney/service.go:51-54`, `:125-129`) → `verification_as_service` flag | refuse at pipeline admission | D6 audit on refuse | flag **not built** (internal verification seam exists) |
+| Support-route seam / Enterprise admission (`monetization.md:95`) → `priority_support` / `dedicated_support` / `custom_integrations` / `sso_sla` | upgrade-only path | D6 audit on refuse | **not built** (sales-led) |
+| Tenant-admin journey surfaces → badge affordance → `catalog_attestation` flag (opt-in, **tenant pays** — the product's **second pricing path**; no price or cadence encoded here) | fail-closed at admission to the badge affordance: an unverified tenant cannot render the verified-attestation badge; failure ⇒ no badge + fee kept; platform verification failure ⇒ credit | D6 audit on badge-affordance grant/refuse (via the D6 carrier, `platform_audit_log`); D4 mask-only tuple `(tenant_id, feature, verdict)` in logs — never a raw grant listing | **not built** (no attestation pipeline, no badge slot at HEAD); opt-in Enterprise product entitlement, tenant-admin journey surfaces only |
+| Platform catalog rows keyset (plan/catalog table) ≡ enforcement middleware keyset (gate's compiled map) — `middleware.enrolled_keyset ≡ catalog.keyset` (`PlanCatalogLock`, D8) | REJECT on mismatch | lock-test run in CI + suite; backend-qa's refuse-paths suite carries the failing test | **not built**; owner backend-dev (D8, authors the lock test) with backend-qa (refuse-paths suite carries it); trigger: enforcement build dispatch |
+| Appeal path (`TKT-247`) | **never gated** — appeal reachable by any participant regardless of entitlement | appeal audit (existing appeal mechanism's own rows) | unaffected by this ADR; invariant recorded, not implemented here |
+| Entitlement/plan read at any browser journey surface → mask-only envelope (D4) | mask renders; raw grant never renders | mask-only log tuple `(tenant_id, feature, verdict)`; no audit requirement on reads beyond D6 blocks | mask discipline exists in class (ADR-041 pattern); entitlement mask **not built** |
+| Platform API seam → `durable_whiteboard` flag at the booking/session durable-flag confirmation; Signal teardown writer honours only a confirmed grant — *added 2026-11-29, by addition* | refuse the durable flag + refuse artifact write; **no persistence for anyone until TKT-356 lands and the gate is enforceable**; room-lifetime-only continues; never a silent grant | D6 audit on refuse (platform carrier `platform_audit_log`); D4 mask tuple `(tenant_id, feature, verdict)`; D8 lock covers the key | **not built** (Context pin 13); interim fail-closed rule above binds; owner backend-dev; trigger: D-22 / `TKT-356` dispatch + product/user plan-value ruling |
+
+## Alternatives rejected
+
+| Rejected option | Why rejected |
+| --- | --- |
+| Per-org paywall of the 2026-09-07 text (billing-engine per-org tiers) | Rejected 2026-11-12: the billing engine was rejected at ADR-008 (`ADR-008` header + provider table); the per-org tier numbers were illustrative ($0/$49) and unpriced; and the per-org shape contradicts the two-MoR frozen record (`TKT-093:58-63`; `ADR-029` D1/I1). Kept as a name only, inside the dated supersession rows — it is the thing D5 supersedes. |
+| Platform owns **both** catalogs | Rejected 2026-11-12: kills tenant sovereignty over the tenant's own marketplace (memberships, provider boosts, consumer passes), is unsellable as a white-label product, and contradicts the tenant-is-MoR-on-B2C leg. |
+| Tenant owns **both** catalogs | Rejected 2026-11-12: inverts platform authority — the platform could not enforce its own plan boundaries (its envelopes, its operator capabilities) against its own enforcing seam; the platform leg ceases to exist. |
+| Licensing copies (producer model) | Rejected 2026-11-12: copying entitlement state per producer/seat breaks custody isolation across tenants — one catalog mutation would fork into N unenforceable copies; the envelope must be centrally authoritative at both seams. |
+| Per-group envelope in two layers with a shared runtime (one runtime serves both layers' checks) | Rejected 2026-11-12: diverges under every failure scenario that matters (one leg's outage becomes both legs' failure; one leg's cache becomes both legs' cache) and re-derives this decision next quarter — recorded as the standing alternative this ADR exists to preclude. |
+| Use Stripe subscription metadata as entitlement source of truth | Rejected 2026-11-12: custody cannot be made reconciliation-mismatch-free — metadata drifts without webhook discipline, and there is no keyset to assert it against; fail-closed is impossible without the ADR-012 D8 lock over the catalog↔enforcement pair; and the platform is the entitlement authority, Stripe is the charge site only (ADR-008 boundary; ADR-029 two-MoR I1 — a subscription event is a charge fact, not an entitlement fact). |
 
 ## Consequences
 
-### Positive
+### What becomes true
 
-1. **Clear feature tiering:** Users understand what's behind paywall
-2. **Scalable entitlement checks:** Cached, middleware-enforced, no repeated DB hits
-3. **Kill Bill integration:** Existing payment infra reused for subscriptions
-4. **Signed URL protection:** Recordings only accessible to entitled users, expiring links
-5. **Audit trail:** All playback requests logged
+- Both legs are fail-closed: a breach on either leg is a refusal with notice and an audit row, never a degradation.
+- The envelope is spelled out as **named meters with a concrete gate point each** (D7), bound at the handler, not at a generic middleware.
+- Provider ranking boosts are legitimate tenant commerce — the tenant sells promoted windows, the platform sells none (parent ruling 2026-11-12); the boost is applied only at rank-time via the tenant gate.
+- The platform cannot grant to C-side actors; the tenant cannot exceed its platform envelope; the `PlanCatalogLock` makes catalog↔enforcement drift a build failure, not a review comment.
+- Appeal access (`TKT-247`) remains reachable by any participant regardless of entitlement state — appeal is never a gate point.
+- SaaS plan binding has an ownership ruling to dispatch against — `TKT-316h`'s blocker ("no accepted ADR binds the ownership question") is supplied by this ADR's `proposed` text, subject to its acceptance.
 
-### Negative
+### What becomes harder — evidenced, not hedged
 
-1. **Cache invalidation lag:** Up to 5 minutes between plan change and feature unlock/lock
-2. **Kill Bill dependency:** Entitlement relies on Kill Bill being available
-3. **Signed URL is not DRM:** User can share URL before expiry; watermarking mitigates
-4. **Complexity:** Feature flags + entitlement service + cache = additional system to maintain
+1. **The platform now carries a metering write on the hot path.** Count this, attribute this, emit this — for every billable action at every named seam. This is the price of D3 and it is real. It is bounded by design: **no gratuitous O(N) table churn** — the meter is an **aggregated counter buffer** (per-process, per-`(tenant_id, feature, period)`), flushed on a bounded interval and on count threshold, with the flush writing the aggregated counts, not the per-action events; the per-action attribution is reconciled at flush. A missed flush is an **alert**, not a silent undercount; the buffer is lossy only under process death, and the flush interval is the documented recovery bound.
+2. **The audit row volume grows** (D6): every allow and every refusal on every gated seam writes one. The refuse path is the rare path; the allow path is not — the flush-amortized meter plus the D6 audit on blocks (and on grants/revokes) is the load shape that must be sized, not guessed.
+3. **Two gate implementations now exist where one was sketched** — the platform plan-check middleware and the tenant marketplace gate. They share the mask-only discipline, the fail-closed class and the audit shape, and they share **no** state: each is authoritative for its own layer, and neither reads the other's catalog.
+4. **One new invariant with no test yet** (D8): a review that passes an unenforced catalog key ships a false surface. The lock is named as owed with owner and trigger rather than asserted present.
 
-### Future Enhancements
+### What breaks
 
-| Feature                 | Description                                            |
-| ----------------------- | ------------------------------------------------------ |
-| Usage-based billing     | Track actual usage (minutes recorded) beyond flat tier |
-| Metered billing         | "Pay per recording view" model                         |
-| Freemium trial          | 14-day Pro trial for new orgs                          |
-| Feature-based add-ons   | Add individual features beyond base plan               |
-| Group/org license tiers | Different caps per sub-org                             |
-
----
-
-## References
-
-- [ADR-001: E2EE Key Hierarchy](ADR-001-e2ee-key-hierarchy.md) — E2EE encryption of recordings, key bundle structure
-- [ADR-007: Booking and Scheduling Engine](ADR-007-booking-scheduling-engine.md) — Kill Bill integration used here
-- [ADR-010: Object Storage](ADR-010-object-storage.md) — Recording storage
-- [ADR-004: RBAC and RLS](ADR-004-rbac-rls.md) — Org-level access control foundation
-- [Kill Bill Subscription Documentation](https://docs.killbill.io/latest/subscriptions.html)
-
----
+- Any feature that assumes a **single-layer entitlement** (the 2026-09-07 shape — one middleware, one cache, both layers) is unsound under this decision. **Nothing on record verifies that such a feature exists at HEAD** — there is no entitlement middleware at HEAD at all (measured, Context pin 13) — so nothing is broken by this ADR today; the assumption is forbidden from here forward.
+- The `TKT-316h` execution context ("must not dispatch against an ADR whose ownership ruling is absent") stays blocked on **acceptance**, not on this text's existence.
+- Enterprise SSO/SLA and the other Enterprise-admission rows exist in the inventory as `flag`s over an **unbuilt** seam; a tenant sold Enterprise today is admitted by hand, not by gate — recorded as a gap with owner, not as a capability.
 
 ## Deferred
 
-| Item                          | Owner | Blocking | Notes                                                   |
-| ----------------------------- | ----- | -------- | ------------------------------------------------------- |
-| Usage-based billing model     | G     | No       | Flat-rate sufficient for v1                             |
-| Freemium trial implementation | G     | No       | Can add 14-day trial later                              |
-| DRM for recordings            | G     | No       | Signed URLs + watermarking sufficient for v1            |
-| Per-seat licensing            | G     | No       | Per-org model for B2B; per-seat for consumer tier later |
-| Feature flag admin UI         | G     | No       | Can manage via config YAML initially                    |
+| # | Item | Owner | What it blocks | Trigger to revisit |
+| --- | --- | --- | --- | --- |
+| D-1 | **Plan UI rides the billing page tickets** (`TKT-316a`/`TKT-316b`) — plan select, confirm/change, mask-only read, "effective next cycle" copy | frontend-lead | any entitlement state rendering at journey surfaces (D4) | `TKT-316a`/`TKT-316b` dispatch (316a already carries the billing step) |
+| D-2 | **Per-plan assignment** — which plan buys which entitlement, at what tier; **the concrete meter constants and reset periods**; **the grandfathering rule on tier change** (one row per amendment-D item) | **product** | filling in D7's rows against real plans; the R1/R2/R5 enforcement | the R1/R2/R5 rulings recorded in their tickets, then this ADR's user acceptance |
+| D-3 | **Pricing** — never this ADR's; R-number lane | **product** | every price cell anywhere | product's ruling (R-numbers) |
+| D-4 | **Enterprise renegotiation policy** — trigger, process, who signs; **the Enterprise floor** | **product** | any Enterprise sale past the flat-rate pin (`monetization.md:95`) | Enterprise pricing ruling |
+| D-5 | **The envelope's administrative override** — who may renegotiate, at what step, and how the explicit deny/grant rows are written | **backend-auth** | any first renegotiation flow | first renegotiation dispatch |
+| D-6 | **Provider-promotion purchase seam** — the tenant-side commerce lane that sells boost windows | **backend-lead** (+ product for the commerce policy) | provider_ranking_boost rows (D7.2) going live | dispatch of the tenant-marketplace commerce lane |
+| D-7 | **Percent-of-deposit vs percent-of-session-fee base** — the capture base for the booking fee | **product** (with `TKT-316f`) | the fee-application commit | product ruling recorded in `TKT-316f` or its successor |
+| D-8 | **Meters not yet built at HEAD** — `search_queries_per_day`, `sfu_minutes_per_month`, `recording_gb`, `transcript_minutes`, `embedding_ops`, `provider_seats`, `marketplace_consumers` | **product** + **backend-dev** | every meter row of D7 enforced for real | dispatch of the metering-seam build |
+| D-9 | **`PlanCatalogLock` test** — catalog keyset × middleware keyset paired-consistency assertion, CI-runnable | **backend-dev** + **backend-qa** | D8 as an enforceable invariant | dispatch of the entitlement-enforcement build |
+| D-10 | **Enterprise SSO/SLA seam** (rows exist as flags over an unbuilt seam) | **backend-dev** + **security** | `sso_sla`, `custom_integrations` enforcement | first Enterprise contract with SSO/SLA clause |
+| D-11 | **Recording Option B ship** — per-client POV recording; ADR-026 owns the key construction; this ADR never decides it | **backend-lead** (ADR-026 lane) + **TKT-182** | `recording_option_b` ceasing to degrade to Option A | `TKT-182` (pairwise-or-MLS) closes; ADR-026 as gate |
+| D-12 | **Provider-verified surfacing passes** — tenant-side verified-badge commerce (tenant-side leg only; the platform-side `verification_as_service` pipeline flag is D-17) | **product** + **backend-lead** | `verified_placement` (tenant side) going live | tenant-marketplace commerce lane dispatch |
+| D-13 | **Session-recording two-tier** — permanently out of scope here | **ADR-026** (+ `session-recording.md`) | nothing in this ADR | never, in this ADR |
+| D-14 | **`analytics_dashboard` flag** — analytics read seam not built at HEAD (design `b2-tenant-analytics.md`; the `analytics_period.go:333-336` model is absent); the flag rides the read seam when built | **product** + **backend-dev** | `analytics_dashboard` enforcement going live | dispatch of the tenant-analytics build (the flag rides it) **OR** dispatch of the entitlement-enforcement build — whichever comes first closes it (the two-trigger cell folded into one row, 2026-11-12; one row stands) |
+| D-15 | **`priority_support` flag** — tenant-tier admission + support-route seam; not built at HEAD (no support-routing code exists; Enterprise is sales-led, `monetization.md:95`) | **product** + **backend-dev** | `priority_support` enforcement going live | product ruling on Enterprise support tiers, then entitlement-enforcement dispatch |
+| D-16 | **`dedicated_support` flag** — tenant-tier admission + support-route seam; not built at HEAD (same seam and state as D-15) | **product** + **backend-dev** | `dedicated_support` enforcement going live | product ruling on Enterprise dedicated-support offering, then entitlement-enforcement dispatch |
+| D-17 | **`verification_as_service` flag (platform-side)** — platform verification pipeline admission gating (`providerjourney/service.go:51-54`, `:125-129`); the tenant-side provider-verified surfacing stays with D-12 — not duplicated | **product** + **backend-dev** | `verification_as_service` (platform) going live | dispatch of the entitlement-enforcement build (the flag rides the pipeline seam) |
+| D-18 | **`membership_pass` flag** — tenant pass commerce; consumer-create admission + member-action seam; not built at HEAD (D-6 covers only the boost-window purchase lane) | **product** + **backend-lead** | `membership_pass` going live | dispatch of the tenant-marketplace commerce lane (with D-6) |
+| D-19 | **`consumer_pass` flag** — tenant pass commerce; consumer admission seam (gates the consumer's own actions); not built at HEAD | **product** + **backend-lead** | `consumer_pass` going live | dispatch of the tenant-marketplace commerce lane (with D-6) |
+| D-20 | **Missed-flush alert + flush interval** — the metering buffer's missed-flush alert needs an owner and a pinned bound; **default flush interval 30s** (bounded per-process buffer; flushed on interval and on count threshold; revisitable only at metering-seam dispatch with both owners) | **backend-lead** + **devops-lead** | D3/D7.3 metering integrity — a silent undercount on process death | dispatch of the metering-seam build |
+| D-21 | **`catalog_attestation` — the SLA attestation product** (Enterprise catalog-integrity attestation; **opt-in, badged, platform-verified, tenant-pays**; failure ⇒ no badge + fee kept; platform verification failure ⇒ credit). This entitlement is the product's **second pricing path** — no price or cadence is encoded anywhere in this ADR | **product** + **backend-dev** | `catalog_attestation` going live — the badge affordance on the tenant-admin journey (D7.2; ADR-041 lane, mask-only) and the verification pipeline behind it | product ruling opening the attestation product (R-number lane; the per-correctness verification cadence is product's to set), then dispatch of the entitlement-enforcement build |
+| D-22 | **Entitlement-enforcement build** — the composite build the inventory assumes, in dependency order: the plan-check middleware at the platform API seam (ingress attribution-tuple emit, D2) · the ceiling-check tripwire at the concrete handlers (D3) · the metering counter buffer + **30s flush** to the metering table/ledger (D3/D7.3; D-20 owns the missed-flush alert and the pin) · the `PlanCatalogLock` CI + suite assertion (D8) · the refusal-path audit rows on every gated seam (D6 carrier: `platform_audit_log`) · the refuse-path test suite scoped to every gated seam named in D7.1/D7.2. D-8/D-9/D-17/D-20 are the per-seam slices; this row owns the composite | **backend-dev** | every enforcement seam in D7.1/D7.2 going live; D8 as an enforceable invariant rather than a review comment; D6 refusal-path audit rows having a build that writes them; the refuse-paths suite existing at all | dispatch of the entitlement-enforcement build |
+| D-23 | **`durable_whiteboard` gate (added 2026-11-29, by addition)** — per-plan inclusion of the new D7.1 key and the durable-flag carrier under ADR-051/ADR-052, plus the Signal teardown-writer refusal wiring; **no new plan value** — the product-frozen closed enum only (ADR-012a D2/D-7) | **product** (which existing closed-enum value carries the key) + **backend-dev** (flag carrier + refusal wiring) | `durable_whiteboard` going live; any durable whiteboard/export build (`ADR-022e` D7/D10) | the user ruling naming the carrying plan value, then `TKT-356` / D-22 build dispatch; until both land the interim "no durable board for anyone" rule binds |
+
+## Review record
+
+The 2026-09-07 text carried **no Review record** — it sat unreviewed at `proposed`, and ADR-029's decision log records it as the cautionary case. There are therefore **no prior rows to preserve byte-identically**; the append-only discipline this section records binds from this row forward.
+
+| Date | Reviewer | Verdict | Items raised / disposition |
+| --- | --- | --- | --- |
+| 2026-11-12 | architect (author, no grade) | **NOT YET REVIEWED — full re-read required** | Re-scope landed 2026-11-12 (this revision; the 2026-11-12 amendment — the D7 inventory and D8 PlanCatalogLock — landed in the same commit). Reviewers owed by the tags: `security` + `backend-lead`, both FULL reads of the whole text, not delta checks; floor ≥B− per the house rubric (below). `Status` stays `proposed` until both ACCEPT and the Supervisor promotes; **acceptance is the user's alone**. |
+| 2026-11-12 | security | **ACCEPT — security half, grade B− (house floor B−)** | REACH ×2, STALE ×1, DESIGN ×1 — full re-read at HEAD (this session; per-criterion evidence: Context B+ (one HEAD claim overstated — see (2)); Goal A; Substance B−; Alternatives A−; Deferred B−; Exposure A−; grade is the lowest half grade). Trust model verified end-to-end: both legs fail-closed on unreadable/absent/ambiguous state (D2:71); platform plan-check middleware named at the platform API seam and tenant marketplace gate at the tenant seam (D2:67-71); over-envelope blocks the NEXT request with notice + renegotiation, never silent (D3:73-75); mask-only D4 tuple (tenant_id, feature, verdict) holds — no raw grant renders anywhere at HEAD; D6 universal refuse-path audit present; no refusal without an audit row (D6:87); D8 lock owed-not-claimed, none asserted present; kill-bill family present only in dated superseded rows (AC1 bar holds). Findings to fold into the promotion act or the next revision (none fail-open, none floor-blocking at B−): (1) **DESIGN** — D3:75 enumerates "payment path" as a concrete gate point and claims it is "enumerated row-by-row in the Enforcement surfaces table", but no D7 inventory row, no Enforcement-surfaces row and no Deferred owner/trigger binds the payment path — delete the clause or add the row; (2) **STALE** — D7.1 sfu_minutes_per_month (:102) asserts, present tense, "implementing `csprng.rtc.v1.Rtc/CreateRoom`", but at HEAD the Rtc gRPC service is declared out of scope and absent (`apps/signal/src/rtc/mod.rs:1-10`); only the SFU lifecycle port (`apps/signal/src/rtc/signaling/room_lifecycle.rs` — join/leave, not CreateRoom) and generated tonic stubs (`apps/signal/gen/csprng/rtc/v1/csprng.rtc.v1.tonic.rs:212`) exist — reword to "SFU lifecycle present; `Rtc/CreateRoom` RPC absent at HEAD (TKT-207d)"; (3) **REACH** — `membership_pass` and `consumer_pass` (D7.2:118-119) carry no Deferred row: D-6 covers only the boost-window purchase lane, D-12 only `verified_placement`; the tenant pass-commerce lane is unowned — add owner + trigger; (4) **REACH** — no Deferred row owns the entitlement-enforcement build itself (D-8/D-9 cite "dispatch of the entitlement-enforcement build" and "the metering-seam build" as triggers only) — name it with owner (backend-dev) + trigger. Context pin: every other HEAD anchor re-measured true (`pipeline_wiring.go:133`; `search_gate.go:175`; `ranking.go:18` `:257` + `LayerTrace` `:23`/`:362`; `tenant_invite.go:133`; `authz/enrollment.go`; `000001_init.up.sql:152`; `providerjourney/service.go:51-54`/`:125-129`; `embedding_client.go`; `provider_embeddings_writer.go`; `apps/ai/src/embedding_servicer.py`; `rtc.pb.go`; `session-recording.md:21-28`; `b2-tenant-analytics.md:333-336`; `monetization.md:10`/`:63-64`/`:95`/`:132-133`/`:173`/`:190-191`; `marketplace-settlement-model.md:63-67`/`:298`; ADR-029 `:164`/`:166-172`/`:174`/`:176-189`/`:182`/`:201`/`:209-233`; ADR-008 header; ADR-026 `:146`; ADR-041 `:139`/`:147`/`:157`/`:173`/`:190`; TKT-093 `:58-63`/`:115`/`:117-128`; TKT-247). Logging discipline holds — core logs carry tenant/rubric dimensions only (`ranking.go:275`/`:301`), no grant listing. Alternatives: all five rows dated and argued; Stripe-subscription-metadata-as-source-of-truth never argued (implicitly precluded by pin 4/ADR-008) — record it in the next amendment. Adjacent finding outside this ADR (recorded, NOT fixed here): HEAD tenant-onboard billing page `apps/web/src/app/onboarding/billing/page.tsx:34-53` hard-codes illustrative Free/$0, Pro/$49, Enterprise cells and a client-side plan catalog — the exact superseded shape, contradicting the paying-only ruling; route to TKT-316a/b + product R-numbers. `recording_option_b` degrade-to-Option-A (D7.1:106) is a disclosed, loudly-labelled, audited non-refusal — consistent with fail-closed in substance (grants nothing beyond the base), noted in F. Acceptance remains the user's alone. |
+| 2026-11-12 | backend-lead | **REQUEST-CHANGES — backend half, grade B− (house floor B−)** | FULL re-read at HEAD, not delta (nothing in the prior text self-certifies). Six-criteria grades: Context B+ · Goal A · Substance B− · Alternatives A · Deferred B− · Exposure B — overall = lowest half grade = B−; acceptance remains the user's alone. **Findings (all fixable in one editorial pass; a re-review of the fix earns ACCEPT):** (1) **STALE (A/C)** — D7.1 `sfu_minutes_per_month` (:102) asserts in present tense that the Rust RTC plane implements `csprng.rtc.v1.Rtc/CreateRoom` on `:50051` (contract `rtc.pb.go`); false at HEAD and false of any path the text names — `apps/signal/src/rtc/mod.rs:1-7` states "the `Rtc` gRPC service and TURN/coturn (TKT-207d) are out of scope and absent here"; `apps/signal/src/grpc.rs:10-14` includes only `grpc.health.v1` and `csprng.signal.v1`; room creation is in-process (`apps/signal/src/rtc/room_map.rs:271 create_room`, and `apps/signal/src/rtc/signaling/room_lifecycle.rs` states "Driven directly against the TKT-207b primitives with no gRPC hop"); `:50051` is the Signal service (`proto/csprng/signal/v1/signal.proto` — Enrich/Query/HealthCheck); the only Rtc artefacts are client-only tonic stubs (`apps/signal/gen/csprng/rtc/v1/csprng.rtc.v1.tonic.rs`) — no server implements the Rtc trait anywhere. The meter is honestly marked not built (the recording/transcript rows show the right shape); the **seam attribution** is not true — reword to "SFU lifecycle port present (in-process create/rooms); `Rtc/CreateRoom` RPC absent at HEAD (TKT-207d); gate rides the in-process allocation when built". The Enforcement-surfaces SFU row (:147, "allocate seam exists") and the trailing `:50051` in the same cell inherit the same fix. The `signaling/room_lifecycle.rs` path also omits the `rtc/` segment (actual: `apps/signal/src/rtc/signaling/room_lifecycle.rs`). (Corroborates security finding (2) — independently re-measured.) (2) **DESIGN (C)** — D3 (:75) enumerates "payment path" as a concrete gate point and asserts it is "enumerated row-by-row in the Enforcement surfaces table (D7 rows)"; the table (:142-161) and D7 (:97-122) carry **no** payment-path row, no feature, no meter, no failure direction and no owner/trigger — orphan enumeration, the exact no-carrier class; add the row (naming the feature/meter or stating why the payment path is exempt) or strike the clause. (Corroborates security finding (1).) (3) **EXPRESS (C)** — D2 (:69) names "a plan-check middleware at the platform API seam" whose every billable action "emits that row to the metering path"; D3 (:75) then says the gate blocks "at the concrete handler, never at a generic middleware that cannot name the feature". The attribution-vs-ceiling split is unpinned: who emits `(tenant_id, feature, unit, period, count)`, who refuses, where the handler reads the ceiling, and whether the middleware merely counts while the handler enforces — an implementer must invent the contract. Pin it in one sentence (e.g. middleware attributes + emits; concrete handler consults the counter and refuses with notice) or record it as a named deferred decision. (4) **REACH (E)** — six open flag rows carry no Deferred row, owner or trigger, against the ADR's own E bar ("nothing implicit"): `analytics_dashboard` (:107 — design doc `b2-tenant-analytics.md` exists, model absent at `:333`), `priority_support` (:109), `dedicated_support` (:110), `verification_as_service` platform-side (:108 — D-12 (:212) mis-pins it as "`verification_as_service` (tenant side)"; the platform row at :108 has no owner), `membership_pass` (:118), `consumer_pass` (:119) (both flagged by security as tenant-side REACH; the platform/analytics/support flags are distinct gaps). Add one Deferred row (or one explicit "these flags ride the D-9 enforcement-build dispatch" row) naming owner + trigger. (5) **REACH (E/F)** — Consequences (:186) names a missed-flush **alert** with no owner or trigger, and a flush interval that is "documented" nowhere in the repo; add owner (backend-dev) + trigger (enforcement build dispatch) or a Deferred row. (6) **D8 note (C)** — the `PlanCatalogLock` paired-consistency assertion **is** specifiable (keyset equality over catalog × middleware, fail-closed, runnable in CI and suite, owners backend-dev for the lock test + backend-qa for the refuse-paths suite, trigger named at :136/:209), but both keyset **carriers** are unnamed (catalog read from where? middleware keyset from where? diff ergonomics?); name the expected carrier class in one sentence or delegate the choice explicitly to the enforcement build — as written, the test cannot be cut deterministically by D-9's dispatcher. **Verified true at HEAD (all re-measured):** D1 platform catalog + grant vectors (:60-65); D2 tuple `(tenant_id, feature, unit, period, count)` and the authoritative-not-advisory class; tenant marketplace gate honoured only at rank-time — `ranking.go:257` (`Rank`), `tenant_policy_filter` at `:18`, `LayerTrace` at `:23`, invoked at Stage 7 (`pipeline_wiring.go:59`); search path `pipeline_wiring.go:133` (`SemanticRetrievalGRPCServer.Search`); search scope gate `search_gate.go:175`; seat seam `tenant_invite.go:133` (`AcceptInvite`); consumer seam `authz/enrollment.go` + `tenant_template.consumers` `000001_init.up.sql:152`; embedding path (`embedding_client.go`, `provider_embeddings_writer.go`, `apps/ai/src/embedding_servicer.py`); verification seam `providerjourney/service.go:51-54` `:125-129`; recording consent seam `recordingconsent/consent.go`; recording tier table `session-recording.md:21-28`; `ADR-026:146` (Option A v1 only); no entitlement/plan-check/quota/PlanCatalogLock/envelope-meter code exists anywhere at HEAD (grep clean — D7/D8 "not built" claims honest); AC1 kill-bill family — zero live matches, every hit a dated superseded/D5/decision-log row; appeal path never gated (TKT-247); D6 all four named obligations present (plan activation/defer; breach block with meter/period/count/notice; admin override — never a runtime grant/Deny, only recorded renegotiation rows; tenant-side member grant/revoke with pass class) **plus** the universal refuse-path audit row ("a refusal with no audit row is indistinguishable from a bug", :87); D6 audit carrier unnamed though `platform_audit_log` exists at HEAD (`apps/core/migrations/000019_platform_audit_log.up.sql`, `apps/core/internal/models/platform_audit.go`, `apps/core/internal/audit/platform_logger.go`) — name it, or the tenant-leg audit carrier, in the next amendment. **Citation nits (not grade-setting):** `ADR-041:190` is the uniform-failure-taxonomy clause (the mask-only shape lives at :144-147); `marketplace-settlement-model.md:298` carries the 3-tier/custom-naming bullet while the literal "3 fixed tiers" phrase is `monetization.md:132`; `signaling/room_lifecycle.rs` path omits the `rtc/` segment. **Verdict basis:** no fail-open anywhere; both defects are false or orphan carriers — the exact class this review exists to catch; none floor-breaking in doctrine, both must fold before promotion. One editorial pass addressing (1)-(5) re-earns ACCEPT on re-review (mechanical; no re-argument of the ownership ruling required). Acceptance remains the user's alone. |
+| 2026-11-12 | backend-lead | **ACCEPT — backend half (delta re-review), grade A− (house floor B−)** | Delta `e1910cae` only (`git show e1910cae -- docs/adr/ADR-012-premium-feature-gating.md`); round-1 ACCEPTed content not re-litigated; both halves now ACCEPT. All six findings verified folded at HEAD: (1) **STALE** — D7.1 `sfu_minutes_per_month` (:102) and the Enforcement-surfaces SFU row (:147) re-stated to the measured truth: room lifecycle in-process at `apps/signal/src/rtc/room_map.rs:271` (`create_room`) and `apps/signal/src/rtc/signaling/room_lifecycle.rs`; `apps/signal/src/rtc/mod.rs:1-7` states the `Rtc` gRPC service is out of scope and absent; `apps/signal/src/grpc.rs:10-14` serves only `grpc.health.v1` + `csprng.signal.v1`; tonic `Rtc` stubs client-only; `Rtc/CreateRoom` absent at HEAD; owner product + backend-dev; trigger: SFU metering-seam dispatch — matches, path prefix `rtc/` now correct. (2) **DESIGN** — "payment path" **removed** from D3's gate-point list (no D7 row, no meter, no ruling, no owner ever bound it; booking payments are tenant-MoR B2C flows under the two-MoR split); the removal and its reasoning are recorded in the 2026-11-12 fixup decision-log row, with re-entry by amendment only — honest at HEAD, no invented gate, no false carrier. (3) **EXPRESS** — the attribution-vs-ceiling split is pinned once and consistently in D2 (ingress: the plan-check middleware stamps `(tenant_id, feature, unit, period, count)` into the request context at the handler entry point; no other handler emits the tuple; at HEAD no such middleware exists — owner **backend-dev**, trigger: entitlement-enforcement dispatch) and D3 (the ceiling check / over-envelope tripwire fires at the same handler's concrete action surface — the concrete gate point each D7 / Enforcement-surfaces row names; no other handler blocks; no generic middleware blocks). (4) **REACH** — new Deferred rows D-14 (`analytics_dashboard`, product + backend-dev, tenant-analytics build dispatch), D-15 (`priority_support`, product + backend-dev, Enterprise support ruling then entitlement-enforcement dispatch), D-16 (`dedicated_support`, product + backend-dev, same), D-17 (`verification_as_service` **platform-side**, product + backend-dev, entitlement-enforcement dispatch), D-18 (`membership_pass`, product + backend-lead, tenant-marketplace commerce lane), D-19 (`consumer_pass`, product + backend-lead, same) — each carries owner + what-it-blocks + trigger; **D-12** now pins only `verified_placement` tenant-side (no duplication of `verification_as_service`); **D-20** missed-flush alert row present (backend-lead + devops-lead; **default flush interval pinned at 30s**, interval + count-threshold flush, revisitable only at metering-seam dispatch with both owners); rubric row E updated to `D-1…D-20`. (6) **D8** — carrier class stated and pinned in both the D8 block (:136) and the Enforcement-surfaces PlanCatalogLock row (:159): **platform catalog rows keyset** (read from the plan/catalog table) **≡ enforcement middleware keyset** (read from the gate's compiled map); the assertion is `middleware.enrolled_keyset ≡ catalog.keyset`; CI- and suite-runnable; backend-qa's refuse-paths suite carries the failing test. **Integrity:** nothing else changed beyond the six findings — names/title/id unchanged; D1–D8 and D-1…D-13 untouched except D-12's tenant-side re-pin required by finding 4; no renumbering; Status stays `proposed`; the fixup decision-log row is appended below the re-scope rows; the rubric E-range edit is currency-only. **Residual non-blocking observations (recorded, not grade-setting, not deepened):** (a) D-14's trigger cell names the tenant-analytics build dispatch and then "pinned at entitlement-enforcement dispatch" — two triggers in one cell; harmless, revisitable at that dispatch; (b) the security half's open notes (D6 audit carrier unnamed though `platform_audit_log` exists at HEAD; no Deferred row owns the entitlement-enforcement build itself) were deliberately not folded by this delta — they route to the next amendment or the promotion act; (c) the round-1 citation nits (`ADR-041:190`; `marketplace-settlement-model.md:298` vs `monetization.md:132`) remain unfixed — cosmetic. **Grade A−**: all six findings folded faithfully and honestly at HEAD with zero new defects; short of A only on the residual nits. Acceptance remains the user's alone — `Status` stays `proposed` until the Supervisor promotes and the user accepts. |
+
+## Review rubric
+
+The rubric (`docs/adr/README.md` → *The review rubric and the round cap*) grades the ADR on six criteria — **A Context · B Goal · C Substance · D Alternatives · E Deferred · F Exposure** — on the house scale `A+ · A · A− · B+ · B · B− · C+ · C · C− · D+ · D · D− · F`, with **`B−` as the floor**. Each reviewer grades its own domain's half and names it; the overall grade is the **lowest** half grade. The six criteria, as they bind this text:
+
+| Criterion | What must be true of this ADR |
+| --- | --- |
+| A — Context | every HEAD claim cited, not re-derived; the two-MoR ruling, ADR-008/026/041 pins, the paying-only ruling and the HEAD absence of any entitlement code are all cited at measured locations |
+| B — Goal | the goal is stated once, precisely: per-layer ownership + both legs fail-closed + supersession, and nothing more |
+| C — Substance | each rule reachable (a named seam exists at HEAD or is named-as-absent with owner and trigger) and expressible (the failure direction is a concrete refusal class) — the D7 inventory is the reachability ledger for this criterion |
+| D — Alternatives | every rejection carries its date and its reason (the five above); no reason-free row |
+| E — Deferred | every open row carries owner, blocks and trigger (D-1…D-22); nothing implicit |
+| F — Exposure | fail-closed throughout; the exposure windows that exist (no gate built; Enterprise SSO admission unenforced; metering buffer loss on process death) are stated, owned and triggered — never papered over |
+
+| 2026-11-12 | **Supervisor (promotion)** | **REVIEWED** | **Promoted to `reviewed` by the Supervisor on 2026-11-12 under `docs/adr/README.md` (rule: "On ACCEPT, promote the ADR to `reviewed`"). Both reviewers returned ACCEPT at Revision (this) re-scope: security round 1 — **ACCEPT, grade B−** (house floor B−, `455afc61a63cb668e3a113e80cbbf1f41f7e5c25`, 2026-11-12); backend-lead round 1 — REQUEST-CHANGES at grade B− (`08586a6afa45176258a590a603d3de7a7a099bd3`, 2026-11-12), findings folded in `e1910cae364681c965d495b31f5fcd2a0f25a5db`, and its delta re-review returned **ACCEPT, grade A−** (`c3b1818c327f10996fabd91cecb88d50f5687e8b`, 2026-11-12). The citation-truth repair pass named by both verdicts' non-blocking findings is discharged by `e1910cae` (STALE `sfu_minutes_per_month` restated to HEAD truth; the payment-path clause struck from D3 with its reasoning recorded in the fixup decision-log row; D2/D3 attribution-vs-ceiling split pinned; D-14…D-20 added for the unowned rows incl. backend-lead + devops-lead + 30s default flush pin; D8 carrier class stated both places; D-12 pinned to tenant-side `verified_placement` only). Residual, recorded as non-blocking and NOT deepened: (a) D-14's trigger cell names two triggers in one cell; (b) security's open notes — the D6 audit carrier (`platform_audit_log` exists at HEAD; `apps/core/internal/audit/platform_logger.go`) route to the promotion act or next amendment; no Deferred row owns the entitlement-enforcement build itself yet — the build surface route to the same act; (c) the round-1 citation nits and two unfolded security-half notes remain recorded for the next amendment, not blocking. The fixup is additive-only (nothing renumbered; D1–D8 and D-1…D-13 stand intact). **`Status` is `reviewed`; acceptance is the user's alone; `reviewed` does not permit implementation.** |
+
+## Decision log (append-only)
+
+| Date | Decision | Reasoning | Alternatives rejected (and why) |
+| ---- | -------- | --------- | ------------------------------- |
+| 2026-11-12 | **ACCEPTED by the USER** — the user accepted ADR-012 on 2026-11-12 | The user's instruction of 2026-11-12: "ADR-012 accept". Recorded here because acceptance is the user's alone and only the user may set `accepted`. The review loop closed at grade A− (backend-lead's delta re-review, `c3b1818c327f10996fabd91cecb88d50f5687e8b`) and grade B− (security full re-read, `455afc61a63cb668e3a113e80cbbf1f41f7e5c25`). The re-scope supersedes the 2026-09-07 text wholesale (D1–D8, D-1…D-20, nothing renumbered, the two-halves taxonomy preserved). Supervisor promoted `draft` → `reviewed` at commit `e61315c2` in the promotion flow. The ADR is the binding contract for the entitlement-enforcement build (the D-22 composite), the D8 `PlanCatalogLock`, and the tenant-catalog/tenant-leg wiring; its wholesale re-binding of ownership to the MoR split rules the tenant marketplace catalog (passes, boosts, memberships) is unencumbered. | Acceptance on review verdict alone (rejected: never sufficient — the user's instruction is the acceptance authority); acceptance recorded as review row instead of Decision-log row (rejected: the precedent (ADR-029 row of 2026-10-22) uses the Decision log for the user's acceptance because the Review record belongs to the loop, not the user). |
+| 2026-11-12 | Re-scope ADR-012 in place, wholesale — the 2026-09-07 per-org paywall text is **superseded**, not amended; D1–D6 are fresh numbers; D7/D8 added by the amendment of the same date | User ruling 2026-11-12 (recorded from conversation, carried in `TKT-355`): "begin the re-scope"; the paying-only ruling (tenant plans paid-only; free C-side joins; tenant resells its own catalog; provider ranking purchase is tenant revenue; platform never collects from C-side actors or providers — only the tenant, on the B2B leg). The old shape contradicts ADR-008 and the two-MoR frozen record; a partial fix would leave the contradiction live. In-place re-scope preserves the artifact id (`ADR-012`) and the tag routing. The amendment (2026-11-12, user ruling: "the ADR should also pin the entitlements and gated features — the inventory, not the assignment") lands in the same commit: D7 (named-key inventory, extensible) and D8 (`PlanCatalogLock`), numbered after D6; per-plan assignment, meter constants, reset periods, grandfathering and pricing remain product's (D-2…D-4) and are recorded as non-decisions. | (1) Cut a new ADR and delete this one (rejected: same body of text with a new id; the artifact id and the reviewer routing would both fork for zero gain). (2) Incremental amendments to the old text (rejected: partial fixes are this repo's most common failure mode — the old tags, the old pricing cells and the old middleware sketch would each survive unexamined). (3) A single-layer entitlement design with two configuration tables (rejected: that is the 2026-09-07 failure with new tables — the enforcement must follow MoR per layer, with independent authority). (4) Deciding per-plan assignment here (rejected: pricing/plan composition is product's ruling (R-number lane); this ADR assigns nothing). (5) A new lettered sibling ADR-012a for the inventory (rejected: one artifact keeps the tags, the record and the gate in one place; siblings fork the archaeology). |
+| 2026-11-12 | The **`architecture` tag is absent** and stays absent; routing is `security` + `backend-lead` only | The decision is about which layer owns which matrix and at which seam it is enforced — a backend/security concern, not a structural one; `docs/adr/README.md` routes `architecture`-tagged decisions to `architect`, and the author of this ADR is `architect`. Adding the tag would both self-route and mis-describe the decision's substance. The `backend, security, access-control` set routes exactly the two full re-reads this re-scope needs. | Keeping `architecture` in the tags (rejected: self-routing and mis-description — cf. the ADR-029 escalation). Retagging to `backend, frontend, payment` (rejected: `payment` mis-routes money questions this ADR declines to decide). |
+| 2026-11-12 | **Supersession of the 2026-09-07 text — no decision number survives** | `D5` in this revision: the old text encoded a billing-engine-backed per-org paywall with illustrative prices; ADR-008 rejected the engine; `TKT-093:58-63` and `ADR-029` D1/I1 rejected the single-leg monetization the paywall presumed. Append-only supersession (a dated row, the old text read as historical context via D5) is the honest form; a rewrite of the old record would destroy the very audit trail the row exists to carry. | Editing the old text's pricing cells in place (rejected: deletes the record of what was decided when). Retaining the old text as a "named alternative" in the current body (rejected: an alternative rejected with no force and no price is noise, not a record — the dated supersession row carries it). |
+| 2026-11-12 | Both legs fail-closed; envelope breach blocks the NEXT request with notice; no soft block, no degrade | Authoritative decision: a gate that sometimes allows is not a gate. The envelope is a boundary, not a target; the over-envelope tenant's next request is refused with a renegotiation path, and the refusal is alerted and audited (D2/D3/D6). | Warn-then-allow (rejected: trains the system to be lied to); delayed degrade (rejected: a scheduled breach is an admitted breach); silent clamp (rejected: stored state lies about effective policy — the ADR-029 I6 lesson restated). |
+| 2026-11-12 | Provider ranking boosts are tenant commerce; the platform sells no ranking slots | Parent ruling 2026-11-12 (`TKT-355` Background); consistent with `monetization.md:173` and `ADR-029` D1/I1. The boost applies only at rank-time through the tenant gate (D2/D7.2) — not at query time, not at render time, never on the platform leg. | Platform-sold ranking slots (rejected: a C-side sale by the platform — forbidden; `TKT-093:58`). Boost applied at query time (rejected: not what was sold — promoted placement is a rank-time effect; applying it earlier grants visibility the window never bought). |
+| 2026-11-12 | `D7` inventory rows name HEAD seams honestly — rows with no HEAD seam are marked **not built** with owner+trigger (Deferred D-8…D-11); none is asserted live | The inventory is a contract at ADR altitude; asserting a seam that does not exist would be the exact defect class (rules with no carrier) this repo's review loops exist to catch. Every row was re-measured 2026-11-12: `pipeline_wiring.go:133`, `search_gate.go:175`, `ranking.go:257` (`tenant_policy_filter` `:18`), `tenant_invite.go:133`, `authz/enrollment.go`, `000001_init.up.sql:152`, `embedding_client.go`, `providerjourney/service.go:51-54`/`:125-129`, `recordingconsent/consent.go`, `session-recording.md:21-28`, `ADR-026:146`, `b2-tenant-analytics.md`, `provider-card.tsx`; `apps/signal` RTC room lifecycle. Meters, flags, gates: none live at HEAD (Context pin 13). | Writing "future row" placeholders without measurements (rejected: an unmeasured inventory is a wish list). Deleting the unbuilt rows (rejected: the inventory would then not name the gate points, which is its entire purpose). |
+| 2026-11-12 | `PlanCatalogLock` — catalog keyset × middleware keyset paired-consistency assertion; unenforced catalog key or unenforced enforcement = REJECT | The fail-closed rule applied to this surface itself (the I1 shape): a catalog that names a feature the middleware does not check is a false promise to the buyer; an enforcement with no catalog row is an unowned control. Both are rejects. No test exists at HEAD (D8 names owner backend-dev + backend-qa and trigger: the enforcement build dispatch). | A review-time checklist (rejected: checklists drift); a linter on the Go keyset only (rejected: catalog rows live outside Go; the assertion must span the pair). |
+| 2026-11-12 | **Re-scope fixup — six round-1 findings (STALE/DESIGN/EXPRESS/REACH×2/D8) folded in place**; no decision number added, renamed or renumbered; Status stays `proposed` | backend-lead round-1 verdict (REQUEST-CHANGES, B−; all six fixable in one editorial pass, no re-argument of the ownership ruling owed). (1) **STALE** — D7.1 `sfu_minutes_per_month` and the Enforcement-surfaces SFU row re-stated to the recorded truth: room lifecycle is in-process at `apps/signal/src/rtc/room_map.rs` (and `apps/signal/src/rtc/signaling/room_lifecycle.rs`); the `Rtc` gRPC service is out of scope/absent at HEAD (`apps/signal/src/rtc/mod.rs:1-7`), `apps/signal/src/grpc.rs:10-14` serves only `grpc.health.v1` + `csprng.signal.v1`, and the generated tonic `Rtc` stubs are client-only; `:50051` is the Signal service; no envelope meter can ride the RPC yet; owner product + backend-dev; trigger: dispatch of the SFU metering seam. (2) **DESIGN** — "payment path" **removed** from D3's gate-point list rather than given a row: no concrete quota is needed or intended on payment ops at HEAD — payments on the booking path are tenant-MoR (B2C) flows under the two-MoR split, no `payment_ops` meter exists in D7, no plan gates payment ops, and inventing a gate point with no quota behind it would be a false carrier (the exact no-carrier class this review exists to catch); the honest cut is the clause, not an invented row. If a payment-ops quota is ruled later it re-enters by amendment with its own D7 row, envelope meter and owner. (3) **EXPRESS** — attribution-vs-ceiling split pinned in D2 and D3: the plan-check middleware at the handler entry point stamps `(tenant_id, feature, unit, period, count)` into the request context (ingress); the ceiling check (over-envelope tripwire) fires at the same handler's concrete action surface; no other handler emits the tuple; no other handler blocks on over-envelope; at HEAD no such middleware exists (Context pin 13) — owner **backend-dev**; trigger: dispatch of the entitlement-enforcement build. (4) **REACH** — the six open flag rows now carry Deferred rows: D-14 `analytics_dashboard` (product + backend-dev; tenant-analytics build dispatch), D-15 `priority_support` and D-16 `dedicated_support` (product + backend-dev; Enterprise support ruling, then entitlement-enforcement dispatch), D-17 `verification_as_service` **platform-side** (product + backend-dev; entitlement-enforcement dispatch — D-12 pinned to tenant-side `verified_placement` only, no duplication), D-18 `membership_pass` and D-19 `consumer_pass` (product + backend-lead; tenant-marketplace commerce lane dispatch per D-6). (5) **REACH** — the missed-flush alert gets D-20 (backend-lead + devops-lead; trigger: metering-seam dispatch; **default flush interval pinned at 30s**, bounded per-process buffer flushed on interval and on count threshold, revisitable only at that dispatch with both owners). (6) **D8** — carrier class pinned in D8 and the Enforcement-surfaces PlanCatalogLock row: **platform catalog rows keyset** (read from the plan/catalog table) **≡ enforcement middleware keyset** (read from the gate's compiled map); the assertion is `middleware.enrolled_keyset ≡ catalog.keyset`; CI- and suite-runnable; backend-qa's refuse-paths suite carries the failing test. | Adding a payment-path Enforcement-surfaces row with an invented `payment_ops` quota (rejected: false carrier with no ruling behind it — re-add by amendment when product rules a payment-ops envelope). A generic middleware that blocks (rejected: re-introduces the defect class D3 exists to forbid; the middleware emits at ingress, the concrete handler enforces). Pinning `verification_as_service` to both D-12 and a new row (rejected: duplicate; split by layer instead — D-12 tenant-side `verified_placement`, D-17 platform-side pipeline gating). Leaving the flush interval TBD-at-dispatch with no bound (rejected: the finding asked for a stated bound — 30s pinned as the default, revisitable at dispatch). Promoting Status to `reviewed` on the strength of the fold (rejected: acceptance is the user's alone; both halves must ACCEPT at ≥B− first). |
+| 2026-11-12 | **Amendment pass 2026-11-12 — SLA attestation entitlement landed (D7.2 `catalog_attestation` + D-21), D6 audit carrier named in place, entitlement-enforcement build row added (D-22), D-14 two-trigger cell honoured, Alternatives-rejected row for Stripe-subscription-metadata-as-source added**; no decision number added, renamed or renumbered; Status stays `reviewed` | User ruling 2026-11-12 (recorded in `TKT-355`; carried into `TKT-355`'s Decision log): (1) **SLA attestation** — the Enterprise catalog-integrity attestation product is an **opt-in, badged, platform-verified, tenant-pays** entitlement: failure ⇒ no badge + fee kept; platform failure ⇒ credit — landed as a **tenant-layer D7.2 row** (not D7.1) because it is tenant-facing commerce sold to the tenant and rendered on the tenant-admin journey, fail-closed at admission to the badge affordance (an unverified tenant cannot render the verified-attestation badge) — the product's **second pricing path**; no price or cadence encoded (pricing is product's R-number lane). (2) **D6 carrier** — the ADR named D6 obligations but no carrier; `apps/core/internal/audit/platform_logger.go` + `public.platform_audit_log` (migration `000019_platform_audit_log.up.sql`) exist at HEAD and are now named in place (annotation inside D6), both halves picked (platform leg ↔ the audit emitter on the platform-mt side / `deps.PlatformAudit`, TKT-049b; tenant leg ↔ the tenant-journey write of audit rows, before the tenant schema exists via `PlatformAuditLogger`, after via the tenant-scoped `AuditLogger`); no new emitter API invented — field shape cites the D4 mask-only tuple `(tenant_id, feature, verdict)`. (3) **D-22** — new Deferred row owning the entitlement-enforcement build itself (owner **backend-dev**; trigger: dispatch of the entitlement-enforcement build) because both round-1 verdicts named the gap: every slice was owned (D-8/D-9/D-20) but no row owned the composite — the plan-check middleware with ingress tuple emit, the ceiling-check tripwire at concrete handlers, the metering buffer + 30s flush, the `PlanCatalogLock` CI + suite assertion, the refusal-path audit rows and the refuse-path suite scoped to every gated seam in D7.1/D7.2. (4) **D-14 cell honoured, not re-derived** — its two triggers fold into one row: tenant-analytics build dispatch **OR** entitlement-enforcement dispatch, whichever comes first closes. (5) **Alternatives-rejected row added** — Stripe subscription metadata as entitlement source of truth was never argued; rejected: custody cannot be reconciliation-mismatch-free (metadata drift without webhook discipline); fail-closed is impossible without the D8 lock; platform is the entitlement authority, Stripe is the charge site only (ADR-008 boundary; ADR-029 I1). (6) **Billing-page hard-coded Free/$0 cells remain out of scope** — recorded in both verdicts and in the promotion row as adjacent, outside this ADR; neither `apps/web/src/app/onboarding/billing/page.tsx` nor `apps/admin/src/lib/tenant-journey/validation.ts` is touched. No decision number renumbered; D1–D8 and D-1…D-20 stand; **D-21/D-22 join**. | Cut a sibling ADR for the attestation product (rejected by the 2026-11-12 ruling recorded in `TKT-355`: one decision, one owner — the ADR hosts it). Land the attestation in D7.1 / platform layer (rejected: it is tenant-MoR commerce rendered on the tenant-admin journey, not a platform-catalog capability). Invent a new audit emitter API for D6 (rejected: the carrier exists at HEAD; naming it is the fix — invention would duplicate `PlatformAuditLogger`). Re-derive D-14's triggers or split D-14 into two rows (rejected: housekeeping, not re-derivation — one row, whichever trigger fires first closes it). Encode a price/cadence for the attestation (rejected: pricing is product's lane; this ADR decides ownership and enforcement only). Renumber the Deferred table to fold the new rows in (rejected: decision identifiers are stable; fresh numbers D-21/D-22 join instead). Rewrite D6 wholesale instead of annotating (rejected: append-only; the carrier is named inline in a dated annotation, never re-transcribed). Promote Status to `accepted` (rejected: acceptance is the user's alone; `reviewed` stands). |
+
+| 2026-11-29 | **Durable-whiteboard/export gate added to the D7.1 inventory by addition (`durable_whiteboard`), with D2 seam, D3 fail-closed class, D4 mask-only read, D6 refusal audit and D8 `PlanCatalogLock` coverage; interim rule: no durable board for anyone until `TKT-356` lands and the gate is enforceable** | User ruling 2026-11-29: use the existing entitlement ADR family instead of cutting a new ADR. ADR-012 already owns the inventory (D7) and extensibility (D7.5: a new gate = new row + same fail-closed class + D8 keyset coverage; no row without a seam, no seam without D4 mask-only reads), and its accepted 2026-11-12 amendment precedent permits additive-only in-place rows. One key covers persistence **and** export (export is a read of the durable artifact). No plan value is invented or assigned: the closed enum is product's (ADR-012a D2/D-7; ADR-012 D7.4), and the user must rule which existing value carries the key. Because no middleware/catalog/lock exists at HEAD (Context pin 13; ADR-012a Context), the only honest interim posture is refusal — room-lifetime-only for every plan, never a silent grant. Crypto stays L1 for all shared strokes regardless of plan (`ADR-022e` D10): security is not tiered. | New standalone entitlement ADR (rejected: the existing accepted family owns the inventory and amendment precedent; a new file forks the archaeology). Ad-hoc plan check in web/Signal (rejected: duplicates the unbuilt D2 seam, no D6 audit, no D8 lock, and puts an entitlement decision in the media plane). Paid-only crypto (rejected: security is not an entitlement; `ADR-022e` D10). Silent persistence before enforcement (rejected: fail-open — the interim rule refuses until the gate exists). Two keys for persistence and export (rejected: export reads the same artifact; one gate). |
+
+## References
+
+- `docs/tickets/TKT-093-marketplace-settlement-model.md` — two-MoR ruling, 2026-10-05 (`:58-63`, `:115`, `:117-128`). The source ruling; cited, not re-derived.
+- `docs/adr/ADR-029-settlement-merchant-of-record.md` — round 9 (2026-11-12); D1/I1/I4 (`:174`, `:201`), D2/I2 (`:176-189`), D4/D4c (`:209-233`), the invariant-index numbering note (`:164`). Read for the two-MoR binding text only; this ADR does not edit it.
+- `docs/adr/ADR-008-payment-provider.md` — Stripe only; Kill Bill rejected (header; provider table; "No JVM overhead"). This ADR reintroduces no billing engine.
+- `docs/adr/ADR-026-recording-key-hierarchy.md` — recording two-tier and the Option A/B split (`:146`); this ADR decides only the platform-capability/meter rows.
+- `docs/adr/ADR-041-tenant-admin-journey-transport.md` — plans as a journey object (`patchTenant(slug, { plan })`, `:139`); mask-only reads (`:147`); D10/D11 mask-only and integration lanes (`:157`, `:173`, `:190`).
+- `docs/architecture/monetization.md` — `:10` (B2B-only platform revenue), `:56-57` (session fee — providers earn 100%; the platform receives nothing), `:62-64` (booking fee: the tenant sets, keeps and refunds; the platform receives nothing), `:95` (Enterprise TBD per tenant), `:97` (per-tenant configurable note), `:132-133` (guardrails: 0–15% band; 3 fixed tiers, custom naming), `:173`, `:190-194` (the UNRESOLVED C-side rows). Line numbers verified at HEAD 2026-11-12.
+- `docs/architecture/marketplace-settlement-model.md` — `:56-57` (charge flow), `:63` (session fee), `:64` (booking fee — Tenant revenue (MoR)), `:65-67` (C-side subscriptions UNRESOLVED; Enterprise platform revenue), `:296-301` (Enterprise tier), `:298` ("3 fixed tiers" / "custom naming"). Derived text; no decision is re-derived from it here.
+- `docs/adr/ADR-007-booking-scheduling-engine.md` — referenced for the booking/payout FSM only (`:122-183` §2.x `COMPLETED` terminal; `:494-501` §5.1 refund tiers; `:306-334` §3.3 `BookingCancellationWorkflow`). This ADR does not amend ADR-007.
+- `docs/tickets/TKT-316a-tenant-admin-onboard-core-build.md`, `TKT-316b-tenant-admin-integrations-build.md`, `TKT-316e-tenant-admin-booking-fee-stub.md`, `TKT-316f-booking-fee-schema-and-live.md`, `TKT-316h-saas-connect-subscriptions.md` — entitlement-adjacent tenant tickets (plans, fee config, SaaS subscriptions). **None is edited by this ADR.**
+- `docs/tickets/TKT-247-recording-appeal-break-glass.md` — the appeal mechanism invariant: **appeal access is never gated by entitlement**; recorded as binding on this ADR (Context pin 14; Enforcement surfaces).
+- `docs/adr/ADR-041` `D12` + `docs/tickets/TKT-316h-saas-connect-subscriptions.md` — the SaaS Connect lane this ADR's acceptance unblocks; nothing here widens ADR-041's `patchTenant(slug, { plan })` surface.
+- `docs/adr/README.md` — the review rubric and the `architecture`-tag routing (`:9-10`); the reason this ADR carries no `architecture` tag.
+
+## Amendment 2026-11-29 — review record, rubric and precision notes (by addition)
+
+`Status` stays `accepted`; no agent sets or unsets it, and no landed byte above is edited. Reviewers owed by the tags: `security` + `backend-lead`, both full re-reads of the new material.
+
+| Date | Reviewer | Verdict | Items raised / disposition |
+| ---- | -------- | ------- | -------------------------- |
+| 2026-11-29 | `security` | ACCEPT — security half, grade A− (house floor B−) | STALE ×2, DESIGN ×0, REACH ×0, EXPRESS ×0, PROPAGATE ×0, MECHANIC ×0 — Round 1 of max 10, read at HEAD `d69c561fc` (additive-only: ADR-012 7+/0−, ADR-012a 10+/0−). Per-criterion: A Context A− · B Goal A · C Substance A · D Alternatives A · E Deferred A · F Exposure A; half = A−. Fail-closed interim verified at `:117,:119,:171,:324`; mask-only tuple and D6 refusal carrier at `:83,:91,:119`; D8 keyset coverage at `:119`, `ADR-012a:322`; crypto untiered at `ADR-022e:254`; statuses unchanged (`ADR-012:3`, `ADR-012a:5`). Two NON-BLOCKING STALE notes folded below; zero blocking findings. |
+| 2026-11-29 | `backend-lead` | ACCEPT — buildability half, grade A− (house floor B−) | MECHANIC ×2 — Round 1 of max 10. Per-criterion: A Context A− · B Goal A− · C Substance A− · D Alternatives A · E Deferred A · F Exposure A−; half = A−. Named seam implementable as an **obligation** (no middleware/catalog/lock claimed at HEAD: `ADR-012:57`, `ADR-012a:51`); D8/D6 correctly framed as build duties; D-23 owner + trigger at `:234`; TKT-356 `open` at `:7`. Two NON-BLOCKING MECHANIC notes folded below; zero blocking findings. |
+
+**Non-blocking precision notes (added by addition):** (1) re-label the anchor at `ADR-012a:324` — "Context pin 11" should read "HEAD-state bullet `ADR-012a:51`" (ADR-012a's numbered Context pins end at 10, `:44`); the claim itself is correct. (2) Carrier A's "fourteen rows" (`ADR-012a:129`) was true on 2026-11-13; after this amendment D7.1 has fifteen rows (`ADR-012:103-117`) and the Go-first seed must insert all fifteen including `durable_whiteboard` — the D8/D11 lock REJECTS a 14-key seed against a 15-key `EntitlementKeyset`; "fourteen" stands as the dated pre-amendment count. (3) `TKT-356` is `open` at `docs/tickets/TKT-356-plan-registry-subscription-mechanics.md:7`; "TKT-356 build dispatch" means the D-22 / D-6 build dispatch unblocked by that ticket. (4) namespace of the prerequisites: `ADR-012a` D-6 (registry carriers + seeds), `ADR-012` D-9 (`PlanCatalogLock` test, `ADR-012:220`), `ADR-012` D-22 (composite middleware).
+
+| Criterion | Grade | Finding that sets it |
+| --------- | ----- | -------------------- |
+| **A — Context** | **A−** (security) · **A−** (buildability) | Every load-bearing tree-state reason cites a resolving line (`ADR-012:57,73-75,83,91,117-119,140,142-144,222,234`; `ADR-012a:51,70-77,127-150,233,237`; `ADR-022e:254`; `TKT-356:7`); two stale anchors carried as non-blocking notes. |
+| **B — Goal** | **A** (security) · **A−** (buildability) | One platform `flag` key for persistence + export; refuse-flag/refuse-write invariant; interim refusal for every plan until both prerequisites land. |
+| **C — Substance** | **A** (security) · **A−** (buildability) | Seam, refusal, audit, mask, keyset/lock all expressible as obligations over named carriers; no present-at-HEAD claim. |
+| **D — Alternatives** | **A** (all) | Standalone ADR, ad-hoc web/Signal check, paid-only crypto, silent persistence, two keys — each argued at `ADR-012:277` / `ADR-012a:316`. |
+| **E — Deferred** | **A** (all) | D-23 carries product + backend-dev owners, blocks and the two-part trigger. |
+| **F — Exposure** | **A** (security) · **A−** (buildability) | "Never silently grant persistence, never warn-then-allow, never cached grant"; audit on refuse; lock REJECT on mismatch; crypto untiered. |
+
+**Halves and overall grade:** `security` — **A−**; `backend-lead` — **A−**. **Overall: A−**, clearing the `B−` floor. No status change, no build permission, no ticket cut.

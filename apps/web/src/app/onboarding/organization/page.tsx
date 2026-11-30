@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { slugKeys } from '@/lib/query/keys/slug';
 import { useRouter } from 'next/navigation';
 import { JourneyApiError, tenantJourneyApi } from '@/lib/tenant-journey/api';
 import { getBootstrapCredential } from '@/lib/tenant-journey/bootstrap-credential';
@@ -81,6 +83,7 @@ function friendlySubmitError(err: unknown): string {
 
 export default function OrganizationStep() {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [name, setName] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [slug, setSlug] = useState('');
@@ -90,10 +93,8 @@ export default function OrganizationStep() {
   const [currency, setCurrency] = useState('USD');
   const [website, setWebsite] = useState('');
   const [errors, setErrors] = useState<OrgFormErrors>({});
-  const [slugState, setSlugState] = useState<SlugState>({ kind: 'idle' });
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const checkSeq = useRef(0);
 
   const normalizedSlug = useMemo(() => slug.trim().toLowerCase(), [slug]);
 
@@ -105,45 +106,48 @@ export default function OrganizationStep() {
     [slugTouched],
   );
 
-  // Live availability check (debounced; local rule gates the request).
+  // Debounced slug used as the query key (preserves the 400 ms debounce).
+  const [debouncedSlug, setDebouncedSlug] = useState('');
   useEffect(() => {
-    if (!isValidSlug(normalizedSlug)) {
-      setSlugState({ kind: 'idle' });
-      return;
-    }
-    const seq = ++checkSeq.current;
-    setSlugState({ kind: 'checking' });
-    const timer = setTimeout(async () => {
-      const controller = new AbortController();
-      try {
-        const res = await tenantJourneyApi.slugAvailable(
-          normalizedSlug,
-          controller.signal,
-        );
-        if (checkSeq.current !== seq) return;
-        setSlugState(
-          res.available
-            ? { kind: 'available' }
-            : { kind: 'taken', suggestion: suggestSlug(normalizedSlug) },
-        );
-      } catch (err) {
-        if (checkSeq.current !== seq) return;
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (err instanceof JourneyApiError && err.isBackendAbsent) {
-          setSlugState({
-            kind: 'error',
-            message:
-              'Could not check availability — server unreachable. You can still continue; the slug is confirmed on submit.',
-          });
-        } else {
-          setSlugState({ kind: 'idle' });
-        }
-      }
-    }, 400);
+    const timer = setTimeout(() => setDebouncedSlug(normalizedSlug), 400);
     return () => clearTimeout(timer);
   }, [normalizedSlug]);
 
-  async function onSubmit(event: React.FormEvent) {
+  const slugQuery = useQuery({
+    queryKey: slugKeys.available(debouncedSlug),
+    queryFn: ({ signal }) =>
+      tenantJourneyApi.slugAvailable(debouncedSlug, signal),
+    enabled: isValidSlug(debouncedSlug),
+    retry: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+
+  const slugState: SlugState = useMemo(() => {
+    if (!isValidSlug(normalizedSlug)) return { kind: 'idle' };
+    if (normalizedSlug !== debouncedSlug || slugQuery.isFetching) {
+      return { kind: 'checking' };
+    }
+    if (slugQuery.isError) {
+      const err = slugQuery.error;
+      if (err instanceof JourneyApiError && err.isBackendAbsent) {
+        return {
+          kind: 'error',
+          message:
+            'Could not check availability — server unreachable. You can still continue; the slug is confirmed on submit.',
+        };
+      }
+      return { kind: 'idle' };
+    }
+    if (slugQuery.data) {
+      return slugQuery.data.available
+        ? { kind: 'available' }
+        : { kind: 'taken', suggestion: suggestSlug(normalizedSlug) };
+    }
+    return { kind: 'idle' };
+  }, [normalizedSlug, debouncedSlug, slugQuery]);
+
+  async function onSubmit(event: React.SyntheticEvent) {
     event.preventDefault();
     setSubmitError(null);
     const fieldErrors = validateOrgForm({
@@ -192,9 +196,9 @@ export default function OrganizationStep() {
     } catch (err) {
       setSubmitError(friendlySubmitError(err));
       if (err instanceof JourneyApiError && err.code === 'slug_taken') {
-        setSlugState({
-          kind: 'taken',
-          suggestion: suggestSlug(normalizedSlug),
+        queryClient.invalidateQueries({
+          queryKey: slugKeys.available(normalizedSlug),
+          exact: true,
         });
       }
     } finally {

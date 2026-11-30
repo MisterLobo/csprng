@@ -48,9 +48,12 @@ import {
   type RequestOptions,
 } from './api';
 import { loadCryptoBackend } from '../crk/wasm-crypto';
+import { openOwnDataKey } from '../crk/ceremony';
 import {
+  sealOwnDataCiphertext,
   sealBookingPiiForProvider,
   toBookingHandoff,
+  wrapEphemeralConsumerPrivkey,
   type BookingHandoff,
   type BookingKeyContext,
 } from '../crk/booking-leg';
@@ -87,10 +90,15 @@ export interface BookingSealInput {
   readonly piiPlaintext: Uint8Array;
   /** 32 B provider long-term public key, caller-supplied. */
   readonly providerLongtermPubkey: Uint8Array;
-  /** The already-produced long-term ciphertext, retained verbatim. */
-  readonly ciphertextLt: Uint8Array;
-  /** 12 B nonce belonging to `ciphertextLt`, carried with it. */
-  readonly ciphertextLtNonce: Uint8Array;
+  /** Own-data recovery material. Absent → Phase-0 degradation. */
+  readonly ownData: OwnData;
+}
+
+export interface OwnData {
+  readonly crk: Uint8Array;
+  readonly wrappedKey: Uint8Array;
+  readonly wrappedNonce: Uint8Array;
+  readonly kekSalt: Uint8Array;
 }
 
 /** What a booking-create caller supplies. */
@@ -108,6 +116,12 @@ function isAllZero(bytes: Uint8Array): boolean {
   return true;
 }
 
+/** Internal seal options — server-resolved identity, never from client body. */
+interface SealCtx {
+  readonly tenantId: string;
+  readonly sub: string;
+}
+
 /**
  * Run the Flow-2 ceremony for one booking and project the opaque handoff.
  *
@@ -116,8 +130,21 @@ function isAllZero(bytes: Uint8Array): boolean {
  */
 async function sealHandoffForProvider(
   seal: BookingSealInput,
+  ctx: SealCtx,
 ): Promise<BookingHandoff> {
   const backend = await loadCryptoBackend();
+  const ownDataKey = openOwnDataKey(backend, {
+    ...seal.ownData,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+  });
+  const sealedLt = sealOwnDataCiphertext(backend, {
+    ownDataKey,
+    piiPlaintext: seal.piiPlaintext,
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+    bookingId: seal.bookingId,
+  });
   // Two of the four context fields are the ceremony's own OUTPUTS — the
   // fresh per-booking salt and the fresh ephemeral public — and the seal
   // produces both internally, ignoring the caller's values. They are passed
@@ -138,8 +165,8 @@ async function sealHandoffForProvider(
       providerLongtermPubkey: seal.providerLongtermPubkey,
     },
     piiPlaintext: seal.piiPlaintext,
-    ciphertextLt: seal.ciphertextLt,
-    ciphertextLtNonce: seal.ciphertextLtNonce,
+    ciphertextLt: sealedLt.ct,
+    ciphertextLtNonce: sealedLt.nonce,
   });
   // A CSPRNG draw of 32 B is never all zero, so this proves the seal minted
   // its own salt and ephemeral public instead of adopting the placeholders
@@ -152,9 +179,16 @@ async function sealHandoffForProvider(
   ) {
     throw new Error('booking: seal produced no fresh salt or ephemeral key');
   }
+  const wrapped = wrapEphemeralConsumerPrivkey(backend, {
+    ownDataKey,
+    ephemeralPrivkey: sealed.ephemeral.privateHalfForDerivation(),
+    tenantId: ctx.tenantId,
+    sub: ctx.sub,
+    bookingId: seal.bookingId,
+  });
   // The projection is the only encoder: the record's bytes become these
   // base64 strings exactly once, and this call site hands them on.
-  return toBookingHandoff(sealed.record);
+  return toBookingHandoff(sealed.record, wrapped);
 }
 
 /**
@@ -182,6 +216,10 @@ function bookingRequestBody(
     ciphertextLtNonceB64: handoff?.ciphertextLtNonceB64,
     dhSaltB64: handoff?.dhSaltB64,
     ephemeralConsumerPubkeyB64: handoff?.ephemeralConsumerPubkeyB64,
+    ephemeralConsumerWrappedPrivkeyB64:
+      handoff?.ephemeralConsumerWrappedPrivkeyB64,
+    ephemeralConsumerWrappedPrivkeyNonceB64:
+      handoff?.ephemeralConsumerWrappedPrivkeyNonceB64,
   } satisfies CreateBookingRequest;
 }
 
@@ -199,11 +237,17 @@ function bookingRequestBody(
 export async function createBooking(
   input: CreateBookingInput,
   opts: RequestOptions = {},
+  sealCtx?: SealCtx,
 ): Promise<BookingView> {
   const seal = input.seal;
   if (!seal) {
     return postBooking(bookingRequestBody(input.fields, null), opts);
   }
-  const handoff = await sealHandoffForProvider(seal);
+  if (!sealCtx) {
+    throw new Error(
+      'booking: sealCtx (tenantId, sub) required for sealed path',
+    );
+  }
+  const handoff = await sealHandoffForProvider(seal, sealCtx);
   return postBooking(bookingRequestBody(input.fields, handoff), opts);
 }

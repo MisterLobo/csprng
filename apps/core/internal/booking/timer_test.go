@@ -427,6 +427,109 @@ func TestTimerB_HoldExpiry_FiresAt48HoursWithFullRefund(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// DEV-ONLY TimerOverride signal (TKT-156e) — per-action 60s re-arm
+// ---------------------------------------------------------------------------
+
+// The two tests below are the Temporal-layer proof that the dev simulation's
+// override reaches the ALREADY RUNNING workflow and re-arms its timers. No
+// ordinary CreateBooking sends this signal, so the 15m/48h assertions above
+// stay the production truth; these are additive dev-only paths.
+
+func TestDevTimerOverride_ReArmsTimerAAtDevDuration(t *testing.T) {
+	h := newTemporalHarness(t)
+	args := h.f.args()
+	const dev = 60 * time.Second
+
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalTimerOverride, TimerOverrideSignal{
+			TenantScope: args.TenantScope, BookingID: args.BookingID,
+			TimerADelay: dev, TimerBDelay: dev,
+		})
+	}, 0)
+
+	res, err := h.result(t, args)
+	if err != nil {
+		t.Fatalf("workflow: %v", err)
+	}
+	call := h.first(t, ActivityExpirePending)
+	if got := h.elapsed(call); got != dev {
+		t.Fatalf("timer-a fired after %s, want %s (dev override, not 15m)", got, dev)
+	}
+	if h.ran(ActivityExpireHold) {
+		t.Fatalf("timer-b armed without a payment: %v", h.names())
+	}
+	if res.FinalStatus != StatusExpired || !res.Expired {
+		t.Fatalf("result = %+v, want timer-a expiry", res)
+	}
+	t.Logf("devTimerOverrideApplied=true timerA=%s", dev)
+}
+
+func TestDevTimerOverride_ReArmsTimerBAtDevDuration(t *testing.T) {
+	h := newTemporalHarness(t)
+	args := h.f.args()
+	const dev = 60 * time.Second
+	// Paid before Timer-A's re-armed 60s window closes.
+	paidAt := 30 * time.Second
+
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalTimerOverride, TimerOverrideSignal{
+			TenantScope: args.TenantScope, BookingID: args.BookingID,
+			TimerADelay: dev, TimerBDelay: dev,
+		})
+	}, 0)
+	h.env.RegisterDelayedCallback(func() {
+		h.f.applyVerifiedPayment(t, args)
+		h.env.SignalWorkflow(SignalPaymentVerified, PaymentVerifiedSignal{
+			TenantScope: args.TenantScope, BookingID: args.BookingID,
+			EventID: "evt_" + args.BookingID,
+		})
+	}, paidAt)
+
+	res, err := h.result(t, args)
+	if err != nil {
+		t.Fatalf("workflow: %v", err)
+	}
+	call := h.first(t, ActivityExpireHold)
+	if want := paidAt + dev; h.elapsed(call) != want {
+		t.Fatalf("timer-b fired %s after start, want %s (%s after the payment)", h.elapsed(call), want, dev)
+	}
+	if since := call.LogicalTime.Sub(h.start.Add(paidAt)); since != dev {
+		t.Fatalf("timer-b fired %s after the hold opened, want %s (dev override, not 48h)", since, dev)
+	}
+	if res.FinalStatus != StatusExpired || !res.Refunded {
+		t.Fatalf("result = %+v, want timer-b expiry with refund", res)
+	}
+	t.Logf("devTimerOverrideApplied=true timerB=%s", dev)
+}
+
+// TestDevTimerOverride_RefusesForeignIdentity is the fail-closed negative
+// path: a TimerOverride naming another tenant or booking cannot re-arm this
+// workflow's Timer-A, so the production 15m expiry still wins.
+func TestDevTimerOverride_RefusesForeignIdentity(t *testing.T) {
+	h := newTemporalHarness(t)
+	args := h.f.args()
+
+	h.env.RegisterDelayedCallback(func() {
+		h.env.SignalWorkflow(SignalTimerOverride, TimerOverrideSignal{
+			TenantScope: "a-different-tenant", BookingID: args.BookingID,
+			TimerADelay: time.Second, TimerBDelay: time.Second,
+		})
+	}, 0)
+
+	res, err := h.result(t, args)
+	if err != nil {
+		t.Fatalf("workflow: %v", err)
+	}
+	if got := h.elapsed(h.first(t, ActivityExpirePending)); got != TimerAPendingExpiry {
+		t.Fatalf("timer-a fired after %s, want the production %s", got, TimerAPendingExpiry)
+	}
+	if res.FinalStatus != StatusExpired {
+		t.Fatalf("result = %+v, want timer-a expiry", res)
+	}
+	t.Logf("foreignOverrideRefused=true timerA=%s", TimerAPendingExpiry)
+}
+
 // TestTimerB_HoldExpiry_RefusesWithoutARefundPort is the fail-closed money
 // case at the Temporal layer: with no payment port wired, the workflow FAILS
 // and the booking stays HELD, holding its slot, because expiring it would

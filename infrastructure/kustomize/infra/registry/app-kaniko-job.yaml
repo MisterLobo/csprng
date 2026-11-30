@@ -1,0 +1,96 @@
+# Generic Kaniko Job TEMPLATE — builds an app image INSIDE the cluster and
+# pushes it straight to the pinned in-cluster registry Service DNS:
+#   10.43.109.94:5000/csprng/__APP__:latest
+#   10.43.109.94:5000/csprng/__APP__:staging  (second destination so either
+#   overlay tag resolves; same two-tag contract as core-kaniko-job.yaml)
+#
+# NOT in infrastructure/kustomize/infra/kustomization.yaml resources: this is
+# a one-shot build Job, not a long-running workload; Tilt must not recreate
+# it on every `tilt up`. It is rendered (placeholder __APP__ -> app name) and
+# applied on demand by infrastructure/scripts/ensure-app-image.sh.
+#
+# BUILD CONTEXT: the hook tars the app's local context dir plus its
+# infrastructure/dockerfiles/<app>.Dockerfile (at the tarball root) into the
+# existing `build-context` PVC as <app>-build-context.tar.gz. An init
+# container extracts it into the shared emptyDir mounted at /workspace;
+# Kaniko then builds with --context=dir:///workspace and
+# --dockerfile=/workspace/Dockerfile. No host compiler runs.
+#
+# WHY KANIKO (vs host `docker_build`): the rootless dockerd in the shell's
+# DOCKER_HOST lives in its own network namespace, so a host push to
+# localhost:5000 is refused while the registry is only reachable at its
+# pinned ClusterIP. Kaniko pushes directly to the Service DNS with no host
+# dockerd in the path (same proven pattern as core-kaniko-job.yaml).
+#
+# PRIVILEGED: Kaniko snapshots the filesystem and chroots into layers; in
+# this dev cluster it runs privileged. Do not copy this Job to a restricted
+# cluster without re-evaluating.
+#
+# Usage: rendered by ensure-app-image.sh <app> <context-dir>; never apply
+# this placeholder-bearing file directly. Core keeps its own proven job.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: __APP__-kaniko
+  namespace: csprng
+  labels:
+    environment: dev
+    app: __APP__-kaniko
+    runtime: infra
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        environment: dev
+        app: __APP__-kaniko
+        runtime: infra
+    spec:
+      restartPolicy: Never
+      initContainers:
+        - name: extract-context
+          image: busybox:1.36
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - 'tar -xzf /context/__APP__-build-context.tar.gz -C /workspace'
+          volumeMounts:
+            - name: build-context
+              mountPath: /context
+              readOnly: true
+            - name: workspace
+              mountPath: /workspace
+      containers:
+        - name: kaniko
+          image: gcr.io/kaniko-project/executor:latest
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          args:
+            - --context=dir:///workspace
+            - --dockerfile=/workspace/Dockerfile
+            - --destination=10.43.109.94:5000/csprng/__APP__:latest
+            - --destination=10.43.109.94:5000/csprng/__APP__:staging
+            - --insecure
+            - --cache=true
+            - --cache-repo=10.43.109.94:5000/csprng/build-cache
+            - --cache-ttl=336h
+            - --verbosity=info
+          volumeMounts:
+            - name: workspace
+              mountPath: /workspace
+          resources:
+            requests:
+              cpu: '500m'
+              memory: 2Gi
+            limits:
+              cpu: '4'
+              memory: 8Gi
+      volumes:
+        - name: build-context
+          persistentVolumeClaim:
+            claimName: build-context
+        - name: workspace
+          emptyDir: {}

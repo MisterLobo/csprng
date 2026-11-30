@@ -63,6 +63,11 @@ func Do[T any](ctx context.Context, breaker *Breaker[T], retry *RetryConfig, fn 
 			if errors.As(errc, &permanentError) {
 				return result, errc
 			}
+			// When Retryable is set, only its allowlisted errors are
+			// retried. nil keeps today's behavior.
+			if retry != nil && retry.Retryable != nil && !retry.Retryable(errc) {
+				return result, errc
+			}
 			// Transient error: the breaker records the failure.
 			// If this was the last attempt, return the error.
 			if attempt >= retry.MaxAttempts-1 {
@@ -119,6 +124,12 @@ func doRetryOnly[T any](ctx context.Context, retry *RetryConfig, fn func() (T, e
 		var permanentError *backoff.PermanentError
 		if errors.As(errc, &permanentError) {
 			return result, errc // do not retry
+		}
+
+		// When Retryable is set, only its allowlisted errors are
+		// retried. nil keeps today's behavior.
+		if retry.Retryable != nil && !retry.Retryable(errc) {
+			return result, errc // denylisted: do not retry
 		}
 
 		// Compute next backoff duration.

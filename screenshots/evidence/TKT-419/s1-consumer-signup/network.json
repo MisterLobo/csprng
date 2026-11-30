@@ -1,0 +1,98 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:29:08Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session",
+    "payload_or_excerpt": "401; response body: {\"code\":\"unauthenticated\",\"message\":\"Session expired or invalid. Please sign in again.\"}",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=23; body file session-get.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:29:48Z",
+    "endpoint_or_event": "OPTIONS http://localhost:3001/api/v1/auth/enroll",
+    "payload_or_excerpt": "204 preflight, no body",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=25"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:29:48Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (step 1)",
+    "payload_or_excerpt": "200; request {\"sub\":\"proof.consumer.1795948176@example.com\",\"registration_request\":\"GPGoYOJZmdrxgEH7DBoYLr7xacZML0sOKm2Qkf-SfVU\"}; idempotency-key 7cfc6567-d667-4157-926b-b807dcf6b88d",
+    "source": "reqid=26; enroll-1.request.network-request / enroll-1.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:29:48Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (step 2)",
+    "payload_or_excerpt": "200; response {\"enrolled\":true,\"sub\":\"proof.consumer.1795948176@example.com\",\"tenant_id\":\"\",\"bootstrap_credential\":\"<OPAQUE record omitted>\"}; idempotency-key 8add1426-af15-46f9-9f99-53d40085f738",
+    "source": "reqid=27; enroll-2.request.network-request / enroll-2.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:29:49Z",
+    "endpoint_or_event": "GET http://localhost:3000/auth/login?_rsc=9i74r",
+    "payload_or_excerpt": "200; redirect after successful account creation",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=28"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:30:14Z",
+    "endpoint_or_event": "OPTIONS http://localhost:3001/api/v1/auth/login",
+    "payload_or_excerpt": "204 preflight",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=38"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:30:14Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (step 1)",
+    "payload_or_excerpt": "200; response {\"attempt_id\":\"ugYpCIr08WrqNKpXK1q7fQ\",\"credential_response\":\"<OPAQUE proof omitted>\"}",
+    "source": "reqid=39; login-1.request.network-request / login-1.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:30:14Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (step 2)",
+    "payload_or_excerpt": "200; response token JWT sub=bdb955be-f646-960f-a155-a276e0187817, tenant_id=adc32ffc-236a-4265-a403-32f1fbc3e3b5, roles=[c.consumer]",
+    "source": "reqid=40; login-2.request.network-request / login-2.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:30:14Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/auth/session",
+    "payload_or_excerpt": "200; request body is the OPAQUE JWT (sub=bdb955be-f646-960f-a155-a276e0187817) with remember-me checkbox checked; response body {\"stored\":true}",
+    "source": "reqid=41; session-post.request.network-request / session-post.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T10:30:14Z",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/wrapped-keys",
+    "payload_or_excerpt": "404; {\"code\":\"keys_not_found\",\"message\":\"Wrapped keys not found\",\"request_id\":\"832860ec-d913-42d1-b84f-ac4d7909a173\"} — retried and resolved 200 {\"stored\":true} at reqid=60 (deferred key setup)",
+    "source": "reqid=46,59,60; wrapped-keys-404.response.network-response / wrapped-keys-200.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:30:15Z",
+    "endpoint_or_event": "GET http://localhost:3000/dashboard?_rsc=vmuo9",
+    "payload_or_excerpt": "200; dashboard renders Protected Route Active, JWT validated via Gateway /api/v1/auth/validate, signed in as bdb955be-f646-960f-a155-a276e0187817",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=47; after.snapshot.txt"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:29:48Z",
+    "endpoint_or_event": "Core enrollment wiring",
+    "payload_or_excerpt": "apps/core/internal/server/server.go:1537 log.Info(\"server: enrollment wiring active (C1 register routes through Enroll)\", ...)",
+    "source": "read-only grep of apps/core/internal/server/server.go:1537 (source excerpt, not a captured runtime log line)"
+  }
+]

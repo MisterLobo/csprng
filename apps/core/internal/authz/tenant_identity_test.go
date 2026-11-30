@@ -669,6 +669,105 @@ func TestAcceptInviteB1FirstAdminBranchConsumesAndDestroys(t *testing.T) {
 	}
 }
 
+// TKT-316o (P0): a repeat invite to the SAME admin email in the SAME
+// tenant carries a genuinely NEW OPAQUE record and a NEW token. It must
+// resume the one established identity/passport — never surface
+// ErrEmailAlreadyTaken (which core maps to AlreadyExists → the ops
+// generic 404), never mint a second identity. The established verifier
+// stays authoritative; the new invite's envelope is NOT adopted. Each
+// new token is still consumed-and-destroyed at the store seam.
+func TestAcceptInviteB1RepeatInviteResumesEstablishedIdentity(t *testing.T) {
+	ctx := context.Background()
+	h := newEnrollHarness()
+	_, ch := h.seedTenant("newco")
+	const email = "founder@example.com"
+
+	seedPending := func(token, addr string) {
+		t.Helper()
+		if _, err := h.ident.CreatePendingAdminInvite(ctx, PendingAdminInvite{
+			TenantSlug: ch.Slug,
+			Email:      addr,
+			Role:       RoleOrgAdmin,
+			Token:      token,
+			ExpiresAt:  h.now.Add(time.Hour),
+		}); err != nil {
+			t.Fatalf("CreatePendingAdminInvite(%s): %v", token, err)
+		}
+	}
+	firstToken := "pending-" + uuid.NewString()
+	secondToken := "pending-" + uuid.NewString()
+	seedPending(firstToken, email)
+	seedPending(secondToken, email)
+	firstRecord := testRecordBytes("founder-v1")
+	secondRecord := testRecordBytes("founder-v2")
+
+	first, err := AcceptInvite(ctx, h.deps, InviteAcceptRequest{
+		Token: firstToken, Email: email, Record: firstRecord,
+	})
+	if err != nil {
+		t.Fatalf("first AcceptInvite: %v", err)
+	}
+	second, err := AcceptInvite(ctx, h.deps, InviteAcceptRequest{
+		Token: secondToken, Email: email, Record: secondRecord,
+	})
+	if err != nil {
+		t.Fatalf("repeat AcceptInvite with a new token + new OPAQUE record: %v", err)
+	}
+
+	// Resume, never fork: same tenant identity (user id + login id) and
+	// the org-admin grant is still active.
+	if second.Identity.UserID != first.Identity.UserID {
+		t.Errorf("repeat accept forked the user id: %s vs %s", second.Identity.UserID, first.Identity.UserID)
+	}
+	if second.Identity.LoginID != first.Identity.LoginID {
+		t.Errorf("repeat accept forked the login id: %q vs %q", second.Identity.LoginID, first.Identity.LoginID)
+	}
+	if second.Identity.TenantID != ch.TenantID {
+		t.Errorf("resumed identity tenant = %s, want %s", second.Identity.TenantID, ch.TenantID)
+	}
+	if !hasActiveRole(second.Identity.Roles, RoleOrgAdmin) {
+		t.Errorf("resumed roles = %v, want the active %s grant", second.Identity.Roles, RoleOrgAdmin)
+	}
+	if got := h.ident.IdentityCount(ch); got != 1 {
+		t.Errorf("identities in tenant = %d, want 1 (no second identity)", got)
+	}
+	// The OLD verifier survives; the new invite's envelope is not adopted.
+	stored, err := h.ident.GetTenantVerifier(ctx, ch, first.Identity.LoginID)
+	if err != nil {
+		t.Fatalf("read stored verifier: %v", err)
+	}
+	if string(stored) != string(firstRecord) {
+		t.Error("repeat accept overwrote the established OPAQUE verifier")
+	}
+
+	// Both capabilities are consumed-and-destroyed; replay denies.
+	if got := h.ident.PendingCount(); got != 0 {
+		t.Errorf("pending rows after both accepts = %d, want 0", got)
+	}
+	if _, err := AcceptInvite(ctx, h.deps, InviteAcceptRequest{
+		Token: firstToken, Email: email, Record: firstRecord,
+	}); !errors.Is(err, ErrEnrollmentDenied) {
+		t.Errorf("replayed first token: want generic denial, got %v", err)
+	}
+
+	// A genuinely different email still materializes a new identity.
+	otherEmail := "second-admin@example.com"
+	otherToken := "pending-" + uuid.NewString()
+	seedPending(otherToken, otherEmail)
+	other, err := AcceptInvite(ctx, h.deps, InviteAcceptRequest{
+		Token: otherToken, Email: otherEmail, Record: testRecordBytes("second-admin"),
+	})
+	if err != nil {
+		t.Fatalf("different-email AcceptInvite: %v", err)
+	}
+	if other.Identity.UserID == first.Identity.UserID {
+		t.Error("a different admin email converged onto the first admin's identity")
+	}
+	if got := h.ident.IdentityCount(ch); got != 2 {
+		t.Errorf("identities in tenant = %d, want 2 (one per distinct email)", got)
+	}
+}
+
 // TestAcceptInviteBranchIsOracleFree pins the branch's disclosure
 // discipline: an unknown token, a token for another tenant, an expired
 // row, a wrong-email presentation and a B1-issued row addressed to a
@@ -824,11 +923,14 @@ func TestTenantIdentityStoreConvergenceAndClobber(t *testing.T) {
 	}
 
 	// Different bytes for an established identity is the CLOBBER class:
-	// denied, and the established credential survives.
+	// refused with the distinct cross-identity shape (TKT-331i user
+	// ruling), and the established credential survives.
 	forged, _ := prepTenantCeremony(ch, anchor, "a@example.com", testRecordBytes("forged"), "Alice")
 	forged.Role = RoleConsumer
-	if _, _, err := store.EnsureIdentity(ctx, forged); !errors.Is(err, ErrEnrollmentDenied) {
-		t.Errorf("credential change must deny, got %v", err)
+	if _, _, err := store.EnsureIdentity(ctx, forged); !errors.Is(err, ErrEmailAlreadyTaken) {
+		t.Errorf("credential change must refuse as email already taken, got %v", err)
+	} else if errors.Is(err, ErrEnrollmentDenied) {
+		t.Errorf("cross-identity refusal must not collapse onto the generic denial, got %v", err)
 	}
 	survivor, err := store.LookupIdentity(ctx, ch, ident.LoginID)
 	if err != nil {

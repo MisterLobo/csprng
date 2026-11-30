@@ -176,7 +176,7 @@ func TestBunStoreItest_ReservePendingReportsAThirdPartyRefusalAsOneLostSlot(t *t
 	// The reservation gets its OWN pool, tagged, so the blocked backend below
 	// is provably this reservation's and not a bystander's.
 	loserDB := taggedBunDB(t, dsn, callsiteAppName)
-	reservation := NewBunStore(loserDB)
+	reservation := NewBunStore(loserDB, WithSchemaResolver(f.resolver()))
 
 	rec := f.recordWithToken(start.Add(15*time.Minute), mustToken(t))
 	type result struct {
@@ -381,7 +381,7 @@ func TestBunStoreItest_ReservePendingRereadsTheDedupeKeyAfterAUniqueViolation(t 
 	}
 
 	loserDB := taggedBunDB(t, dsn, dedupeAppName)
-	reservation := NewBunStore(loserDB)
+	reservation := NewBunStore(loserDB, WithSchemaResolver(f.resolver()))
 
 	type result struct {
 		out ReserveOutcome

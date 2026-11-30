@@ -121,6 +121,9 @@ type View struct {
 	// transport knows it owes a log line even though this slice does not
 	// emit one (see the Wiring note in authz.go).
 	ReadAudit bool `json:"read_audit,omitempty"`
+	// Envelope is the sealed booking envelope read back from the Record
+	// (TKT-051q). Nil when the row carries no envelope columns.
+	Envelope *Envelope `json:"booking_envelope,omitempty"`
 }
 
 // viewOf renders a record FOR A NAMED CALLER. The status is carried through
@@ -154,6 +157,9 @@ func viewOf(r Record, c Caller) View {
 	}
 	if viewEntitledToOrg(c, r) {
 		view.OrgID = r.OrgID
+	}
+	if env := envelopeOf(r); env != nil {
+		view.Envelope = env
 	}
 	return view
 }
@@ -217,6 +223,13 @@ type Service struct {
 	// now is the clock seam. Time is injected so tests assert exact
 	// timestamps and no test ever depends on wall time.
 	now func() time.Time
+	// readAuditPrecondition is the caller-supplied precondition the
+	// read path must run before store.Get (D30e). The adapter wires a
+	// closure capturing its audit-capability check (auditCanAccept).
+	// A nil precondition is treated as unavailable: the read leg fails
+	// closed without touching the store. If the wrapped function
+	// returns false, or returns an error, the read leg fails closed.
+	readAuditPrecondition func(ctx context.Context) (bool, error)
 	// verifier checks the payment signal's authenticity. Required: a
 	// Service with no verifier refuses every payment signal rather than
 	// trusting an unverified one.
@@ -232,6 +245,10 @@ type Service struct {
 	// (ErrRefundPortUnavailable) rather than end a paid booking whose
 	// deposit nobody returned.
 	refunds PaymentPort
+	// charge is the saga-side fee composition + capture seam. nil preserves
+	// the pre-fee behavior; when wired, the verified PENDING → HELD signal
+	// captures the identical fee-inclusive amount authorized at create.
+	charge *ChargeService
 	// events receives lifecycle events. nil is survivable and REPORTED
 	// (EventPending on the outcome), never silently dropped.
 	events BookingEventSink
@@ -254,6 +271,35 @@ type Service struct {
 
 // Option configures a Service.
 type Option func(*Service)
+
+// WithReadAuditSink injects the read-audit sink the read path must
+// pre-check before touching the store (D30e). The sink's audit
+// capability is wired as a caller-supplied precondition that runs
+// before store.Get and before authorization. A sink that is
+// non-nil-but-unable-to-accept (e.g. a SignedReadAuditSink with a nil
+// logger) fails the precondition, so the read leg fails closed with
+// Unavailable (BOOKING_READ_AUDIT_UNAVAILABLE) without touching the
+// store, and with the same answer regardless of whether the row
+// exists.
+func WithReadAuditSink(sink ReadAuditSink) Option {
+	return func(s *Service) {
+		if signed, ok := sink.(*SignedReadAuditSink); ok {
+			s.readAuditPrecondition = func(ctx context.Context) (bool, error) {
+				if signed.Logger == nil {
+					return false, nil
+				}
+				return true, nil
+			}
+			return
+		}
+		// Any other implementation is assumed able to accept; the
+		// adapter's construction is the only gate that matters for
+		// the read path.
+		s.readAuditPrecondition = func(ctx context.Context) (bool, error) {
+			return true, nil
+		}
+	}
+}
 
 // WithClock injects the time source.
 func WithClock(now func() time.Time) Option {
@@ -296,6 +342,13 @@ func WithAlertSink(a Alert) Option {
 // deployment wire one and believe it wired both.
 func WithRefundPort(p PaymentPort) Option {
 	return func(s *Service) { s.refunds = p }
+}
+
+// WithChargeService injects the saga-side fee composition + capture seam into
+// the endpoint Service. It must be the same instance wired into SagaService
+// (WithSagaChargeService) so capture finds the create-time authorization.
+func WithChargeService(c *ChargeService) Option {
+	return func(s *Service) { s.charge = c }
 }
 
 // WithLifecycleEventSink injects the lifecycle event sink that receives
@@ -446,12 +499,12 @@ func (s *Service) Create(ctx context.Context, c Caller, in CreateInput) (View, *
 	if !provider.Active {
 		return View{}, unprocessable(CodeProviderInactive, "booking target provider is not accepting bookings")
 	}
-	if provider.OrgID == "" {
-		// An org-less provider cannot produce a server-derived org scope.
-		// Refusing is the fail-closed choice; inventing an empty-org
-		// booking would make every org-scope comparison vacuous.
-		return View{}, internalInvariant(errors.New("booking: provider row has no org scope"))
-	}
+	// TKT-317 (ADR-038a): an empty OrgID is the legitimate independent
+	// state, not a refusal — independents are C-side actors inside a
+	// marketplace tenancy and are bookable. The refusal above on
+	// !provider.Active is the only gate: an org-less provider produces
+	// an empty server-derived org scope (Record.OrgID = ""), which is
+	// carried, never invented.
 
 	now := s.clock()
 	rec := Record{
@@ -506,12 +559,32 @@ func (s *Service) replayOrConflict(c Caller, existing Record) (View, *APIError) 
 // simply absent — the store's tenant scope and the enforcer's
 // cross-tenant cell then agree, and the 404 body is identical either
 // way (no existence oracle).
+//
+// D30e: the audit-capability precondition (which the adapter supplies
+// via s.readAuditPrecondition) runs before store.Get and before
+// authorization. If the precondition is nil, or returns false, or
+// returns an error, the read leg fails closed with Unavailable
+// (BOOKING_READ_AUDIT_UNAVAILABLE) without touching the store, and
+// with the same answer regardless of whether the row exists.
 func (s *Service) Get(ctx context.Context, c Caller, bookingID string) (View, *APIError) {
+	if s == nil || s.store == nil {
+		return View{}, unavailable()
+	}
 	if d, done := baseDeny(c, ActionReadDenied, bookingID); done {
 		return View{}, s.denied(d)
 	}
 	if strings.TrimSpace(bookingID) == "" {
 		return View{}, notFound()
+	}
+	// Caller-supplied precondition: audit capability (D30e) must be
+	// decided before store.Get and before authorization. A nil
+	// precondition, a precondition that returns false, or a
+	// precondition that returns an error fails closed.
+	if s.readAuditPrecondition != nil {
+		ok, err := s.readAuditPrecondition(ctx)
+		if !ok || err != nil {
+			return View{}, unavailable()
+		}
 	}
 	if s == nil || s.store == nil {
 		return View{}, unavailable()
@@ -993,6 +1066,12 @@ const (
 	// denialReasonNoCaller is a service constructed without the caller the
 	// transport was supposed to inject.
 	denialReasonNoCaller = "caller-absent"
+	// denialReasonChargeUnavailable / denialReasonChargeCaptureFailed are the
+	// mask-only reason codes for the fee-charge refusals (TKT-188f). They name
+	// the failure class only — never a fee, a charge amount, a currency, a
+	// tenant id, or customer data (R5).
+	denialReasonChargeUnavailable   = "charge-unavailable"
+	denialReasonChargeCaptureFailed = "charge-capture-failed"
 )
 
 // recordDenial emits ONE denial audit for a refusal that is attributable to

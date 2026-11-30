@@ -128,3 +128,5 @@ D6/D7 implementation reuses the L1 ephemeral key pattern from `key-hierarchy-lif
 - **WASM crypto availability:** `ring` and `libsodium` have wasm32 targets, but WASM bundle size and startup cost must be measured against the <500ms latency budget.
 - **Handshake latency:** One round-trip for DHKE on first query of a session. Mitigated by session reuse across multiple queries.
 - **Server key rotation:** Long-term key rotation requires coordinated client update. Mitigated by including server public key in session init (clients don't pin).
+
+Supersession pointer (trail only, no reasoning change): the `Resolves:` premise above is **void** under [ADR-035](./ADR-035-query-embedding-server-side-envelope.md) D7 (draft, 2026-10-17) — with no text at the server there is no plaintext to decrypt or zero. This ADR stays `draft` and is re-scoped to generic channel hardening.

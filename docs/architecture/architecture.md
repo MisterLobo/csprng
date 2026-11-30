@@ -213,7 +213,7 @@ Per [tech-stacks.md](./tech-stacks.md) §Deployment and [operations.md](./operat
 - **NATS** with mTLS
 - **SeaweedFS** — S3-compatible object storage
 - **Temporal** — self-hosted server + workers
-- **OpenBao** — Transit for L2 KEKs, SOPS/age for L3 secrets
+- **OpenBao** — Transit for L2 KEKs and L3 keys (the KMS); L3 keys sealed at rest with SOPS/age
 - **ArgoCD** — GitOps deployment
 - **Kustomize** — sole config management for dev (incl. infra); Helm only to vendor upstream renders, never in the dev loop
 - **Caddy** — TLS termination and reverse proxy
@@ -245,10 +245,14 @@ No managed cloud services. Self-hosted only.
 | [module-subsystem.md](./module-subsystem.md)     | Cross-runtime capabilities (11 capabilities)         |
 | [tenancy-data.md](./tenancy-data.md)             | Tenancy key, schema layout, org vs independent       |
 | [rbac-rls.md](./rbac-rls.md)                     | RBAC roles, schema isolation, session key isolation  |
+| [migration-policy.md](./migration-policy.md)     | Go-first migration workflow, dev/prod split           |
+| [session-recording.md](./session-recording.md)   | Live session recording & playback architecture       |
 | [crypto-layers.md](./crypto-layers.md)           | L1–L4 mechanisms and key hierarchy                   |
 | [temporal-workflows.md](./temporal-workflows.md) | Saga patterns, journey inventory                     |
 | [security.md](./security.md)                     | Trust boundaries, guarantees, disclosure             |
 | [operations.md](./operations.md)                 | Topology, OSS posture, supply chain                  |
+| [auth.md](./auth.md)                             | Auth trajectory, day-one invariants, phases P0–P2    |
+| [mfa.md](./mfa.md)                               | Second factor: class, storage, credential classes    |
 
 ### Key Tickets (for implementation tracking)
 

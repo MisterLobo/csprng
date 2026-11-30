@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      Tenant Admin Onboarding — Tenant Settings — Tenant Admin Onboard · CSPRNG
+    </title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-400: #9ca3af;
+        --color-gray-500: #6b7280;
+        --color-gray-600: #4b5563;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-warning: #f59e0b;
+        --color-error: #ef4444;
+        --color-accent: #1f2937;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        min-height: 100vh;
+        line-height: 1.5;
+      }
+      .app-shell {
+        max-width: 1200px;
+        margin: 0 auto;
+        padding: 32px 24px;
+      }
+      .header {
+        margin-bottom: 32px;
+      }
+      .header h1 {
+        font-size: 28px;
+        font-weight: 700;
+        color: var(--color-gray-900);
+        letter-spacing: -0.02em;
+      }
+      .header .subtitle {
+        color: var(--color-gray-500);
+        font-size: 15px;
+        margin-top: 4px;
+      }
+      .badge-row {
+        display: flex;
+        gap: 8px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+      .badge-platform {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .badge-admin {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .badge-neutral {
+        background: #f3f4f6;
+        color: #4b5563;
+      }
+      .steps {
+        display: flex;
+        gap: 6px;
+        margin: 24px 0 8px;
+        flex-wrap: wrap;
+      }
+      .steps span {
+        padding: 6px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        color: var(--color-gray-500);
+      }
+      .steps span.now {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .steps span.done {
+        background: #ecfdf5;
+        color: #047857;
+        border: none;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+        gap: 24px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 28px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+      }
+      .card h2 {
+        font-size: 16px;
+        font-weight: 600;
+        color: var(--color-gray-900);
+        margin-bottom: 12px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .card-icon {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 13px;
+        flex-shrink: 0;
+      }
+      .card-body p,
+      .card-body li {
+        font-size: 14px;
+        color: var(--color-gray-600);
+      }
+      .card-body p {
+        margin-bottom: 12px;
+      }
+      .field {
+        margin-bottom: 16px;
+      }
+      .field label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-800);
+        margin-bottom: 4px;
+      }
+      .field .hint {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 4px;
+      }
+      .field input,
+      .field select {
+        width: 100%;
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 14px;
+        color: var(--color-gray-800);
+        background: #fff;
+      }
+      .field input[readonly] {
+        background: var(--color-gray-50);
+        color: var(--color-gray-500);
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        margin-left: 8px;
+        vertical-align: middle;
+      }
+      .tag-pre {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      .tag-you {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .tag-lock {
+        background: #fef3c7;
+        color: #92400e;
+      }
+      .step-list {
+        list-style: none;
+      }
+      .step-list li {
+        padding: 10px 0;
+        border-bottom: 1px solid var(--color-gray-100);
+        display: flex;
+        gap: 14px;
+        align-items: flex-start;
+      }
+      .step-list li:last-child {
+        border-bottom: none;
+      }
+      .step-num {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-weight: 700;
+        font-size: 12px;
+        flex-shrink: 0;
+      }
+      .step-label {
+        font-weight: 600;
+        color: var(--color-gray-800);
+        font-size: 14px;
+        margin-bottom: 2px;
+      }
+      .step-desc {
+        color: var(--color-gray-500);
+        font-size: 13px;
+      }
+      .callout {
+        background: #fff7ed;
+        border-left: 4px solid var(--color-warning);
+        padding: 16px 16px 16px 20px;
+        border-radius: 8px;
+        margin-top: 8px;
+      }
+      .callout-title {
+        font-weight: 600;
+        color: #92400e;
+        font-size: 13px;
+        margin-bottom: 4px;
+      }
+      .callout p {
+        color: #78350f;
+        font-size: 13px;
+      }
+      .callout-info {
+        background: #eef2ff;
+        border-left-color: var(--color-primary-600);
+      }
+      .callout-info .callout-title {
+        color: var(--color-primary-700);
+      }
+      .callout-info p {
+        color: #3730a3;
+      }
+      .snippet {
+        background: var(--color-gray-900);
+        color: #e5e7eb;
+        border-radius: 8px;
+        padding: 14px 16px;
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 12px;
+        overflow-x: auto;
+        margin-top: 8px;
+      }
+      .snippet .key {
+        color: #60a5fa;
+      }
+      .snippet .str {
+        color: #a3e635;
+      }
+      .snippet .comment {
+        color: var(--color-gray-400);
+      }
+      .btn-row {
+        display: flex;
+        gap: 12px;
+        margin-top: 24px;
+      }
+      .btn {
+        padding: 10px 20px;
+        border-radius: 8px;
+        font-size: 14px;
+        font-weight: 600;
+        border: 1px solid var(--color-gray-300);
+        background: #fff;
+        color: var(--color-gray-700);
+      }
+      .btn-primary {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .footer-bar {
+        margin-top: 48px;
+        padding-top: 20px;
+        border-top: 1px solid var(--color-gray-200);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        font-size: 12px;
+        color: var(--color-gray-400);
+      }
+      .footer-bar a {
+        color: var(--color-primary-600);
+        text-decoration: none;
+        font-weight: 500;
+      }
+      @media (max-width: 640px) {
+        .app-shell {
+          padding: 20px 16px;
+        }
+        .header h1 {
+          font-size: 22px;
+        }
+        .grid {
+          grid-template-columns: 1fr;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="app-shell">
+      <div class="header">
+        <h1>Tenant Admin Onboarding — Tenant Settings</h1>
+        <div class="subtitle">
+          Timezone, currency and website for <code>acme</code>, operated by its
+          <code>b2.org_admin</code> — the same fields the continuation surface
+          at <code>/settings/tenant</code> edits via
+          <code>getTenant</code>/<code>patchTenant</code>. Wizard values are the
+          defaults.
+        </div>
+        <div class="badge-row">
+          <span class="badge badge-platform">B2 Organization Admin</span
+          ><span class="badge badge-admin">Tenant Admin / Ops</span
+          ><span class="badge badge-neutral">Step 5 of 6</span>
+        </div>
+      </div>
+      <div class="steps">
+        <span class="done">1 · Welcome</span
+        ><span class="done">2 · Organization</span
+        ><span class="done">3 · Team</span><span class="done">4 · Billing</span
+        ><span class="now">5 · Settings</span><span class="">6 · Complete</span>
+      </div>
+
+      <div class="grid">
+        <article class="card">
+          <h2>
+            <span class="card-icon">1</span>Operating settings<span
+              class="tag tag-you"
+              >YOU CONFIRM / OVERRIDE</span
+            >
+          </h2>
+          <div class="card-body">
+            <div class="field">
+              <label for="tz"
+                >Timezone<span class="tag tag-pre">PRE-CONFIGURED</span></label
+              >
+              <select id="tz">
+                <option>Asia/Taipei</option>
+                <option>UTC</option>
+                <option>America/New_York</option>
+              </select>
+              <div class="hint">
+                All booking times render in this zone. Pre-configured by the B1
+                wizard.
+              </div>
+            </div>
+            <div class="field">
+              <label for="cur"
+                >Currency<span class="tag tag-pre">PRE-CONFIGURED</span></label
+              >
+              <select id="cur">
+                <option>TWD</option>
+                <option>USD</option>
+                <option>EUR</option>
+              </select>
+              <div class="hint">
+                Prices and invoices. Changing currency does not re-price
+                existing bookings.
+              </div>
+            </div>
+            <div class="field">
+              <label for="web"
+                >Website<span class="tag tag-you">YOU SUPPLY</span></label
+              >
+              <input id="web" placeholder="https://acme.example" />
+              <div class="hint">
+                Shown on your public booking page. The wizard left this blank —
+                only you know it.
+              </div>
+            </div>
+          </div>
+        </article>
+        <article class="card">
+          <h2>
+            <span class="card-icon">2</span>Continuation, not a second copy
+          </h2>
+          <div class="card-body">
+            <p>
+              Finishing this step lands you on <code>/settings/tenant</code>,
+              which already edits these exact fields. This page is first-setup;
+              the settings page is the daily surface — same contract, no
+              divergence.
+            </p>
+            <div class="snippet">
+              <span class="comment"># the contract behind both surfaces</span
+              ><br />
+              getTenant(slug) → { timezone, currency, website }<br />
+              patchTenant(slug, { timezone?, currency?, website? })
+            </div>
+            <div class="callout callout-info" style="margin-top: 14px">
+              <div class="callout-title">Perimeter</div>
+              <p>
+                Both surfaces require the tenant session cookie on the tenant
+                origin; without it the middleware redirects to
+                <code>/accept/invite</code>. Your edits are scoped to
+                <code>acme</code> only.
+              </p>
+            </div>
+          </div>
+        </article>
+      </div>
+      <div class="btn-row">
+        <span class="btn">Back</span
+        ><span class="btn btn-primary">Continue: Complete</span>
+      </div>
+
+      <div class="footer-bar">
+        <span>UI Mockup · Design-only · Not a production route</span>
+        <span
+          >Refs: <a href="#">TKT-311</a> · <a href="#">TKT-277</a> ·
+          <a href="#"
+            >docs/design/onboarding/tenant-admin-onboard-spec.md</a
+          ></span
+        >
+      </div>
+    </div>
+  </body>
+</html>

@@ -126,9 +126,14 @@ type TenantEnrollment struct {
 	Role Role
 	// Record is the tenant-local OPAQUE verifier envelope.
 	Record []byte
-	// DisplayName is the tenant-side profile name (the Slice 0
-	// anchor drop left this column without a home; tenant users is its
-	// home per ADR-025 §5).
+	// DisplayName is the tenant-side profile name. Its home is the
+	// PARTY row (consumers.display_name / providers.display_name —
+	// TKT-208a Q3), NOT tenant.users: the enrollment ceremony carries
+	// it in flight and the TKT-208c party-row writer lands it in the
+	// same transaction as the identity triple. Empty means the
+	// ceremony does not know it yet and the writer stores the
+	// "pending" placeholder the dropped users.display_name writer
+	// used; the profile surface (TKT-103) replaces it.
 	DisplayName string
 	// BoundEmail is the normalized email the ceremony is running FOR.
 	// It is NEVER written to a tenant table — no tenant identity table
@@ -139,6 +144,13 @@ type TenantEnrollment struct {
 	// address (ADR-025 §3 issuer rule) and so the caller can address
 	// SMTP. Keep it out of any persisted struct.
 	BoundEmail string
+	// IdentOnly is a flight-only marker for the TKT-396 verified
+	// capability path: auto-release already wrote the users row, the
+	// c.independent membership and the providers row, so the ceremony
+	// writes ONLY the ident row (sub → user_id → verifier) and reads
+	// the stored grants back. It is never persisted. The no-token
+	// consumer path leaves it false and keeps every write byte-identical.
+	IdentOnly bool
 }
 
 // TenantIdentityStore is the tenant-scoped identity seam.
@@ -188,9 +200,12 @@ type TenantIdentityStore interface {
 	//     ceremony): equal Record bytes → resume, converge onto the
 	//     established identity and keep its LoginID (one identity,
 	//     one credential — never a second account in one tenant);
-	//     different bytes → ErrEnrollmentDenied (a credential change
-	//     for an established identity is the clobber class; per-tenant
-	//     rotation is a separate surface, ADR-025:119).
+	//     different bytes → ErrEmailAlreadyTaken (TKT-331i user
+	//     ruling: the derived UserID comes from the anchor, i.e. the
+	//     validated (tenant, blind tag) of the presented email, so a
+	//     different credential presenting it is a DIFFERENT subject
+	//     claiming an established identity — a named cross-identity
+	//     conflict, not the generic denial; no row is consumed).
 	//   - no rows: insert users, then ident, then memberships.
 	EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error)
 
@@ -439,6 +454,13 @@ type InMemoryTenantIdentityStore struct {
 	now       func() time.Time
 	NewUserID func() uuid.UUID // test hook; default uuid.New (row ids)
 	NewID     func() uuid.UUID
+	// BlindIndex is the HMAC blind-index sealer the pending-invite
+	// accept paths derive the bound-email tag through (field
+	// injection, set post-construction; the same field shape as
+	// BunTenantIdentityStore, TKT-318). A nil BlindIndex fails
+	// closed on tagged rows; tag-less legacy rows keep the
+	// EqualFold fallback and never reach the sealer.
+	BlindIndex BlindIndexer
 }
 
 type tenantSchemaBucket struct {
@@ -448,6 +470,11 @@ type tenantSchemaBucket struct {
 	roles      map[uuid.UUID][]Role
 	invites    map[string]TenantInvitationRow
 	displayNam map[uuid.UUID]string
+	// TKT-396: in-memory model of the auto-release rows the capability
+	// claims, so VerifyAutoReleaseRows can prove the exact tuple before
+	// the ident write. autoProviders maps provider id → user id.
+	autoUsers     map[uuid.UUID]struct{}
+	autoProviders map[uuid.UUID]uuid.UUID
 }
 
 // NewInMemoryTenantIdentityStore returns an empty store.
@@ -480,12 +507,14 @@ func (s *InMemoryTenantIdentityStore) bucket(ch TenantChannel) *tenantSchemaBuck
 	b, ok := s.bySchema[ch.ScopeKey()]
 	if !ok {
 		b = &tenantSchemaBucket{
-			byLoginID:  make(map[string]TenantIdentity),
-			byUserID:   make(map[uuid.UUID]string),
-			records:    make(map[string][]byte),
-			roles:      make(map[uuid.UUID][]Role),
-			invites:    make(map[string]TenantInvitationRow),
-			displayNam: make(map[uuid.UUID]string),
+			byLoginID:     make(map[string]TenantIdentity),
+			byUserID:      make(map[uuid.UUID]string),
+			records:       make(map[string][]byte),
+			roles:         make(map[uuid.UUID][]Role),
+			invites:       make(map[string]TenantInvitationRow),
+			displayNam:    make(map[uuid.UUID]string),
+			autoUsers:     make(map[uuid.UUID]struct{}),
+			autoProviders: make(map[uuid.UUID]uuid.UUID),
 		}
 		s.bySchema[ch.ScopeKey()] = b
 	}
@@ -504,6 +533,83 @@ func (s *InMemoryTenantIdentityStore) SeedIdentity(ch TenantChannel, loginID str
 	b.byUserID[userID] = loginID
 	b.records[loginID] = append([]byte(nil), record...)
 	b.roles[userID] = append([]Role(nil), roles...)
+}
+
+// SeedTenantRolesForTest writes ACTIVE roles for a tenant-local user
+// id WITHOUT an ident row (test helper; NOT part of
+// TenantIdentityStore): the auto-released provider population, whose
+// grant has no ident row and is therefore invisible to the
+// ident-keyed reads. Named as test state because production writes
+// this row only through the auto-release transaction.
+func (s *InMemoryTenantIdentityStore) SeedTenantRolesForTest(ch TenantChannel, userID uuid.UUID, roles ...Role) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bucket(ch).roles[userID] = append([]Role(nil), roles...)
+}
+
+// SeedAutoReleaseRows models the exact tuple auto-release wrote (test
+// helper; NOT part of TenantIdentityStore): a tenant users row, a
+// providers row (id → user_id) and an ACTIVE membership role. Used by
+// VerifyAutoReleaseRows fixtures for the TKT-396 capability path.
+func (s *InMemoryTenantIdentityStore) SeedAutoReleaseRows(ch TenantChannel, userID, providerID uuid.UUID, role Role) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.bucket(ch)
+	b.autoUsers[userID] = struct{}{}
+	b.autoProviders[providerID] = userID
+	b.roles[userID] = []Role{role}
+}
+
+// EnsureIdentOnly implements TenantIdentOnlyWriter: it calls the shared
+// ceremony core with IdentOnly set, so only the ident mapping is written
+// and the auto-release grant is left intact.
+func (s *InMemoryTenantIdentityStore) EnsureIdentOnly(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	req.IdentOnly = true
+	return s.ensureIdentity(ctx, req, false)
+}
+
+// VerifyAutoReleaseRows implements AutoReleaseRowVerifier on the
+// in-memory store: the exact (users, providers, memberships) tuple the
+// capability claims must all still be present.
+func (s *InMemoryTenantIdentityStore) VerifyAutoReleaseRows(_ context.Context, ch TenantChannel, userID, providerID uuid.UUID, membershipRole string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b := s.bucket(ch)
+	if _, ok := b.autoUsers[userID]; !ok {
+		return false, nil
+	}
+	if linked, ok := b.autoProviders[providerID]; !ok || linked != userID {
+		return false, nil
+	}
+	for _, r := range b.roles[userID] {
+		if r == Role(membershipRole) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// TenantRolesByUserID implements TenantRolesByUserIDStore: the
+// ACTIVE roles for one tenant-local user id inside one channel, with
+// NO ident-row requirement (the auto-released provider grant —
+// tenant_provider_identity.go).
+func (s *InMemoryTenantIdentityStore) TenantRolesByUserID(_ context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if s == nil {
+		return nil, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
+	}
+	if ch.IsZero() {
+		return nil, ErrNoTenantChannel
+	}
+	if userID == uuid.Nil {
+		return nil, ErrTenantIdentityNotFound
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.bySchema[ch.ScopeKey()]
+	if !ok {
+		return nil, nil
+	}
+	return append([]Role(nil), b.roles[userID]...), nil
 }
 
 // SeedTenantInvitation registers a tenant-bound invite row (test
@@ -660,8 +766,18 @@ func (s *InMemoryTenantIdentityStore) GetTenantVerifier(_ context.Context, ch Te
 }
 
 // EnsureIdentity implements TenantIdentityStore: the idempotent
-// per-tenant ceremony.
-func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+// per-tenant ceremony. The self-serve and tenant-bound paths keep the
+// TKT-331i cross-identity refusal; only the B1 first-admin repeat accept
+// opts in to resuming with a new OPAQUE envelope (TKT-316o).
+func (s *InMemoryTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	return s.ensureIdentity(ctx, req, false)
+}
+
+// ensureIdentity is the ceremony core behind EnsureIdentity. resumeEstablished
+// is true ONLY for the B1 first-admin repeat accept: an established identity
+// whose OPAQUE record differs from the new invite's envelope is resumed
+// (verifier kept, role re-asserted), never cloned or overwritten.
+func (s *InMemoryTenantIdentityStore) ensureIdentity(_ context.Context, req TenantEnrollment, resumeEstablished bool) (TenantIdentity, bool, error) {
 	if s == nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: no tenant identity store", ErrTenancyUnavailable)
 	}
@@ -697,16 +813,24 @@ func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req Tena
 	// derived user id already carries an identity, so converge onto it
 	// and KEEP its login identifier (one identity, one credential).
 	// Equal bytes are the resume case (a crashed ceremony re-presents
-	// the same envelope); DIFFERENT bytes are a credential change for
-	// an established identity, which the TKT-102 clobber rule denies —
-	// per-tenant rotation/recovery is a separate surface (ADR-025:119
-	// N-credential UX, Deferred) and must not arrive as a silent
-	// overwrite of a live credential.
+	// the same envelope); DIFFERENT bytes are a different subject
+	// presenting the established (tenant, blind tag) identity — the
+	// TKT-331i cross-identity refusal (ErrEmailAlreadyTaken): a
+	// credential change for an established identity is the clobber
+	// class, and per-tenant rotation/recovery is a separate surface
+	// (ADR-025:119 N-credential UX, Deferred) that must not arrive
+	// as a silent overwrite of a live credential.
 	if established, ok := b.byUserID[req.UserID]; ok {
-		if subtle.ConstantTimeCompare(b.records[established], req.Record) != 1 {
-			return TenantIdentity{}, false, ErrEnrollmentDenied
+		recordMatches := subtle.ConstantTimeCompare(b.records[established], req.Record) == 1
+		if !recordMatches && !resumeEstablished {
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles := b.roles[req.UserID]
+		if !recordMatches && !hasActiveRole(roles, req.Role) {
+			// The new invite's envelope is not adopted; the established
+			// identity must still hold the invited role in this tenant.
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
+		}
 		out := TenantIdentity{
 			UserID:   req.UserID,
 			LoginID:  established,
@@ -723,15 +847,21 @@ func (s *InMemoryTenantIdentityStore) EnsureIdentity(_ context.Context, req Tena
 	b.byLoginID[req.LoginID] = TenantIdentity{UserID: req.UserID, LoginID: req.LoginID, TenantID: req.Channel.TenantID}
 	b.byUserID[req.UserID] = req.LoginID
 	b.records[req.LoginID] = append([]byte(nil), req.Record...)
-	b.roles[req.UserID] = []Role{req.Role}
-	if req.DisplayName != "" {
-		b.displayNam[req.UserID] = req.DisplayName
+	// TKT-396 verified capability: write ONLY the ident mapping. The
+	// auto-release grant (c.independent) already lives in b.roles — do
+	// NOT overwrite it with a consumer membership or add a party row.
+	if !req.IdentOnly {
+		b.roles[req.UserID] = []Role{req.Role}
+		if req.DisplayName != "" {
+			b.displayNam[req.UserID] = req.DisplayName
+		}
 	}
+	roles := append([]Role(nil), b.roles[req.UserID]...)
 	return TenantIdentity{
 		UserID:   req.UserID,
 		LoginID:  req.LoginID,
 		TenantID: req.Channel.TenantID,
-		Roles:    []Role{req.Role},
+		Roles:    roles,
 	}, created, nil
 }
 
@@ -848,7 +978,7 @@ func (s *InMemoryTenantIdentityStore) PeekPendingAdminInvite(_ context.Context, 
 // separately (identity materialized, then row destroyed) while the Bun
 // adapter runs both inside ONE transaction. The retry contract is the
 // same either way, which is what the crash-safety argument rests on.
-func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(_ context.Context, token, email string, now time.Time) (PendingAdminInvite, error) {
+func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(ctx context.Context, token, email string, now time.Time) (PendingAdminInvite, error) {
 	if s == nil {
 		return PendingAdminInvite{}, fmt.Errorf("%w: no pending invite store", ErrTenancyUnavailable)
 	}
@@ -864,7 +994,10 @@ func (s *InMemoryTenantIdentityStore) ConsumePendingAdminInvite(_ context.Contex
 	if row.IsExpired(now) {
 		return PendingAdminInvite{}, ErrInvitationExpired
 	}
-	if row.Email != NormalizeEmail(email) {
+	// Same rule as the Bun store (TKT-318): blind index when the
+	// row carries a tag, legacy EqualFold fallback when it does
+	// not — a CLI-shaped row (email="") can only match via its tag.
+	if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, row.EmailLookup, email) {
 		return PendingAdminInvite{}, ErrInvitationNotFound
 	}
 	// Consume AND destroy: the row leaves no trace (ADR-025:51).
@@ -890,7 +1023,10 @@ func (s *InMemoryTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Conte
 	if row.IsExpired(now) {
 		return TenantIdentity{}, ErrInvitationExpired
 	}
-	if row.Email != NormalizeEmail(reqEmail(req)) {
+	// Same rule as the Bun store (TKT-318): blind index when the
+	// row carries a tag, legacy EqualFold fallback when it does
+	// not — CLI-shaped rows (email="") match only via their tag.
+	if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, row.EmailLookup, reqEmail(req)) {
 		return TenantIdentity{}, ErrInvitationNotFound
 	}
 	if !row.Role.IsValid() || row.Role.IsB1Platform() {
@@ -908,7 +1044,10 @@ func (s *InMemoryTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Conte
 		return TenantIdentity{}, ErrInvitationNotFound
 	}
 	req.Role = row.Role
-	ident, _, err := s.EnsureIdentity(ctx, req)
+	// TKT-316o: a repeat first-admin invite for the same (email, tenant)
+	// carries a new OPAQUE record. Resume the established identity with
+	// its verifier kept; the invited role is re-asserted inside.
+	ident, _, err := s.ensureIdentity(ctx, req, true)
 	if err != nil {
 		return TenantIdentity{}, err
 	}

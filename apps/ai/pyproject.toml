@@ -3,13 +3,24 @@ name = "csprng-ai"
 version = "0.1.0"
 description = "CSPRNG AI Authority Runtime - FastAPI + gRPC"
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.12,<3.14"
 dependencies = [
     "fastapi>=0.115.0,<0.116.0",
     "uvicorn[standard]>=0.32.0,<0.33.0",
     "grpcio>=1.76.0,<1.77.0",
     "grpcio-health-checking>=1.76.0,<1.77.0",
+    # Runtime family must match the PINNED codegen toolchain's gencode family
+    # (scripts/gen-proto.sh: grpcio-tools==1.76.0 emits gencode 6.31.1) —
+    # protobuf >=7 would hard-fail the generated stubs at import/collect
+    # (runtime cannot be older than gencode; major must match). TKT-106r.
+    "protobuf>=6.31,<7",
     "pydantic>=2.10.0,<2.11.0",
+    # HS256 bearer verification for the ADR-018b G->P embedding hop (TKT-106z).
+    # P validates the forwarded Core assertion INDEPENDENTLY with the same
+    # secret G verifies with; MIT, tier GREEN (license-policy.md registry row).
+    "pyjwt>=2.15.1,<2.16.0",
+    "redis>=5.0.0,<6.0.0",
+    "cryptography>=43.0.0,<44.0.0",
     "python-dotenv>=1.0.1,<1.1.0",
     "vllm>=0.10.0",
 ]
@@ -21,6 +32,13 @@ dev = [
     "httpx>=0.28.0,<0.29.0",
     "ruff>=0.8.0,<0.9.0",
     "mypy>=1.13.0,<1.14.0",
+    # TKT-288: the dev-only in-process embedding backend. Dev-only on purpose —
+    # the production image (`uv sync --frozen --no-dev`) must not carry ONNX
+    # Runtime. The `-gpu` distribution, not the CPU one: the CPU ONNX Runtime
+    # build has NO CUDA execution provider at all, and the two `fastembed`
+    # distributions install the same files, so the GPU one REPLACES the CPU
+    # one.
+    "fastembed-gpu>=0.9.0,<0.10.0",
 ]
 
 [project.scripts]
@@ -33,6 +51,10 @@ dev-dependencies = [
     "httpx>=0.28.0,<0.29.0",
     "ruff>=0.8.0,<0.9.0",
     "mypy>=1.13.0,<1.14.0",
+    # TKT-288: the dev-only in-process embedding backend (dev-only on purpose —
+    # the production image must not carry ONNX Runtime). The `-gpu`
+    # distribution carries the CUDA execution provider; the CPU one does not.
+    "fastembed-gpu>=0.9.0,<0.10.0",
 ]
 
 [tool.ruff]

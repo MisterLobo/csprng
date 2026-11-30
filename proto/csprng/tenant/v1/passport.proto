@@ -1,0 +1,177 @@
+syntax = "proto3";
+
+package csprng.tenant.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// PassportService — the ephemeral first-admin passport substrate's
+// mesh-internal transport (TKT-316o; ADR-004b 2026-11-16 amendments;
+// 2026-11-18 user ruling: apps/ops has NO direct database access — core
+// holds the sole and direct database access, and the passport RPCs live
+// on this NEW service, never as a widening of TenantJourneyService).
+//
+// Ownership: apps/ops (the admin edge) is the only caller. Core answers
+// against the 000057 tenant-schema substrate
+// (tenant_{slug}.first_admin_passports / first_admin_passport_invites /
+// walk_positions — tenancy is the schema; no tenant_id column, no RLS,
+// the 000025 posture). The edge keeps custody hash-only: it presents
+// the base64url-no-pad SHA-256 hash of the presented invite token,
+// never the token; core stores hashes only and never sees token
+// material. No plaintext token or invitee email ever travels in a log
+// line on either side of the hop.
+//
+// Transport posture (same as TenantJourneyGrpcBackend / D6(d)):
+// mesh-internal, GrpcChannel insecure, no app-layer TLS, mesh-managed
+// mTLS. Suggested per-call deadline 5s (fail fast like the Signal
+// proxy). No bootstrap session is required: this is a mesh-internal,
+// hash-authorized custody surface for the Ops adapter, not a tenant
+// journey act.
+//
+// Error discipline (mirrors the .NET PassportStore the RPCs replace,
+// 1:1 — see apps/ops/AdminEdge/PassportStore.cs):
+//   - Domain outcomes travel IN BAND as the PassportStatus enum; the
+//     client collapses transport/RPC errors onto UNAVAILABLE
+//     (fail-closed) and trusts only the in-band enum.
+//   - Core never returns raw driver strings: every failure class is one
+//     of the four enum values, and every log line carries the
+//     (validated) slug and row counts only — never a token, a hash, an
+//     email, or a driver message.
+//   - Expiry is authoritative AT READ everywhere: liveness is
+//     (invalidated_at IS NULL AND expires_at > now()) computed inside
+//     every statement against the database clock.
+service PassportService {
+  // Mint-or-join at first-admin accept (the accept ceremony). Dedups by
+  // (tenant schema, invitee binding): a still-valid passport for the
+  // same invitee joins (TTL refreshed + the presented hash bound,
+  // position untouched); otherwise a new passport is minted,
+  // inheriting the invite's own TTL (lifetime_seconds snapshots the
+  // invite's expires_at − now span; an invite already at/past its own
+  // expiry mints nothing — NOT_FOUND with disposition "expired").
+  // Successor re-binds the SAME passport (ON CONFLICT DO NOTHING on
+  // (passport_id, invite_token_hash)). Atomic at accept: advisory xact
+  // lock hashtext on the schema:email pair; re-read inside the lock.
+  rpc MintOrJoinPassport(MintOrJoinPassportRequest) returns (MintOrJoinPassportResponse);
+
+  // The resume read (consumed-invite re-open): resolve a presented
+  // token hash to a LIVE passport through ANY tenant schema. The edge
+  // may know no tenant (the accept page carries only the token), so
+  // the probe enumerates tenant_* schemas via information_schema
+  // (cap MaxSchemasProbed = 500; beyond the cap the probe FAILS
+  // CLOSED and says so in the log). Zero hits — unknown, expired,
+  // revoked, and completed all collapse onto NOT_FOUND (one generic
+  // denial class; no oracle). More than one hit is a binding that can
+  // never exist; fail closed UNAVAILABLE rather than guess. Answers
+  // depend ONLY on hash equality; no other tenant's fields ride the
+  // response.
+  rpc FindLivePassport(FindLivePassportRequest) returns (FindLivePassportResponse);
+
+  // The wizard-render refresh (M-Refresh-Binding ruling 2026-11-18:
+  // EVERY authentic wizard page render refreshes the passport TTL —
+  // sliding). Single parameterized UPDATE (no read-then-write); the
+  // TTL slides by the mint-time lifetime. When `step` is present it
+  // must be in the closed walk vocabulary; the furthest-step marker
+  // is monotone forward-only. "dashboard"/unknown/out-of-vocabulary
+  // step ⇒ INVALID_STEP, without touching the row.
+  rpc RefreshPassport(RefreshPassportRequest) returns (RefreshPassportResponse);
+
+  // The D3 invalidation seam at /complete (M-Invalidation-Carrier
+  // ruling 2026-11-18): tombstone EVERY live passport in the addressed
+  // tenant schema by record-id (invalidated_at/invalidated_reason set
+  // per the landed shape), destroy its walk positions and successor
+  // binding rows, in one transaction. Reason is closed: {completed,
+  // revoked}; anything else is refused. Works when there is nothing to
+  // tombstone (count 0, status OK) — the /complete edge tolerates that
+  // (202 semantics).
+  rpc InvalidatePassports(InvalidatePassportsRequest) returns (InvalidatePassportsResponse);
+}
+
+// PassportStatus mirrors the .NET PassportStoreStatus vocabulary 1:1.
+// Zero value is UNSPECIFIED (buf STANDARD ENUM_ZERO_VALUE_SUFFIX); all
+// values carry the PASSPORT_STATUS_ prefix (ENUM_VALUE_PREFIX).
+enum PassportStatus {
+  PASSPORT_STATUS_UNSPECIFIED = 0;
+  // The operation succeeded.
+  PASSPORT_STATUS_OK = 1;
+  // The durable store is unavailable (misconfigured or failing). Never
+  // an in-memory fallback — fail closed.
+  PASSPORT_STATUS_UNAVAILABLE = 2;
+  // The addressed passport does not exist, is expired, or is
+  // invalidated (expiry computed at read). Callers emit their one
+  // generic denial — never a distinct reason.
+  PASSPORT_STATUS_NOT_FOUND = 3;
+  // The step token is outside the closed walk vocabulary.
+  PASSPORT_STATUS_INVALID_STEP = 4;
+}
+
+// MintOrJoinPassportRequest — all fields are server-established at the
+// edge (never caller-claimed). invite_token_hash is the base64url-no-pad
+// SHA-256 of the presented token (hash-only custody); invitee_email is
+// trimmed + lowercased; invite_expires_at is the invite's own expiry —
+// the passport's inherited TTL source.
+message MintOrJoinPassportRequest {
+  string tenant_slug = 1;          // the tenant the accept materialized/addressed (whitelist-validated core-side)
+  string invite_token_hash = 2;    // base64url-no-pad SHA-256 (never the token)
+  string invitee_email = 3;        // trimmed + lowercased
+  string role = 4;                 // the invite's bound role
+  string created_via = 5;          // closed set {'first_admin_accept'}; anything else is refused
+  google.protobuf.Timestamp invite_expires_at = 6; // the invite's own expiry — the inherited TTL source
+  // The tenant id the invite addresses (uuid string). Server-established
+  // edge-side from the accepted record; core never re-derives, stores, or
+  // trusts it beyond echoing it into the binding (the passport row carries
+  // no tenant_id — tenancy is the schema).
+  string tenant_id = 7;
+}
+
+message MintOrJoinPassportResponse {
+  PassportStatus status = 1;
+  // Byte-identical disposition vocabulary to the .NET backing:
+  // "minted" | "resumed" | "unavailable" | "expired".
+  string disposition = 2;
+  string passport_id = 3;
+  string tenant_slug = 4;
+  string tenant_id = 5;            // the tenant id the invite addresses (uuid string)
+  string role = 6;
+  string invitee_email = 7;
+  google.protobuf.Timestamp expires_at = 8;
+  int32 furthest_step_index = 9;   // 0 on a fresh mint; monotone-max on a resumed join
+  string step = 10;                // empty on a fresh mint; the saved position on a resumed join
+}
+
+// FindLivePassportRequest — hash-ONLY. The edge may know no tenant.
+message FindLivePassportRequest {
+  string invite_token_hash = 1;
+}
+
+message FindLivePassportResponse {
+  PassportStatus status = 1;
+  string passport_id = 2;
+  string tenant_slug = 3;
+  string tenant_id = 4;            // resolved from public.tenants by slug (core-side; reveals nothing about any other tenant)
+  string role = 5;
+  string invitee_email = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  int32 furthest_step_index = 8;
+  string step = 9;                 // empty when no walk position row exists
+  string created_via = 10;
+}
+
+message RefreshPassportRequest {
+  string passport_id = 1;          // uuid string
+  string tenant_slug = 2;
+  optional string step = 3;        // present ⇒ must be in the closed walk vocabulary (forward-only marker)
+}
+
+message RefreshPassportResponse {
+  PassportStatus status = 1;
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+message InvalidatePassportsRequest {
+  string tenant_slug = 1;
+  string reason = 2;               // closed set {'completed','revoked'}; anything else is refused
+}
+
+message InvalidatePassportsResponse {
+  PassportStatus status = 1;
+  int32 tombstoned = 2;            // number of live passports tombstoned (0 is valid — the edge tolerates it)
+}

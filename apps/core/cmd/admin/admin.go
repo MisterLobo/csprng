@@ -27,7 +27,11 @@ Usage:
   admin tenant create       Create a new tenant
   admin tenant rm <tid>     Remove a tenant and all its data
   admin tenant seed         Seed deterministic dev rows for a tenant
+  admin tenant backfill-columns  Converge tenant schema columns to the model shape
+  admin tenant automigrate       Converge one tenant schema via Bun AutoMigrate (dev)
   admin b1 grant            Grant B1 platform admin to a user
+  admin b1 send-invite       Ensure and deliver a pending b2.org_admin invite email
+  admin transit-backfill    Ensure the <slug>-market and <slug>-market-pub Transit purpose keys for existing tenants
   admin db stats            Show database connection stats
   admin db checkpoint       Force a WAL checkpoint`,
 		SilenceErrors: true,
@@ -67,6 +71,8 @@ Usage:
 	tenantCmd.AddCommand(tenantCreateCmd)
 	tenantCmd.AddCommand(tenantRmCmd)
 	tenantCmd.AddCommand(newSeedCmd())
+	tenantCmd.AddCommand(newBackfillCmd())
+	tenantCmd.AddCommand(newAutoMigrateCmd())
 	adminCmd.AddCommand(tenantCmd)
 
 	// DB subcommands
@@ -91,6 +97,9 @@ Usage:
 
 	// B1 subcommands (operator-only, DB-direct; see b1.go)
 	adminCmd.AddCommand(newB1Cmd())
+
+	// Transit backfill (root-level one-shot operator verb; see transit_backfill.go)
+	adminCmd.AddCommand(newTransitBackfillCmd())
 
 	return adminCmd
 }

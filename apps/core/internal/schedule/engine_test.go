@@ -391,3 +391,212 @@ func TestEngine_Filter_GenericError(t *testing.T) {
 		t.Fatalf("expected 0 candidates, got %d", len(result.Candidates))
 	}
 }
+
+// ---------------------------------------------------------------------------
+// TKT-290b: the bookable slots ride the result, so the transport seam can
+// join them onto the ranked row without a second lookup.
+// ---------------------------------------------------------------------------
+
+// mondayBlock is the schedule's Monday 09:00-11:00 UTC block. With the
+// default 60-minute slot duration it generates exactly two slots:
+// 09:00-10:00 and 10:00-11:00.
+func mondayBlock(providerID string) availability.Block {
+	return availability.Block{
+		ProviderID: providerID,
+		DayOfWeek:  0, // Monday (model: Monday=0)
+		StartLocal: "09:00:00",
+		EndLocal:   "11:00:00",
+		Timezone:   "UTC",
+		IsActive:   true,
+	}
+}
+
+// TestEngine_Filter_ProjectsBookableSlots proves the bookable slots Stage 5
+// verified are carried on the result, keyed by the candidate's provider id
+// VERBATIM — the same string domain as ranking.RankedCandidate.ProviderID.
+func TestEngine_Filter_ProjectsBookableSlots(t *testing.T) {
+	store := &fakeStore{
+		schedule: availability.Schedule{
+			Provider: availability.Provider{
+				ID:       "p1",
+				Timezone: "UTC",
+			},
+			Blocks: []availability.Block{mondayBlock("p1")},
+		},
+	}
+	e := NewEngine(store)
+
+	candidates := []*searchv1.Candidate{
+		{ProviderId: "p1", Score: 0.9},
+	}
+
+	// Monday 2026-10-05, the whole UTC day.
+	start := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)
+
+	result, err := e.Filter(context.Background(), candidates, start, end)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Candidates) != 1 {
+		t.Fatalf("expected 1 candidate, got %d", len(result.Candidates))
+	}
+
+	slots, ok := result.Slots["p1"]
+	if !ok {
+		t.Fatalf("expected slots keyed by the candidate's provider id, got %v", result.Slots)
+	}
+	if len(slots) != 2 {
+		t.Fatalf("expected 2 bookable slots, got %d: %+v", len(slots), slots)
+	}
+
+	// Earliest first — the wire contract's ordering.
+	wantFirst := time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC)
+	if !slots[0].Start.Equal(wantFirst) {
+		t.Fatalf("expected the first slot at %s, got %s", wantFirst, slots[0].Start)
+	}
+	if !slots[1].Start.Equal(wantFirst.Add(time.Hour)) {
+		t.Fatalf("expected the second slot an hour later, got %s", slots[1].Start)
+	}
+	// Half-open [start, end).
+	if !slots[0].End.Equal(wantFirst.Add(time.Hour)) {
+		t.Fatalf("expected the first slot to end an hour later, got %s", slots[0].End)
+	}
+	// The instants are UTC — the proto-boundary format is RFC3339Nano over
+	// the UTC instant, and the seam never re-parses them.
+	if slots[0].Start.Location() != time.UTC {
+		t.Fatalf("expected a UTC instant, got %s", slots[0].Start.Location())
+	}
+}
+
+// TestEngine_Filter_DropsBookedSlots proves a booked slot's instants never
+// reach the consumer view: the projection DROPS a non-bookable slot rather
+// than marking it, because the instants would expose another consumer's
+// booking.
+//
+// It also proves the SURVIVAL PREDICATE is unchanged: the candidate still
+// survives, because the predicate counts ALL slots.
+func TestEngine_Filter_DropsBookedSlots(t *testing.T) {
+	store := &fakeStore{
+		schedule: availability.Schedule{
+			Provider: availability.Provider{
+				ID:       "p1",
+				Timezone: "UTC",
+			},
+			Blocks: []availability.Block{mondayBlock("p1")},
+			Bookings: []availability.BookingMarker{
+				{
+					ProviderID: "p1",
+					Start:      time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC),
+					End:        time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC),
+					Status:     "booked",
+					HoldID:     "hold-1",
+				},
+			},
+		},
+	}
+	e := NewEngine(store)
+
+	candidates := []*searchv1.Candidate{
+		{ProviderId: "p1", Score: 0.9},
+	}
+
+	start := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)
+
+	result, err := e.Filter(context.Background(), candidates, start, end)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// The survival predicate counts ALL slots, so the candidate survives.
+	if len(result.Candidates) != 1 {
+		t.Fatalf("expected 1 candidate, got %d", len(result.Candidates))
+	}
+	slots := result.Slots["p1"]
+	if len(slots) != 1 {
+		t.Fatalf("expected 1 bookable slot, got %d: %+v", len(slots), slots)
+	}
+	// The booked slot is dropped, not marked: the one that survives is the
+	// 10:00 slot, and the 09:00 instants are absent entirely.
+	wantStart := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+	if !slots[0].Start.Equal(wantStart) {
+		t.Fatalf("expected the free slot at %s, got %s", wantStart, slots[0].Start)
+	}
+}
+
+// TestEngine_Filter_AllSlotsBookedSurvivesWithNoBookableSlots proves the
+// "read and none free" case is reachable: the candidate survives the
+// unchanged predicate, and the slot map carries an EMPTY list for it — the
+// fact the transport seam reports as UNAVAILABLE.
+func TestEngine_Filter_AllSlotsBookedSurvivesWithNoBookableSlots(t *testing.T) {
+	store := &fakeStore{
+		schedule: availability.Schedule{
+			Provider: availability.Provider{
+				ID:       "p1",
+				Timezone: "UTC",
+			},
+			Blocks: []availability.Block{mondayBlock("p1")},
+			Bookings: []availability.BookingMarker{
+				{
+					ProviderID: "p1",
+					Start:      time.Date(2026, 10, 5, 9, 0, 0, 0, time.UTC),
+					End:        time.Date(2026, 10, 5, 11, 0, 0, 0, time.UTC),
+					Status:     "booked",
+					HoldID:     "hold-1",
+				},
+			},
+		},
+	}
+	e := NewEngine(store)
+
+	candidates := []*searchv1.Candidate{
+		{ProviderId: "p1", Score: 0.9},
+	}
+
+	start := time.Date(2026, 10, 5, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 10, 6, 0, 0, 0, 0, time.UTC)
+
+	result, err := e.Filter(context.Background(), candidates, start, end)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(result.Candidates) != 1 {
+		t.Fatalf("expected 1 candidate to survive the unchanged predicate, got %d", len(result.Candidates))
+	}
+	slots, ok := result.Slots["p1"]
+	if !ok {
+		t.Fatalf("expected a slot-map entry for the survivor, got %v", result.Slots)
+	}
+	if len(slots) != 0 {
+		t.Fatalf("expected 0 bookable slots, got %d: %+v", len(slots), slots)
+	}
+}
+
+// TestEngine_Filter_DegradedCarriesNoSlots proves the degraded path
+// carries NO slots: it returns before any slot is verified, so no slot was
+// verified for anyone and the map stays nil.
+func TestEngine_Filter_DegradedCarriesNoSlots(t *testing.T) {
+	store := &fakeStore{
+		err: availability.ErrStoreUnavailable,
+	}
+	e := NewEngine(store)
+
+	candidates := []*searchv1.Candidate{
+		{ProviderId: "p1", Score: 0.9},
+		{ProviderId: "p2", Score: 0.8},
+	}
+
+	start := time.Date(2026, 10, 5, 10, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 10, 5, 11, 0, 0, 0, time.UTC)
+
+	result, err := e.Filter(context.Background(), candidates, start, end)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !result.Degraded {
+		t.Fatal("expected degraded")
+	}
+	if result.Slots != nil {
+		t.Fatalf("expected no slots in the degraded path, got %v", result.Slots)
+	}
+}

@@ -26,7 +26,6 @@ class Config:
     http_port: int
     grpc_port: int
     signal_grpc_url: str
-    core_grpc_url: str
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "Config":
@@ -42,13 +41,11 @@ class Config:
                 http_port=parse_port(os.getenv("PORT"), 8081),
                 grpc_port=parse_port(os.getenv("GRPC_PORT"), 50053),
                 signal_grpc_url=os.getenv("SIGNAL_GRPC_URL", "localhost:50051"),
-                core_grpc_url=os.getenv("CORE_GRPC_URL", "localhost:50052"),
             )
         return cls(
             http_port=parse_port(environ.get("PORT"), 8081),
             grpc_port=parse_port(environ.get("GRPC_PORT"), 50053),
             signal_grpc_url=environ.get("SIGNAL_GRPC_URL", "localhost:50051"),
-            core_grpc_url=environ.get("CORE_GRPC_URL", "localhost:50052"),
         )
 
 

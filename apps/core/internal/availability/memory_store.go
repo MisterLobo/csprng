@@ -17,11 +17,13 @@ import (
 type MemoryStore struct {
 	mu            sync.RWMutex
 	providers     map[string]Provider
+	bySubject     map[string]string
 	blocks        map[string][]Block
 	blockRecords  map[string]BlockRecord
 	overrides     map[string]OverrideRecord
 	overrideLists map[string][]Override
 	bookings      map[string][]BookingMarker
+	settings      map[string]Settings
 	err           error
 }
 
@@ -29,11 +31,13 @@ type MemoryStore struct {
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
 		providers:     make(map[string]Provider),
+		bySubject:     make(map[string]string),
 		blocks:        make(map[string][]Block),
 		blockRecords:  make(map[string]BlockRecord),
 		overrides:     make(map[string]OverrideRecord),
 		overrideLists: make(map[string][]Override),
 		bookings:      make(map[string][]BookingMarker),
+		settings:      make(map[string]Settings),
 	}
 }
 
@@ -306,3 +310,234 @@ var _ BlockReader = (*MemoryStore)(nil)
 var _ ScheduleSnapshotStore = (*MemoryStore)(nil)
 var _ OverrideSnapshotStore = (*MemoryStore)(nil)
 var _ BlockSnapshotStore = (*MemoryStore)(nil)
+var _ BlockWriter = (*MemoryStore)(nil)
+var _ OverrideWriter = (*MemoryStore)(nil)
+var _ SettingsWriter = (*MemoryStore)(nil)
+var _ SettingsReader = (*MemoryStore)(nil)
+var _ SubjectProviderResolver = (*MemoryStore)(nil)
+
+// PutProviderBySubject seeds the subject-binding fixture (TKT-293b):
+// subject → provider id, mirroring providers.user_id.
+func (s *MemoryStore) PutProviderBySubject(subject, providerID string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.bySubject[subject] = providerID
+	s.mu.Unlock()
+}
+
+// ResolveProviderBySubject implements SubjectProviderResolver.
+func (s *MemoryStore) ResolveProviderBySubject(_ context.Context, subject string) (Provider, error) {
+	if s == nil {
+		return Provider{}, ErrStoreUnavailable
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.err != nil {
+		return Provider{}, s.err
+	}
+	id, ok := s.bySubject[subject]
+	if !ok {
+		return Provider{}, ErrProviderNotFound
+	}
+	provider, ok := s.providers[id]
+	if !ok {
+		return Provider{}, ErrProviderNotFound
+	}
+	return provider, nil
+}
+
+func (s *MemoryStore) InsertBlock(ctx context.Context, callerTenant string, block Block, slotDurationMinutes int) (Block, error) {
+	if s == nil {
+		return Block{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Block{}, err
+	}
+	if err := ValidateBlock(block, slotDurationMinutes); err != nil {
+		return Block{}, &ValidationError{Msg: err.Error()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Block{}, s.err
+	}
+	if _, ok := s.providers[block.ProviderID]; !ok {
+		return Block{}, ErrProviderNotFound
+	}
+	if block.ID == "" {
+		block.ID = block.ProviderID + "-block-" + string(rune('a'+len(s.blocks[block.ProviderID])))
+	}
+	s.blocks[block.ProviderID] = append(s.blocks[block.ProviderID], block)
+	s.blockRecords[block.ID] = BlockRecord{Block: block, Provider: s.providers[block.ProviderID]}
+	return block, nil
+}
+
+func (s *MemoryStore) UpdateBlock(ctx context.Context, callerTenant, providerID string, block Block, slotDurationMinutes int) (Block, error) {
+	if s == nil {
+		return Block{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Block{}, err
+	}
+	if err := ValidateBlock(block, slotDurationMinutes); err != nil {
+		return Block{}, &ValidationError{Msg: err.Error()}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Block{}, s.err
+	}
+	list := s.blocks[providerID]
+	for i, existing := range list {
+		if existing.ID == block.ID {
+			block.ProviderID = providerID
+			list[i] = block
+			s.blocks[providerID] = list
+			s.blockRecords[block.ID] = BlockRecord{Block: block, Provider: s.providers[providerID]}
+			return block, nil
+		}
+	}
+	return Block{}, ErrBlockNotFound
+}
+
+func (s *MemoryStore) DeleteBlock(ctx context.Context, callerTenant, providerID, blockID string) error {
+	if s == nil {
+		return ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	list := s.blocks[providerID]
+	for i, existing := range list {
+		if existing.ID == blockID {
+			s.blocks[providerID] = append(list[:i], list[i+1:]...)
+			delete(s.blockRecords, blockID)
+			return nil
+		}
+	}
+	return ErrBlockNotFound
+}
+
+func (s *MemoryStore) InsertOverride(ctx context.Context, callerTenant string, override Override, slotDurationMinutes int) (Override, error) {
+	if s == nil {
+		return Override{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Override{}, err
+	}
+	if err := validateOverrideShape(override, slotDurationMinutes); err != nil {
+		return Override{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Override{}, s.err
+	}
+	if _, ok := s.providers[override.ProviderID]; !ok {
+		return Override{}, ErrProviderNotFound
+	}
+	if override.ID == "" {
+		override.ID = override.ProviderID + "-override-" + string(rune('a'+len(s.overrideLists[override.ProviderID])))
+	}
+	s.overrideLists[override.ProviderID] = append(s.overrideLists[override.ProviderID], override)
+	s.overrides[override.ID] = OverrideRecord{Override: override, Provider: s.providers[override.ProviderID]}
+	return override, nil
+}
+
+func (s *MemoryStore) UpdateOverride(ctx context.Context, callerTenant, providerID string, override Override, slotDurationMinutes int) (Override, error) {
+	if s == nil {
+		return Override{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Override{}, err
+	}
+	if err := validateOverrideShape(override, slotDurationMinutes); err != nil {
+		return Override{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Override{}, s.err
+	}
+	list := s.overrideLists[providerID]
+	for i, existing := range list {
+		if existing.ID == override.ID {
+			override.ProviderID = providerID
+			list[i] = override
+			s.overrideLists[providerID] = list
+			s.overrides[override.ID] = OverrideRecord{Override: override, Provider: s.providers[providerID]}
+			return override, nil
+		}
+	}
+	return Override{}, ErrOverrideNotFound
+}
+
+func (s *MemoryStore) DeleteOverride(ctx context.Context, callerTenant, providerID, overrideID string) error {
+	if s == nil {
+		return ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return s.err
+	}
+	list := s.overrideLists[providerID]
+	for i, existing := range list {
+		if existing.ID == overrideID {
+			s.overrideLists[providerID] = append(list[:i], list[i+1:]...)
+			delete(s.overrides, overrideID)
+			return nil
+		}
+	}
+	return ErrOverrideNotFound
+}
+
+// GetSettings implements SettingsReader.
+func (s *MemoryStore) GetSettings(_ context.Context, providerID string) (Settings, error) {
+	if s == nil {
+		return Settings{}, ErrStoreUnavailable
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.err != nil {
+		return Settings{}, s.err
+	}
+	settings, ok := s.settings[providerID]
+	if !ok {
+		return Settings{}, ErrSettingsNotFound
+	}
+	return settings, nil
+}
+
+// PutSettings implements SettingsWriter.
+func (s *MemoryStore) PutSettings(ctx context.Context, callerTenant string, settings Settings) (Settings, error) {
+	if s == nil {
+		return Settings{}, ErrStoreUnavailable
+	}
+	if err := checkWriteScope(ctx, callerTenant); err != nil {
+		return Settings{}, err
+	}
+	if settings.SlotDurationMinutes <= 0 {
+		return Settings{}, validationErrorf("slot_duration_minutes must be positive")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.err != nil {
+		return Settings{}, s.err
+	}
+	if _, ok := s.providers[settings.ProviderID]; !ok {
+		return Settings{}, ErrProviderNotFound
+	}
+	s.settings[settings.ProviderID] = settings
+	return settings, nil
+}

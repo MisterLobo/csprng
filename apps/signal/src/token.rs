@@ -300,8 +300,7 @@ mod tests {
     // Pure-function tests: no env vars, no unsafe, no shared state.
 
     /// A known 32-byte key (hex-encoded) for deterministic tests.
-    const KNOWN_KEY_HEX: &str =
-        "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const KNOWN_KEY_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     /// The same key, base64-encoded (standard, with padding).
     const KNOWN_KEY_B64: &str = "ASNFZ4mrze8BI0VniavN7wEjRWeJq83vASNFZ4mrze8=";
 

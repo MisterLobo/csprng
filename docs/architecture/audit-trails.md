@@ -137,6 +137,38 @@ Envelope hash is the SHA-256 of the encrypted L2 envelope (opaque to the pipelin
 
 ---
 
+### 3.2 Deny-path records
+
+A search the authz gate denies writes ONE deny-path record (TKT-106v, ADR-018b Deferred #3). The record is a counter, exposed on G's `/metrics` route in Prometheus text:
+
+```
+# HELP csprng_pipeline_denied_search_count_total Searches denied by the authz gate, by tenant_id and by the internal denial cause.
+# TYPE csprng_pipeline_denied_search_count_total counter
+csprng_pipeline_denied_search_count_total{tenant_id="<tenant_id>",denial_cause="<cause>"} <n>
+```
+
+The OTel instrument is named `csprng.pipeline.denied_search.count`. The Prometheus text renders it under the translated name above: the text exposition format admits no `.` in a metric name, so every `.` becomes `_` (the translation the OTel Prometheus exporter performs), and the house `_total` suffix marks it as a counter.
+
+**TWO DIMENSIONS, AND NOTHING ELSE.** `tenant_id` is the repo's EXISTING pipeline metric dimension — the VERIFIED tenant G derived for itself, never a caller-supplied one — and `denial_cause` is the gate's INTERNAL denial cause. The cardinality is bounded by the tenant count and the seven gate causes: the bucket is never keyed on a query, an envelope or a caller-supplied string.
+
+**THE SEVEN CAUSE VALUES** are the authz gate's own (`apps/core/internal/ranking/search_gate.go`):
+
+| `denial_cause`              | Meaning                                                                 |
+| --------------------------- | ----------------------------------------------------------------------- |
+| `no_verified_tenant`        | the verified tenant context carries no tenant id                        |
+| `malformed_verified_tenant_id` | the verified tenant id is not a UUID                                 |
+| `unresolved_tenant_scope`   | the tenant scope the search would run under was never resolved         |
+| `empty_tenant_schema`       | the resolved scope carries no schema name — an empty schema is not a scope |
+| `tenant_scope_mismatch`     | the resolved scope's OWN id is not the verified tenant id               |
+| `unreadable_request_fact`   | a request fact the gate judges cannot be read (no structured envelope)  |
+| `request_context_done`      | the request context is already done                                     |
+
+**THE HOUSE PRINCIPLE (ADR-018b:47): the specific cause is recorded INTERNALLY; the caller sees ONE reason.** Every denial the gate returns — whatever its cause — reaches the caller as the same opaque `search not permitted` status, with the cause in neither the status message nor the status details. A per-cause caller-visible string would be a free oracle: it would tell a prober which condition to satisfy next. The cause belongs to the operator's scrape and to the server's log, never to the caller.
+
+**THE INSTRUMENTED POPULATION IS THE GATE'S DENIALS.** The record is written on the authz gate's deny branch — the one place on the composed path where a stable cause enumeration exists. The four other `search not permitted` returns are NOT instrumented, because none of them carries a gate cause: the interceptor's deny builder (its reasons are free-form prose), the handler's missing-tenant-context denial (no tenant id is known there), the rate-limit-charge rejection (the charge lands BEFORE the gate, so it is not a gate denial) and the gate's failed-scope-resolution return (the gate never ran, so there is no decision and no cause).
+
+---
+
 ## 4. Storage and Retention
 
 ### 4.1 Storage Architecture Options

@@ -3,7 +3,19 @@
   "compilerOptions": {
     "allowJs": true,
     "outDir": "out-tsc/playwright",
-    "sourceMap": false
+    "sourceMap": false,
+    // Mirrors apps/web (which sets types jest+node): the loop driver
+    // (TKT-207g) needs node builtins in-spec. Strictly additive — no
+    // existing spec uses node globals, so nothing else changes meaning.
+    "types": ["node"],
+    // The page driver bundles the 207e client sources (TKT-207g); they
+    // live outside this project, so composite requires them listed and
+    // the root widened to their common ancestor. Exact closure only —
+    // no 207e specs, no other web sources. (A project `references` entry
+    // is NOT used: apps/web sets noEmit, which TS6310 forbids on a
+    // referenced project — the nx sync suggestion is incompatible here
+    // and stays advisory.)
+    "rootDir": "../"
   },
   "include": [
     "**/*.ts",
@@ -13,7 +25,16 @@
     "src/**/*.spec.js",
     "src/**/*.test.ts",
     "src/**/*.test.js",
-    "src/**/*.d.ts"
+    "src/**/*.d.ts",
+    "../web/src/lib/rtc/device.ts",
+    "../web/src/lib/rtc/transport.ts",
+    "../web/src/lib/rtc/e2ee.ts",
+    "../web/src/lib/rtc/frame.ts",
+    "../web/src/lib/rtc/chain.ts",
+    "../web/src/lib/rtc/constants.ts",
+    "../web/src/lib/rtc/types.ts",
+    "../web/src/lib/crk/wasm-crypto.ts",
+    "../web/src/lib/crk/crypto-wasm.d.ts"
   ],
   "exclude": [
     "out-tsc",

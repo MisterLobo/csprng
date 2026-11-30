@@ -3,16 +3,19 @@ package server
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
-	"github.com/csprng/core/internal/availability"
 	"github.com/csprng/core/internal/authz"
+	"github.com/csprng/core/internal/availability"
 	searchv1 "github.com/csprng/core/internal/grpc/pb/csprng/search/v1"
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/observability"
 	"github.com/csprng/core/internal/schedule"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
+	"go.opentelemetry.io/otel/trace"
 	"go.uber.org/zap"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -51,15 +54,109 @@ type SemanticRetrievalGRPCServer struct {
 	// TenantDBOpener opens a tenant-schema-scoped *bun.DB for the given
 	// tenant id. Required — a nil opener fails every call.
 	TenantDBOpener func(tenantID string) (*bun.DB, error)
+
+	// EmbeddingClient is the G→P embedding client (TKT-106y,
+	// ADR-018b). It is the ONLY way the composed Search handler reaches
+	// P, and it is a FIELD rather than a global or a literal so a test
+	// can inject a stub that counts invocations and records the
+	// metadata it received.
+	//
+	// A nil client is NOT a panic and NOT a startup failure: the
+	// composed handler treats it as "P is not reachable" and takes the
+	// degraded path (an empty ranked set, degraded=true, a notice that
+	// names the degradation). The production wiring builds it from
+	// configuration (config.AIGRPCURL) with a LAZY dial.
+	EmbeddingClient searchv1.EmbeddingServiceClient
+
+	// EmbedQueryDeadline bounds the G→P EmbedQuery call (TKT-106y).
+	// Zero means DefaultEmbedQueryDeadline; a value above
+	// MaxEmbedQueryDeadline is CLAMPED to it, because the ceiling is a
+	// contract fact (TKT-106t) and no configuration may exceed it.
+	//
+	// The deadline applies to the EmbedQuery call ONLY — never to the
+	// whole search.
+	EmbedQueryDeadline time.Duration
+
+	// ScopeResolver resolves the verified tenant id into the tenant
+	// scope the search runs under (TKT-106y): the tenant directory's
+	// own row, carrying the row's own id and schema name.
+	//
+	// It is the seam the authz gate's scope assertion reads. A NIL
+	// resolver is a DENIAL (fail-closed) — never an allow — so every
+	// fixture that expects a successful search must supply one.
+	//
+	// The production wiring builds it from the SAME tenant directory
+	// the TenantDBOpener closure uses, so the gate and the
+	// tenant-scoped read resolve through ONE directory.
+	ScopeResolver func(ctx context.Context, tenantID string) (authz.TenantResolution, error)
+
+	// RateLimitCharge is the seam at which TKT-281's discovery-path
+	// rate-limit charge is taken (TKT-106y exposes the seam; TKT-281
+	// owns the charge, the key, the thresholds and the policy, and its
+	// charge does not exist yet).
+	//
+	// The composed Search handler calls it AFTER the session/tenant
+	// validation and BEFORE the authz gate, because TKT-281's condition
+	// F1 orders it that way: a charge placed AFTER the gate makes every
+	// denied probe free.
+	//
+	// A nil seam means "no charge configured" — the pre-reorder state
+	// of the tree, which carries no rate-limit control on the discovery
+	// path at all (ADR-018b Amendment 1's M4). A non-nil error denies
+	// the request.
+	RateLimitCharge func(ctx context.Context, tc authz.TenantContext) error
+
+	// DenyPathRecorder is the DENY-PATH WRITE SEAM (TKT-106v): the
+	// composed Search handler calls it EXACTLY ONCE on the authz
+	// gate's deny branch, BEFORE the deny response is returned,
+	// carrying the verified tenant id and the gate's INTERNAL denial
+	// cause.
+	//
+	// The cause never reaches the caller: the denial reason the caller
+	// sees is the single opaque value ADR-018b:47 requires, and the
+	// cause is recorded internally only.
+	//
+	// A nil seam is a NO-OP — never a panic, never a search failure.
+	// The production wiring assigns it in server.RunWithDeps; a test
+	// that counts deny-path records STUBS it.
+	DenyPathRecorder func(ctx context.Context, tenantID, cause string)
+
+	// TKT-106p: observability and audit seams (TKT-106f wiring). All are
+	// optional; a nil seam suppresses that emission and never blocks a
+	// search. They are set by the production wiring in server.RunWithDeps
+	// and left nil in tests that do not exercise observability.
+
+	// Logger receives per-stage boundary records and audit warnings.
+	Logger *slog.Logger
+	// Tracer starts one span per stage boundary.
+	Tracer trace.Tracer
+	// Metrics records per-stage latency and candidate counts, bucketed
+	// by tenant_id.
+	Metrics *observability.Metrics
+	// Gateway receives the encrypted result envelope at Stage 8. Nil in
+	// the composed gRPC path (the response travels over gRPC, not through
+	// the N gateway routing boundary).
+	Gateway observability.Gateway
+	// SessionKey seals the result envelope at Stage 8. Required with
+	// Gateway; a 32-byte L1 session key.
+	SessionKey []byte
+	// SessionKeyID is the log-safe key identifier for routing and
+	// rotation tracking. Never key material.
+	SessionKeyID string
 }
 
 // Retrieve implements the SemanticRetrieval.Retrieve RPC.
+//
+// Per ADR-035 Option G: the ANN query vector is a 768-dim float embedding
+// computed server-side by P from the structured envelope. The client's
+// 384-dim int8 vector is retired — no client-supplied vector crosses the edge.
 func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv1.RetrieveRequest) (*searchv1.RetrieveResponse, error) {
 	start := time.Now()
 	if s == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("search.Retrieve", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
@@ -71,9 +168,9 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		return nil, status.Error(codes.InvalidArgument, "invalid tenant_id")
 	}
 
-	vector := req.GetInt8Vector()
-	if len(vector) == 0 {
-		return nil, status.Error(codes.InvalidArgument, "int8_vector is required")
+	embedding := req.GetEmbedding()
+	if len(embedding) != EmbeddingDimension {
+		return nil, status.Errorf(codes.InvalidArgument, "embedding must have %d floats, got %d", EmbeddingDimension, len(embedding))
 	}
 
 	modelVersion := strings.TrimSpace(req.GetModelVersion())
@@ -102,8 +199,8 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 	}
 	defer tdb.Close()
 
-	// Format vector as pgvector literal
-	vectorLiteral := formatVectorLiteral(vector)
+	// Format embedding as pgvector literal
+	vectorLiteral := formatEmbeddingLiteral(embedding)
 
 	// Run ANN query: cosine distance via pgvector <=> operator.
 	// The query runs inside the tenant schema (opened above), so the
@@ -122,10 +219,10 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 	err = tdb.NewRaw(
 		`SELECT pe.id, pe.provider_id, pe.model_version, pe.model_dimension, pe.is_stale,
 		        p.display_name,
-		        pe.embedding <=> ?::vector AS distance
+		        pe.embedding operator(public.<=>) ?::public.vector AS distance
 		 FROM provider_embeddings pe
 		 LEFT JOIN providers p ON p.id = pe.provider_id
-		 ORDER BY pe.embedding <=> ?::vector
+		 ORDER BY pe.embedding operator(public.<=>) ?::public.vector
 		 LIMIT ?`,
 		vectorLiteral, vectorLiteral, topN,
 	).Scan(ctx, &rows)
@@ -158,7 +255,7 @@ func (s *SemanticRetrievalGRPCServer) Retrieve(ctx context.Context, req *searchv
 		}
 		resp.Candidates = append(resp.Candidates, &searchv1.Candidate{
 			ProviderId:  row.ProviderID.String(),
-			Score:      score,
+			Score:       score,
 			DisplayName: row.DisplayName,
 		})
 	}
@@ -193,6 +290,7 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 		return nil, status.Error(codes.Unavailable, "internal error")
 	}
 	if req == nil {
+		logCoreExit("search.FilterByAvailability", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
 	}
 
@@ -245,7 +343,25 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 	// tenant-scoped DB. The BunStore enforces tenant isolation
 	// structurally: every query runs inside the tenant schema.
 	// The availability.BunStore implements schedule.Store directly.
-	bunStore := availability.NewBunStore(tdb)
+	//
+	// TKT-291: the store resolves the tenant's schema through the SAME
+	// seam the composed search path reads — the tenant ROW's own schema
+	// name and slug. A resolution failure is fail-closed inside the
+	// store (ErrStoreUnavailable → the engine's degraded result), never
+	// a name derived from the tenant id.
+	scope, scopeErr := s.resolveTenantScope(ctx, tenantID)
+	if scopeErr != nil {
+		authLogWarn("availability filter: tenant scope unresolved",
+			zap.String("tenant_id", tenantID),
+			zap.Error(scopeErr))
+	}
+	scopeResolver := requestScopeResolver(scope, tenantID)
+	if scopeErr != nil {
+		scopeResolver = func(context.Context, string) (authz.TenantResolution, error) {
+			return authz.TenantResolution{}, scopeErr
+		}
+	}
+	bunStore := availability.NewBunStore(tdb, scopeResolver)
 	engine := schedule.NewEngine(bunStore)
 
 	result, err := engine.Filter(ctx, candidates, windowStart, windowEnd)
@@ -272,15 +388,15 @@ func (s *SemanticRetrievalGRPCServer) FilterByAvailability(ctx context.Context, 
 	return resp, nil
 }
 
-// formatVectorLiteral formats an int8 vector as a pgvector literal string.
-func formatVectorLiteral(vector []int32) string {
+// formatEmbeddingLiteral formats a float embedding as a pgvector literal string.
+func formatEmbeddingLiteral(embedding []float32) string {
 	var sb strings.Builder
 	sb.WriteByte('[')
-	for i, v := range vector {
+	for i, v := range embedding {
 		if i > 0 {
 			sb.WriteByte(',')
 		}
-		fmt.Fprintf(&sb, "%d", v)
+		fmt.Fprintf(&sb, "%g", v)
 	}
 	sb.WriteByte(']')
 	return sb.String()

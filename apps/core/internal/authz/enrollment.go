@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"github.com/csprng/core/internal/policy"
 )
 
 // Enrollment completion (TKT-102; behavior switched to per-tenant
@@ -85,7 +87,14 @@ import (
 //     clobber attempts ALL collapse onto ErrEnrollmentDenied with a
 //     single message — a probe learns nothing beyond "denied", and in
 //     particular nothing about the subject's OTHER tenants
-//     (ADR-025:35 unlinkability).
+//     (ADR-025:35 unlinkability). The ONE distinct exception is
+//     ErrEmailAlreadyTaken (TKT-331i user ruling): a second,
+//     different-credential identity presenting an email whose
+//     (tenant, blind tag) identity is already established in THIS
+//     tenant is refused with that named shape instead of the generic
+//     denial, so the legitimate second attempt is visible as a
+//     conflict rather than hidden as a miss. Same-credential repeats
+//     stay idempotent successes and are never this error.
 //
 // Normalization (TKT-102's rule, unchanged): the unit stores
 // NormalizeEmail(email) (TrimSpace+ToLower) as the anchor's lookup key
@@ -122,7 +131,9 @@ import (
 // Enrollment errors. Handlers map these onto the enrollment surface;
 // the messages are deliberately generic — they carry no email, slug,
 // token, tenant, or reason-site information, so every deny path is
-// indistinguishable on the wire.
+// indistinguishable on the wire. ErrEmailAlreadyTaken is the one
+// named exception: its message names the conflict class only, never
+// the address or the tenant.
 var (
 	// ErrEnrollmentDenied is the single generic denial every deny
 	// path collapses onto (unknown/inactive slug, missing/invalid
@@ -151,6 +162,22 @@ var (
 	// Nothing is written when this fires. TKT-103 owns its wire
 	// mapping and the pending-state storage/transitions.
 	ErrEnrollmentPendingApproval = errors.New("authz: enrollment pending approval")
+
+	// ErrEmailAlreadyTaken is the distinct cross-identity refusal
+	// (TKT-331i user ruling): the presented email's (tenant, blind
+	// tag) identity is ALREADY established in this tenant under a
+	// DIFFERENT credential (subject), so this second identity is
+	// refused with a named conflict instead of the generic denial —
+	// never silent success (converging onto the first identity) and
+	// never the generic invite miss (which would hide the duplicate
+	// from the legitimate second attempt). Same-credential repeats
+	// of the same identity are idempotent resumes and never return
+	// this. Scoped per tenant: the same email in ANOTHER tenant is
+	// an ordinary fresh success (ADR-025:105), never this error.
+	// No invite/token row is consumed when this fires (the ceremony
+	// refuses before any consume step). Handlers map it onto gRPC
+	// AlreadyExists ("email is already taken") → HTTP 409.
+	ErrEmailAlreadyTaken = errors.New("authz: email is already taken")
 )
 
 // MaxOpaqueRecordBytes mirrors the migration's
@@ -278,6 +305,19 @@ func scopeForAnchor(anchorID uuid.UUID) IndependentScope {
 	}
 }
 
+// IndependentChannel returns the deterministic Independent tenant
+// channel for one anchor row id (TKT-335): the same channel shape
+// Enroll builds for the AudienceIndependent path (enrollment.go:1260),
+// exported so the login legs — which derive their channel server-side
+// and never receive it from the client — can address the `ind_` scope
+// an independent enrollment created. Pure function of the anchor id:
+// the scope derivation is deterministic per human (scopeForAnchor), so
+// no directory row is needed and none is consulted.
+func IndependentChannel(anchorID uuid.UUID) TenantChannel {
+	sc := scopeForAnchor(anchorID)
+	return TenantChannel{Slug: sc.SchemaName, TenantID: sc.ScopeID, Schema: sc.SchemaName}
+}
+
 // IndependentScopeIDForTest returns the deterministic Independent
 // scope id for an ANCHOR row id (TEST HELPER, so a server-layer test can
 // address the `ind_` channel a ceremony derived without duplicating the
@@ -299,6 +339,10 @@ func IndependentProviderIDForTest(anchorID uuid.UUID) string {
 type MembershipInitialState struct {
 	Active bool
 	Reason string // audit note, e.g. "active"
+	// Vertical is the tenancy's RESOLVED vertical when the
+	// vertical-aware extension answered (TKT-103d); empty on the
+	// default path. It is carried, never client-presented.
+	Vertical policy.Vertical
 }
 
 // MembershipStatusHook is the seam TKT-103 drives: industry defaults,
@@ -308,6 +352,17 @@ type MembershipInitialState struct {
 // (nothing written) until TKT-103 wires the pending states.
 type MembershipStatusHook interface {
 	InitialState(ctx context.Context, tenantID uuid.UUID, role Role) (MembershipInitialState, error)
+}
+
+// VerticalAwareStatusHook is the opt-in extension of MembershipStatusHook:
+// it resolves the membership's initial state from the EFFECTIVE requirement
+// set rather than from the role alone. When EnrollmentDeps.Policy is
+// non-nil AND the hook implements this interface, the org-provider path
+// resolves the tenancy's requirement set (ResolveVerticalForTenancy)
+// and consults this extension BEFORE the grant is written; otherwise
+// the existing InitialState path is used unchanged.
+type VerticalAwareStatusHook interface {
+	InitialStateForRequirementSet(ctx context.Context, tenantID uuid.UUID, role Role, rs policy.RequirementSet) (MembershipInitialState, error)
 }
 
 // ActiveMembershipHook is the default hook: every membership starts
@@ -376,6 +431,12 @@ type TenantResolution struct {
 	// seam needs the row's slug to build a channel, and it must be the
 	// row's value rather than anything a client presented.
 	Slug string
+	// Status is the row's OWN stored status, reported only for the
+	// log-only `core.accept.resolve_row` diagnostic on the invite-accept
+	// path (TKT-316o). It is NEVER used in an authorization decision —
+	// the servability gate stays in the directory's status predicate —
+	// and it is empty on a denied resolve (no row is disclosed).
+	Status string
 }
 
 // TenantDirectory is the entry-channel slug seam: app slug (client
@@ -396,7 +457,12 @@ type TenantDirectory interface {
 	// the cross-check against the naming rule is the caller's, and it
 	// is only meaningful if the directory reports the row, not a
 	// recomputation of it (TKT-141 F3).
-	ResolveTenant(ctx context.Context, slug string) (TenantResolution, error)
+	//
+	// `statuses` is optional and defaults to {'active'} — every
+	// existing caller keeps the no-oracle active-only gate. Only
+	// AcceptInvite's B1 branch passes {'active','pending_accept'} for
+	// a tenant that still awaits first-admin acceptance (TKT-368b).
+	ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error)
 }
 
 // TenantIDDirectory is the ID-keyed half of the entry-channel seam:
@@ -585,19 +651,22 @@ func (d *InMemoryUserDirectory) Count() int {
 // {id, schema, active}. Resolve denies unknown and inactive
 // identically.
 type InMemoryTenantDirectory struct {
-	mu      sync.Mutex
-	ids     map[string]uuid.UUID
-	schemas map[string]string // the schema the ROW claims (TKT-141 F3)
-	active  map[string]bool
-	failAll error // when non-nil, every call fails closed with it
+	mu            sync.Mutex
+	ids           map[string]uuid.UUID
+	schemas       map[string]string // the schema the ROW claims (TKT-141 F3)
+	active        map[string]bool
+	pendingAccept map[string]bool // status 'pending_accept' (invite-issued, not yet accepted)
+	industries    map[uuid.UUID]string
+	failAll       error
 }
 
 // NewInMemoryTenantDirectory returns an empty directory.
 func NewInMemoryTenantDirectory() *InMemoryTenantDirectory {
 	return &InMemoryTenantDirectory{
-		ids:     make(map[string]uuid.UUID),
-		schemas: make(map[string]string),
-		active:  make(map[string]bool),
+		ids:           make(map[string]uuid.UUID),
+		schemas:       make(map[string]string),
+		active:        make(map[string]bool),
+		pendingAccept: make(map[string]bool),
 	}
 }
 
@@ -625,10 +694,36 @@ func (d *InMemoryTenantDirectory) SeedTenantRow(slug string, id uuid.UUID, activ
 		d.ids = make(map[string]uuid.UUID)
 		d.schemas = make(map[string]string)
 		d.active = make(map[string]bool)
+		d.pendingAccept = make(map[string]bool)
+	}
+	if d.pendingAccept == nil {
+		d.pendingAccept = make(map[string]bool)
 	}
 	d.ids[slug] = id
 	d.schemas[slug] = schemaName
 	d.active[slug] = active
+}
+
+// SeedPendingAcceptTenant registers slug → id at status 'pending_accept'
+// (provisioned, first-admin invite not yet accepted). It is the
+// in-memory mirror of the B1 resolver's widened status set; the default
+// ResolveTenant call still denies this row (TKT-368b).
+func (d *InMemoryTenantDirectory) SeedPendingAcceptTenant(slug string, id uuid.UUID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.ids == nil {
+		d.ids = make(map[string]uuid.UUID)
+		d.schemas = make(map[string]string)
+		d.active = make(map[string]bool)
+		d.pendingAccept = make(map[string]bool)
+	}
+	if d.pendingAccept == nil {
+		d.pendingAccept = make(map[string]bool)
+	}
+	d.ids[slug] = id
+	d.schemas[slug] = ChannelSchemaName(slug)
+	d.active[slug] = false
+	d.pendingAccept[slug] = true
 }
 
 // FailAll arms a fail-closed outage (test helper).
@@ -638,10 +733,40 @@ func (d *InMemoryTenantDirectory) FailAll(err error) {
 	d.failAll = err
 }
 
-// ResolveTenant implements TenantDirectory. Unknown and inactive
-// collapse onto the single generic denial; the returned SchemaName is
-// the seeded row's own value, never a recomputation.
-func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) (TenantResolution, error) {
+// SeedIndustry records the stored industry text for a tenancy id
+// (test helper; the TKT-103d industryReader seam).
+func (d *InMemoryTenantDirectory) SeedIndustry(id uuid.UUID, industry string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.industries == nil {
+		d.industries = map[uuid.UUID]string{}
+	}
+	d.industries[id] = industry
+}
+
+// IndustryForTenant implements industryReader: it returns the seeded
+// stored industry for the tenancy, or an error when the tenancy is
+// unknown (unresolvable → refusal, never an empty list).
+func (d *InMemoryTenantDirectory) IndustryForTenant(id uuid.UUID) (string, error) {
+	if d == nil {
+		return "", fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.failAll != nil {
+		return "", d.failAll
+	}
+	industry, ok := d.industries[id]
+	if !ok {
+		return "", fmt.Errorf("%w: unknown tenancy", ErrEnrollmentDenied)
+	}
+	return industry, nil
+}
+
+// ResolveTenant implements TenantDirectory. Unknown and non-allowed
+// statuses collapse onto the single generic denial; the returned
+// SchemaName is the seeded row's own value, never a recomputation.
+func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string, statuses ...string) (TenantResolution, error) {
 	if d == nil {
 		return TenantResolution{}, fmt.Errorf("%w: no tenant directory", ErrEnrollmentUnavailable)
 	}
@@ -651,10 +776,26 @@ func (d *InMemoryTenantDirectory) ResolveTenant(_ context.Context, slug string) 
 		return TenantResolution{}, d.failAll
 	}
 	id, ok := d.ids[slug]
-	if !ok || !d.active[slug] {
+	if !ok {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
-	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug}, nil
+	status := "inactive"
+	if d.active[slug] {
+		status = enrollmentActiveTenantStatus
+	} else if d.pendingAccept[slug] {
+		status = inviteAcceptTenantStatus
+	}
+	permitted := false
+	for _, s := range resolveTenantStatuses(statuses) {
+		if s == status {
+			permitted = true
+			break
+		}
+	}
+	if !permitted {
+		return TenantResolution{}, ErrEnrollmentDenied
+	}
+	return TenantResolution{ID: id, SchemaName: d.schemas[slug], Slug: slug, Status: status}, nil
 }
 
 // ResolveTenantByID implements the optional TenantIDDirectory seam
@@ -834,6 +975,12 @@ type EnrollmentRequest struct {
 	// Record is the OPAQUE envelope bytes (opaque to Core: stored +
 	// served, never interpreted).
 	Record []byte
+	// IPHash is the server-derived source-IP hash for the anonymous
+	// intake edge (TKT-050a). Opaque to the unit: carried onto the
+	// solo routing audit event, never interpreted and never a routing
+	// input — exactly like Record. Empty when the edge saw no source
+	// (the edge limiter already denied the truly sourceless flood).
+	IPHash string
 	// IdempotencyKey is the optional client double-submit guard.
 	IdempotencyKey string
 }
@@ -931,13 +1078,39 @@ type EnrollmentDeps struct {
 	// first-admin accept branch (ADR-025:51). Required by AcceptInvite
 	// (it decides the branch when no channel is presented); the
 	// self-serve Enroll path does not read it.
-	Pending         PendingAdminInviteStore
-	StatusHook      MembershipStatusHook
+	Pending    PendingAdminInviteStore
+	StatusHook MembershipStatusHook
+	// Policy is the OPTIONAL tenancy-bound policy engine (TKT-103d).
+	// When non-nil AND StatusHook implements VerticalAwareStatusHook,
+	// the org-provider path resolves the tenancy's requirement set and
+	// consults the extension before the grant is written. When nil,
+	// the ceremony behaves exactly as today (the existing InitialState
+	// path, no vertical branch) — opt-in wiring, not a default change.
+	Policy *policy.Engine
+	// SoloAudit receives the routing decision for every
+	// AudienceIndependent (solo) submission (TKT-050a AC2).
+	// REQUIRED on the solo path: nil fails closed with
+	// ErrEnrollmentUnavailable — a solo submission must never route
+	// silently, and the consumer/org paths are unaffected (they never
+	// consult this seam). The contract lives in solo_intake.go; the
+	// adapter onto the landed availability.AuditSink lives in
+	// availability (which imports authz, so the direction cannot be
+	// reversed here).
+	SoloAudit       SoloAuditSink
 	Idempotency     EnrollmentIdempotency
 	Now             func() time.Time
 	BlindIndex      BlindIndexer
 	EncryptedWriter EncryptedEmailWriter // TKT-128: L3 AES-GCM ciphertext dual-write
 	Encryptor       EmailEncryptor       // TKT-128: L3 AES-GCM encryption (SMTP-boundary-only)
+	// TKT-396 signed capability: EnrollmentCapability verifies the
+	// auto-release token carried on req.InviteToken; CapabilityConsumer
+	// enforces single-use. Both nil (the zero value in every existing
+	// caller/test) keeps the ceremony byte-identical — the anchor
+	// derivation below is the sole authority. A missing or failing seam
+	// never creates a new denial class: it simply declines token
+	// authority and keeps DeriveTenantUserID (fail closed).
+	EnrollmentCapability CapabilityCodec
+	CapabilityConsumer   CapabilityConsumer
 }
 
 func (d EnrollmentDeps) clock() time.Time {
@@ -1168,13 +1341,56 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	// ---- 4. Approval seam (TKT-103 hook; active-only today). ----
 	// The org path's role is unknown until its invite row is read, so
 	// the seam is consulted here for the consumer and independent
-	// paths; the accept (step 7) re-checks the same hook for the org
-	// path with the invite's role — the only place that path learns
-	// it.
+	// paths; the org path consults the vertical-aware extension in
+	// step 6/7, BEFORE AcceptTenantInvitation writes any grant (the
+	// invite row's role is bound inside that transaction — the seam
+	// consults with RoleProvider, the path's defining role, and a
+	// non-active answer refuses with nothing written). The consumer
+	// never resolves a requirement set (provider paths only), and the
+	// independent path does not consult the seam for a release
+	// decision: it has no tenancy, and its release happens at attach.
 	if req.Audience != AudienceOrgProvider {
 		st, err := deps.hook().InitialState(ctx, ch.TenantID, role)
 		if err != nil {
 			return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, err)
+		}
+		if req.Audience == AudienceIndependent {
+			// TKT-050a AC2: the solo routing decision is auditable —
+			// exactly one record per submission, before the seam
+			// answers, so both the active and the pending outcomes
+			// are routed on the record. A missing sink fails closed:
+			// the scope derivation above already ran, but nothing is
+			// written and nothing is returned until the route is
+			// recorded.
+			//
+			// TKT-103d §5: the record carries the tenancy's resolved
+			// vertical, the effective requirement keys, and the
+			// release reason. The independent path has no tenancy of
+			// its own, so resolution runs only when the directory can
+			// resolve this scope (the attach context); a resolution
+			// failure records the no-tenancy refusal, never a release.
+			if deps.SoloAudit == nil {
+				return nil, fmt.Errorf("%w: solo audit sink is required", ErrEnrollmentUnavailable)
+			}
+			event := SoloRoutingEvent{
+				Action:        SoloRoutingAction,
+				Reason:        st.Reason,
+				TenantID:      ch.TenantID.String(),
+				IPHash:        req.IPHash,
+				ReleaseReason: policy.ReleaseReasonNoTenancy,
+			}
+			if deps.Policy != nil {
+				if reader, ok := deps.Tenants.(industryReader); ok {
+					if v, rs, rerr := ResolveVerticalForTenancy(ch.TenantID, deps.Policy, reader); rerr == nil {
+						event.Vertical = string(v)
+						for _, req := range rs.Requirements {
+							event.RequirementKeys = append(event.RequirementKeys, req.Key)
+						}
+						_, event.ReleaseReason = policy.ReleaseDecision(policy.ReleaseInput{Attached: true, Requirements: rs})
+					}
+				}
+			}
+			deps.SoloAudit.Record(event)
 		}
 		if !st.Active {
 			return nil, ErrEnrollmentPendingApproval
@@ -1239,15 +1455,62 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 	}
 
 	// ---- 6/7. The tenant ceremony. ----
-	// The tenant-local id is DERIVED from (anchor id, channel) so a
-	// retry converges and one human holds exactly one identity per
-	// tenant; the login identifier is FRESH per ceremony so two
-	// tenancies of the same human share nothing at all (ADR-025:29,
-	// :67 — verifier rows are populated only by fresh per-tenant
-	// ceremonies).
-	tenantUserID, err := DeriveTenantUserID(uid, ch)
+	// The tenant-local id is BOUND by the write-path helper: the sha
+	// derivation of (tenant, blind tag) for a plain consumer, so every
+	// new row shares ONE id with the auto-release row; the v5 (anchor,
+	// channel) derivation survives only as its no-tag legacy fallback.
+	// The login identifier is FRESH per ceremony so two tenancies of
+	// the same human share nothing (ADR-025:29, :67).
+	tenantUserID, err := bindEnrollmentUserID(uid, ch, blindTag)
 	if err != nil {
 		return nil, err
+	}
+	// TKT-396 signed-capability redesign (supersedes the blind-tag
+	// convergence, by addition): a valid, single-use signed provider
+	// capability whose claimed (users, providers, memberships) tuple
+	// still exists in THIS tenant is the authority for the ident write.
+	// No blind tag, audience gate or consumer fork is involved. All
+	// checks are fail-closed: any absence, mismatch or failure keeps
+	// the anchor derivation and the ordinary ceremony byte-identical
+	// (no new denial class).
+	var (
+		capabilityAdopted bool
+		identOnlyWriter   TenantIdentOnlyWriter
+	)
+	if strings.TrimSpace(req.InviteToken) != "" && deps.EnrollmentCapability != nil && deps.CapabilityConsumer != nil {
+		if cap, verr := deps.EnrollmentCapability.VerifyCapability(ctx, req.InviteToken); verr == nil &&
+			cap.Kind == CapabilityKindProvider &&
+			cap.TenantID == ch.TenantID.String() &&
+			cap.UserID != uuid.Nil {
+			// Single-use first: a replay is refused before any row check
+			// or write, and burns nothing further.
+			// TKT-396: ch.Schema is the server-resolved tenant schema
+			// (never a client hint). Thread it on ctx so the production
+			// single-use store opens the tenant-scoped handle; the
+			// CapabilityConsumer interface stays (ctx, tokenHash).
+			if consumed, cerr := deps.CapabilityConsumer.Consume(WithCapabilityConsumeSchema(ctx, ch.Schema), cap.Nonce); cerr == nil && consumed {
+				// Both capabilities ride on TenantIdent (the production
+				// Bun store and the in-memory store implement them). A
+				// store without either declines token authority.
+				if rows, ok := deps.TenantIdent.(AutoReleaseRowVerifier); ok {
+					if present, rerr := rows.VerifyAutoReleaseRows(ctx, ch, cap.UserID, cap.ProviderID, cap.MembershipRole); rerr == nil && present {
+						if writer, wok := deps.TenantIdent.(TenantIdentOnlyWriter); wok {
+							tenantUserID = cap.UserID
+							// The OrgProvider branch deliberately leaves role ZERO
+							// (the invite row owns it), but a verified capability's
+							// membership role is server-side already: VerifyCapability
+							// and VerifyAutoReleaseRows both enforce valid +
+							// provider-side. The production ident-only writer validates
+							// req.Role, so the ceremony must carry this role. The
+							// outcome role is still read back from the stored grant.
+							role = Role(cap.MembershipRole)
+							capabilityAdopted = true
+							identOnlyWriter = writer
+						}
+					}
+				}
+			}
+		}
 	}
 	loginID, err := NewTenantLoginID()
 	if err != nil {
@@ -1266,12 +1529,68 @@ func Enroll(ctx context.Context, deps EnrollmentDeps, req EnrollmentRequest) (*E
 		ident  TenantIdentity
 		madeIt bool
 	)
-	if req.Audience == AudienceOrgProvider {
+	if capabilityAdopted {
+		// Provider onboarding: the only write is the ident row
+		// (sub → user_id → verifier). Auto-release already wrote the
+		// users row, the provider-side membership and the providers
+		// row; no consumer membership or party row is created. The
+		// capability itself is the approval, so the consumer status
+		// hook is not re-run here.
+		ident, madeIt, err = identOnlyWriter.EnsureIdentOnly(ctx, ceremony)
+		if err != nil {
+			return nil, mapTenantCeremonyError(err)
+		}
+	} else if req.Audience == AudienceOrgProvider {
 		// The tenant-bound INVITE ACCEPT is the org path's ceremony:
 		// it validates the token in this tenant's invitations table,
 		// takes the role from that row (never from the request), and
 		// consumes the capability — one store call, one transaction
 		// (ADR-025:112; TKT-050 invite-only).
+		//
+		// TKT-103d §3 (D6d): the org path MUST consult the vertical-
+		// aware seam BEFORE the grant is written. The invite row's
+		// role is bound inside the accept transaction, so the seam
+		// consults with RoleProvider, the path's defining role; a
+		// non-active answer refuses with ErrEnrollmentPendingApproval
+		// and no grant is ever written. Without Policy (or without
+		// the extension) the ceremony behaves exactly as before.
+		if deps.Policy != nil {
+			if vaHook, ok := deps.hook().(VerticalAwareStatusHook); ok {
+				reader, ok := deps.Tenants.(industryReader)
+				if !ok {
+					return nil, fmt.Errorf("%w: no tenancy industry reader wired", ErrEnrollmentUnavailable)
+				}
+				_, rs, rerr := ResolveVerticalForTenancy(ch.TenantID, deps.Policy, reader)
+				if rerr != nil {
+					return nil, fmt.Errorf("%w: vertical resolution: %v", ErrEnrollmentUnavailable, rerr)
+				}
+				st2, hookErr := vaHook.InitialStateForRequirementSet(ctx, ch.TenantID, RoleProvider, rs)
+				if hookErr != nil {
+					return nil, fmt.Errorf("%w: status hook: %v", ErrEnrollmentUnavailable, hookErr)
+				}
+				if !st2.Active {
+					return nil, ErrEnrollmentPendingApproval
+				}
+				// TKT-103d §5 / AC6b: every path that produces a
+				// release must produce a per-provider release
+				// record — until the record exists, the path may
+				// produce no release (interim fail-closed rule).
+				if deps.SoloAudit == nil {
+					return nil, fmt.Errorf("%w: per-provider release record sink is required", ErrEnrollmentUnavailable)
+				}
+				event := SoloRoutingEvent{
+					Action:        OrgReleaseAction,
+					Reason:        st2.Reason,
+					TenantID:      ch.TenantID.String(),
+					Vertical:      string(rs.Vertical),
+					ReleaseReason: st2.Reason,
+				}
+				for _, req := range rs.Requirements {
+					event.RequirementKeys = append(event.RequirementKeys, req.Key)
+				}
+				deps.SoloAudit.Record(event)
+			}
+		}
 		ident, err = deps.TenantIdent.AcceptTenantInvitation(ctx, ch, strings.TrimSpace(req.InviteToken), ceremony, now)
 		if err != nil {
 			return nil, mapTenantCeremonyError(err)
@@ -1343,13 +1662,18 @@ func requireActiveIdentity(ident TenantIdentity) (Role, error) {
 // unit's vocabulary: a denial stays the single generic denial (so an
 // invite failure, a credential conflict and an established identity in
 // another tenant are indistinguishable on the wire); a REQUEST
-// violation stays invalid; everything else — including a lookup
+// violation stays invalid; ErrEmailAlreadyTaken is PRESERVED distinct
+// (TKT-331i user ruling — the cross-identity duplicate must stay a
+// named conflict, never collapse onto the generic denial or the
+// invite miss); everything else — including a lookup
 // failure — is an outage (fail-closed, never a denial). Mirrors
 // mapEnrollmentStoreError for the anchor directory.
 func mapTenantCeremonyError(err error) error {
 	switch {
 	case err == nil:
 		return nil
+	case errors.Is(err, ErrEmailAlreadyTaken):
+		return err
 	case errors.Is(err, ErrEnrollmentDenied):
 		return ErrEnrollmentDenied
 	case errors.Is(err, ErrEnrollmentInvalid):

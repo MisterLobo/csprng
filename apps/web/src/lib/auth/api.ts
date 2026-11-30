@@ -80,6 +80,12 @@ export interface LoginFinishResponse {
   subject: string;
   tenant_id: string;
   roles: string[];
+  /**
+   * TKT-416f: the distinct refresh credential emitted by the Gateway when
+   * Core carried one. Opaque to the client — forwarded transiently to the
+   * BFF in the same login POST body, never cached or written to JS storage.
+   */
+  refresh_token?: string;
 }
 
 export interface LogoutResponse {
@@ -222,6 +228,30 @@ export interface StoreWrappedKeysRequest {
    */
   wrapped_kek_identity?: string;
   wrapped_kek_identity_nonce?: string;
+  /**
+   * TKT-125u positions 9-11 — the own-data bundle: the own-data key
+   * wrapped under the own-data KEK (ADR-026 registry row 8 / S5.2) with its
+   * first-class 12-byte nonce, plus the non-secret 32 B salt the own-data
+   * KEK derivation consumed (S5.1, ADR-026:480).
+   *
+   * OPTIONAL per the 2026-10-12 optional-store ruling, exactly like the
+   * identity pair above: an ABSENT position means "do not write this
+   * column" (the gateway implements it as COALESCE/conditional SET), so a
+   * client built before this ticket — which posts only positions 1-5 — is
+   * never refused, and a re-store of positions 1-5 alone can never NULL a
+   * sealed own-data wrap. The C-side birth ALWAYS sends all three: the
+   * ceremony produces the wrap at birth (`post-join-ceremony.ts`).
+   *
+   * The salt is non-secret and MUST travel — the derivation is HKDF over
+   * the CRK with that salt, so a store without it produces a wrap that can
+   * never be opened. Only the plaintext KEK is barred from this type; see
+   * AC8.
+   */
+  wrapped_own_data_key?: string;
+  /** The own-data wrap's fresh 96-bit nonce, base64. */
+  wrapped_own_data_key_nonce?: string;
+  /** The exact salt the own-data KEK derivation consumed, base64 (non-secret). */
+  own_data_kek_salt?: string;
 }
 
 /** Store-leg ack (TKT-125k): `{ stored: true }`. */
@@ -229,11 +259,50 @@ export interface StoreWrappedKeysResponse {
   stored: boolean;
 }
 
+/**
+ * Store request for `POST /api/v1/auth/provider-wrapped-keys` (TKT-051o).
+ * All four blobs are required, base64 (standard alphabet, via
+ * `bytesToBase64` — no hex anywhere on this leg). The request carries NO
+ * provider id and NO `kind` field: the gateway resolves the provider row
+ * from the caller's own identity (the bearer), never from a
+ * caller-supplied field. The private key is never in this payload — the
+ * client posts the wrapped privkey, its nonce, the pubkey, and the
+ * non-secret `kek_salt` only.
+ */
+export interface StoreProviderWrappedKeysRequest {
+  /** 32 B provider long-term X25519 pubkey, base64. */
+  pubkey: string;
+  /** Privkey wrapped under the provider KEK (32 B + 16 B tag = 48 B), base64. */
+  wrapped_privkey: string;
+  /** The wrap's fresh 96-bit nonce (12 B), base64. */
+  wrapped_privkey_nonce: string;
+  /** The exact 32 B salt the provider-KEK derivation consumed, base64 (non-secret). */
+  kek_salt: string;
+}
+
+/**
+ * Store ack (TKT-051o): stored lengths only — no key bytes are echoed.
+ * `pubkey_len` is 32, `wrapped_privkey_len` is 48,
+ * `wrapped_privkey_nonce_len` is 12, and `kek_salt_len` is 32.
+ */
+export interface StoreProviderWrappedKeysResponse {
+  pubkey_len: number;
+  wrapped_privkey_len: number;
+  wrapped_privkey_nonce_len: number;
+  kek_salt_len: number;
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
   bearer?: string | null;
   idempotencyKey?: string;
+  /**
+   * Opaque provider capability (TKT-396). Sent as an auth-style
+   * `x-invite-token` header, never in a JSON body. Optional: absent means
+   * no header at all (legacy callers keep their original request shape).
+   */
+  inviteToken?: string;
   signal?: AbortSignal;
 }
 
@@ -249,6 +318,11 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
   if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
+  // TKT-396: the signed auto-release capability is an opaque pass-through
+  // carried as `x-invite-token` (Core's gRPC metadata key). Set it only when
+  // a token is actually present — no empty header for legacy callers — and
+  // never log the value.
+  if (opts.inviteToken) headers['x-invite-token'] = opts.inviteToken;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
@@ -304,10 +378,68 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 }
 
 import { getCachedToken } from '@/lib/token-store';
+import {
+  onProtectedResponse,
+  type SessionView,
+} from '@/lib/auth/refresh-single-flight';
 
 /** Reusable bearer token accessor for authenticated calls. */
 function getBearerToken(): string | null {
   return getCachedToken();
+}
+
+/**
+ * TKT-416d / ADR-017b D9 — the production trigger for a protected 401.
+ *
+ * `GET /api/auth/session` is the ONLY carrier of the BFF's
+ * `code: 'access_token_expired'` discriminator; the Gateway collapses
+ * expiry into a generic 401. This read hands the status and body to
+ * `onProtectedResponse` ONLY when the BFF answered with a failing status,
+ * so a 403, a validation denial and any non-expiry 401 keep their original
+ * outcome and start no rotation.
+ *
+ * The rotation itself stays on the BFF path (`/api/auth/refresh` → Gateway
+ * → Core) and rehydrates through one idempotent session GET — that read is
+ * the retry of the failed session read. No non-idempotent request is
+ * replayed, no token is read or stored here, and no lifetime is pinned.
+ */
+export async function fetchProtectedSession(): Promise<SessionView | null> {
+  let res: Response;
+  let body: unknown = null;
+  try {
+    res = await fetch('/api/auth/session', { method: 'GET' });
+    try {
+      body = await res.json();
+    } catch {
+      body = null;
+    }
+  } catch {
+    return null;
+  }
+
+  if (!res.ok) {
+    const outcome = await onProtectedResponse(res.status, body);
+    if (outcome === null || !outcome.rotated) return null;
+    // Rehydration already retried the session read and echoed only
+    // authenticated/subject/roles — no token and no expiry field.
+    return outcome.session;
+  }
+
+  const data = body as {
+    authenticated?: unknown;
+    subject?: unknown;
+    roles?: unknown;
+  } | null;
+  if (data?.authenticated !== true) return null;
+  return {
+    authenticated: true,
+    subject: typeof data.subject === 'string' ? data.subject : '',
+    roles: Array.isArray(data.roles)
+      ? (data.roles as unknown[]).filter(
+          (role): role is string => typeof role === 'string',
+        )
+      : [],
+  };
 }
 
 export const authApi = {
@@ -381,25 +513,36 @@ export const authApi = {
     });
   },
 
-  /** Enroll step 1: start OPAQUE registration. */
+  /**
+   * Enroll step 1: start OPAQUE registration.
+   *
+   * TKT-396: `inviteToken` is the server-signed provider capability the
+   * wizard captured from SubmitEvidence. It is echoed opaquely as the
+   * `x-invite-token` header on BOTH enroll legs and omitted entirely for
+   * legacy callers such as `/auth/register`. It never appears in the body.
+   */
   async authEnrollStart(
     sub: string,
     registrationRequest: string,
+    inviteToken?: string,
   ): Promise<{ registration_response: string }> {
     return request<{ registration_response: string }>('/auth/enroll', {
       method: 'POST',
       body: { sub, registration_request: registrationRequest },
+      inviteToken,
     });
   },
 
-  /** Enroll step 2: finish OPAQUE registration. */
+  /** Enroll step 2: finish OPAQUE registration (TKT-396: capability header echo). */
   async authEnrollFinish(
     sub: string,
     registrationUpload: string,
+    inviteToken?: string,
   ): Promise<EnrollFinishResponse> {
     return request<EnrollFinishResponse>('/auth/enroll', {
       method: 'POST',
       body: { sub, registration_upload: registrationUpload },
+      inviteToken,
     });
   },
 
@@ -441,5 +584,30 @@ export const authApi = {
       bearer,
       body: { kind: 'store', ...input },
     });
+  },
+
+  /**
+   * Store the caller's provider long-term wrapped key material
+   * (TKT-051o): `POST /api/v1/auth/provider-wrapped-keys`.
+   *
+   * `bearer` MUST be the post-login Core JWT: the gateway resolves the
+   * provider row solely from the validated claim (`claims.Subject`) — the
+   * request carries no field that selects a row. The body is `{ ...input }`
+   * with NO `kind` field (unlike `storeWrappedKeys` above): exactly the
+   * four base64 blobs, nothing else. The blobs are opaque bytes and are
+   * never logged.
+   */
+  async storeProviderWrappedKeys(
+    input: StoreProviderWrappedKeysRequest,
+    bearer: string | null,
+  ): Promise<StoreProviderWrappedKeysResponse> {
+    return request<StoreProviderWrappedKeysResponse>(
+      '/auth/provider-wrapped-keys',
+      {
+        method: 'POST',
+        bearer,
+        body: { ...input },
+      },
+    );
   },
 };

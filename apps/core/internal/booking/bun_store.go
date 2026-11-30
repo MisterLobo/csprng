@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/feetypes"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/uptrace/bun"
@@ -31,13 +31,17 @@ import (
 // no cross-schema foreign keys. Every call therefore runs inside a
 // transaction that (a) pins a statement timeout and (b) sets the tenant
 // schema as the search_path, both SET LOCAL so they revert with the
-// transaction. The kid comes from the caller as a PARAMETER, and it is
-// validated and mapped through models.SchemaName before it can reach
-// `SET search_path` — an unvalidated identifier in a DDL-adjacent statement
-// is an injection vector, and models.ValidateTenantID is the guard that has
-// been reviewed for that job. This mirrors internal/availability's
-// BunStore.withTenant, which is the same requirement solved the same way in
-// this repository.
+// The kid comes from the caller as a PARAMETER. It is first shape-validated
+// by ValidateTenantScope (the injection guard for any identifier entering a
+// SET LOCAL statement), then mapped to a schema name through the injected
+// SchemaResolver — NOT derived from the kid itself. Deriving `tenant_` + kid
+// is a latent bug (TKT-299): in production the kid is a UUID tenant id from the
+// auth claims, not the slug-shaped value the schema is named from, so the
+// derived schema does not exist and every query answers 42P01. The resolver
+// returns the tenant ROW's own schema name.
+//
+// This mirrors internal/availability's BunStore.withTenant, which is the same
+// requirement solved the same way in this repository.
 //
 // # The status mapping happens HERE, at the boundary
 //
@@ -66,9 +70,34 @@ type BunStore struct {
 	// deposits resolves the A1 deposit expectation. Optional; nil means
 	// ErrDepositUnknown for every booking (see the type comment).
 	deposits DepositResolver
+	// feeConfig reads the persisted tenant fee config in kid scope. Optional;
+	// nil fails closed with ErrFeeConfigUnavailable — the tenant/journey lane
+	// owns the public.tenants reader and injects it here (R1/R3).
+	feeConfig func(context.Context, string) (feetypes.FeeConfig, error)
+	// writeDeposit persists a composed fee-inclusive expectation. Optional;
+	// nil fails closed, matching ExpectedDeposit while payments has no
+	// migration (no column is invented by this ticket).
+	writeDeposit func(context.Context, string, string, Money) error
 	// statementTimeout bounds a single statement per transaction.
 	statementTimeout string
+	// schemaResolver maps a tenant kid to the authoritative schema name.
+	// Injected via WithSchemaResolver; nil fails closed as ErrSagaUnavailable.
+	schemaResolver SchemaResolver
 }
+
+// SchemaResolver maps a tenant kid to the tenant ROW's own schema name.
+//
+// The store does NOT derive the schema from the kid — `tenant_` + kid is a
+// latent bug (TKT-299): in production the kid is a UUID tenant id from the
+// auth claims, not the slug-shaped value the schema is named from, so the
+// derived schema does not exist and the query answers 42P01. The resolver
+// returns the schema name resolved through the tenant directory.
+//
+// A nil schema string returned without error is treated as ErrInvalidTenantScope
+// (the kid cannot address a schema: a caller-data bug, not an infra failure).
+// A resolver error is folded as ErrSagaUnavailable (directory health is an
+// infra fact).
+type SchemaResolver func(ctx context.Context, kid string) (string, error)
 
 // DepositResolver supplies the expected deposit for A1's amount assertion.
 //
@@ -103,6 +132,39 @@ func WithDepositResolver(r DepositResolver) BunStoreOption {
 	return func(s *BunStore) { s.deposits = r }
 }
 
+// WithFeeConfigResolver injects the persisted tenant fee-config reader (the
+// public.tenants fee_* columns owned by TKT-316f). Without it, fee reads fail
+// closed rather than defaulting to a zero fee (R3).
+func WithFeeConfigResolver(fn func(context.Context, string) (feetypes.FeeConfig, error)) BunStoreOption {
+	return func(s *BunStore) { s.feeConfig = fn }
+}
+
+// WithDepositWriter injects the persistence seam for a composed fee-inclusive
+// expectation. Without it the durable charge path refuses at SetExpectedDeposit
+// rather than inventing a payments column (schema-free by TKT-188f).
+func WithDepositWriter(fn func(context.Context, string, string, Money) error) BunStoreOption {
+	return func(s *BunStore) { s.writeDeposit = fn }
+}
+
+// FeeConfig implements Store through the injected tenant-row reader. It fails
+// closed when no reader is wired: a missing config is a refusal, not a zero
+// fee (R3).
+func (s *BunStore) FeeConfig(ctx context.Context, kid string) (feetypes.FeeConfig, error) {
+	if s == nil || s.feeConfig == nil {
+		return feetypes.FeeConfig{}, ErrFeeConfigUnavailable
+	}
+	return s.feeConfig(ctx, kid)
+}
+
+// SetExpectedDeposit implements Store through the injected writer. It fails
+// closed when no writer is wired (payments has no migration yet).
+func (s *BunStore) SetExpectedDeposit(ctx context.Context, kid, bookingID string, m Money) error {
+	if s == nil || s.writeDeposit == nil {
+		return ErrChargeUnavailable
+	}
+	return s.writeDeposit(ctx, kid, bookingID, m)
+}
+
 // WithStatementTimeout overrides the per-statement ceiling inside a tenant
 // transaction. A non-positive or unparsable value is ignored rather than
 // disabling the bound.
@@ -113,6 +175,13 @@ func WithStatementTimeout(d time.Duration) BunStoreOption {
 		}
 		s.statementTimeout = d.String()
 	}
+}
+
+// WithSchemaResolver injects the tenant-scope resolver the store uses
+// instead of deriving a schema name from the kid. A nil resolver left
+// in place fails closed as ErrSagaUnavailable on every tenant call.
+func WithSchemaResolver(r SchemaResolver) BunStoreOption {
+	return func(s *BunStore) { s.schemaResolver = r }
 }
 
 // compile-time pins: the durable adapter satisfies the saga port, which
@@ -139,18 +208,24 @@ WHERE p.id = ?
 LIMIT 1`
 
 	bookingByKeyQuery = `
-SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
-       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason
-FROM bookings
-WHERE idempotency_key = ?
-LIMIT 1`
+	SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
+	       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason,
+	       ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+	       ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+	       ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+	FROM bookings
+	WHERE idempotency_key = ?
+	LIMIT 1`
 
 	bookingByIDQuery = `
-SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
-       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason
-FROM bookings
-WHERE id = ?
-LIMIT 1`
+	SELECT id, org_id, provider_id, consumer_id, status, slot_start, slot_end,
+	       idempotency_key, created_by, created_at, confirmed_at, cancelled_at, cancel_reason,
+	       ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+	       ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+	       ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+	FROM bookings
+	WHERE id = ?
+	LIMIT 1`
 
 	// slotConflictQuery is the derived soft-lock read: a row in a
 	// slot-occupying state overlapping the CANDIDATE window, half-open.
@@ -208,8 +283,11 @@ RETURNING id, status`
 	insertBookingQuery = `
 INSERT INTO bookings (
     id, org_id, provider_id, consumer_id, session_id, status,
-    idempotency_key, slot_start, slot_end, created_by, created_at
-) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
+    idempotency_key, slot_start, slot_end, created_by, created_at,
+    ciphertext_lt, ciphertext_lt_nonce, dh_salt, ephemeral_consumer_pubkey,
+    ephemeral_consumer_wrapped_privkey, ephemeral_consumer_wrapped_privkey_nonce,
+    ciphertext_ephemeral, ciphertext_ephemeral_nonce, envelope_booking_id
+) VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 RETURNING id`
 
 	paymentEventSeenQuery = `
@@ -240,6 +318,17 @@ type bunBookingRow struct {
 	ConfirmedAt    sql.NullTime
 	CancelledAt    sql.NullTime
 	CancelReason   sql.NullString
+
+	// L1 crypto fields
+	CiphertextLT                         []byte
+	CiphertextLTNonce                    []byte
+	DHSalt                               []byte
+	EphemeralConsumerPubkey              []byte
+	EphemeralConsumerWrappedPrivkey      []byte
+	EphemeralConsumerWrappedPrivkeyNonce []byte
+	CiphertextEphemeral                  []byte
+	CiphertextEphemeralNonce             []byte
+	EnvelopeBookingID                    sql.NullString
 }
 
 // recordFromRow maps a row onto the domain Record, crossing the status
@@ -272,6 +361,15 @@ func (b *bunBookingRow) record() (Record, error) {
 		rec.CancelledAt = &at
 	}
 	rec.CancelReason = b.CancelReason.String
+	rec.CiphertextLT = b.CiphertextLT
+	rec.CiphertextLTNonce = b.CiphertextLTNonce
+	rec.DHSalt = b.DHSalt
+	rec.EphemeralConsumerPubkey = b.EphemeralConsumerPubkey
+	rec.EphemeralConsumerWrappedPrivkey = b.EphemeralConsumerWrappedPrivkey
+	rec.EphemeralConsumerWrappedPrivkeyNonce = b.EphemeralConsumerWrappedPrivkeyNonce
+	rec.CiphertextEphemeral = b.CiphertextEphemeral
+	rec.CiphertextEphemeralNonce = b.CiphertextEphemeralNonce
+	rec.EnvelopeBookingID = b.EnvelopeBookingID.String
 	return rec, nil
 }
 
@@ -291,9 +389,23 @@ func (s *BunStore) withTenant(ctx context.Context, kid string, fn func(context.C
 		// its own sentinel precisely so that distinction survives the fold.
 		return fmt.Errorf("%w: %v", ErrInvalidTenantScope, err)
 	}
-	schema, err := models.SchemaName(kid)
+	if s.schemaResolver == nil {
+		// No resolver injected: fail closed rather than deriving a schema
+		// from the kid (which would address tenant_<kid>, a non-existent
+		// schema for a UUID kid — TKT-299).
+		return ErrSagaUnavailable
+	}
+	schema, err := s.schemaResolver(ctx, kid)
 	if err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidTenantScope, err)
+		// A resolver error is an infrastructure fact (the tenant directory
+		// could not answer), not a caller-data bug: fold as ErrSagaUnavailable.
+		return fmt.Errorf("%w: %v", ErrSagaUnavailable, err)
+	}
+	if schema == "" {
+		// The directory answered but carried no schema name for this kid.
+		// That is a caller-data problem (the kid cannot address a schema),
+		// so it is ErrInvalidTenantScope, distinct from ErrSagaUnavailable.
+		return fmt.Errorf("%w: resolved tenant scope carries no schema name", ErrInvalidTenantScope)
 	}
 	quoted := `"` + strings.ReplaceAll(schema, `"`, `""`) + `"`
 	return s.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
@@ -546,6 +658,9 @@ func insertBooking(ctx context.Context, tx bun.Tx, keys bookingKeys, storedStatu
 		keys.id, rec.OrgID, keys.providerID, keys.consumerID, storedStatus,
 		nullableText(rec.IdempotencyKey), rec.SlotStart.UTC(), rec.SlotEnd.UTC(),
 		rec.CreatedBy, rec.CreatedAt.UTC(),
+		rec.CiphertextLT, rec.CiphertextLTNonce, rec.DHSalt, rec.EphemeralConsumerPubkey,
+		rec.EphemeralConsumerWrappedPrivkey, rec.EphemeralConsumerWrappedPrivkeyNonce,
+		rec.CiphertextEphemeral, rec.CiphertextEphemeralNonce, nullableText(rec.EnvelopeBookingID),
 	).Scan(ctx, &returnedID)
 }
 
@@ -605,6 +720,37 @@ func (s *BunStore) Transition(ctx context.Context, kid, bookingID string, t Tran
 		).Scan(ctx, &got)
 		if scanErr == nil {
 			updated = true
+			// TKT-207aa / ADR-052 D2 step 1: the outbox row belongs to THIS
+			// transaction, after the expected-state write succeeds. A
+			// rollback of the transition rolls the row back with it, so no
+			// event can fire for an unconfirmed booking. Re-read the row
+			// through the same tx: the slot fields in the payload are the
+			// authoritative ones, never caller-supplied. withTenant has
+			// already validated kid and resolved the schema server-side;
+			// "" is passed as the caller tenant deliberately — there is no
+			// request field that could carry one, and upsertConfirmedOutbox
+			// refuses any non-empty value.
+			if eventType := confirmedOutboxEventType(t); eventType != "" {
+				var authoritative bunBookingRow
+				if err := tx.NewRaw(bookingByIDQuery, key).Scan(ctx, &authoritative); err != nil {
+					return err
+				}
+				carrier, err := authoritative.record()
+				if err != nil {
+					return err
+				}
+				// TKT-207ac: this transition is the PRODUCTION caller of the
+				// shared carrier seam. On confirm the upsert re-emits
+				// BookingConfirmed with the slot re-read from the authoritative
+				// row inside this transaction; latest-event-wins replaces any
+				// stale payload on the single booking_id row. There is no slot
+				// UPDATE here -- reschedule is this re-emission. EmitReconciliationCarrier
+				// supplies no caller tenant by construction, so no request
+				// value can reach the routing key.
+				if err := EmitReconciliationCarrier(ctx, tx, kid, carrier, eventType, t.At); err != nil {
+					return err
+				}
+			}
 			return nil
 		}
 		if !errors.Is(scanErr, sql.ErrNoRows) {
@@ -755,7 +901,7 @@ func (s *BunStore) FindSlotConflict(ctx context.Context, kid, providerID string,
 func slotConflictArgs(providerID uuid.UUID, occupying []string, start, end time.Time) []any {
 	return []any{
 		providerID,
-		bun.In(occupying),
+		bun.List(occupying),
 		// slot_start < ?  -> the CANDIDATE's end
 		end.UTC(),
 		// slot_end > ?    -> the CANDIDATE's start

@@ -36,19 +36,31 @@ const (
 	TenantStatus_TENANT_STATUS_SUSPENDED           TenantStatus = 5
 	TenantStatus_TENANT_STATUS_DELETED             TenantStatus = 6
 	TenantStatus_TENANT_STATUS_ABANDONED           TenantStatus = 7
+	// Widened lifecycle values added by TKT-368b and made live by TKT-380.
+	// Append-only: never renumber 0–7 (wire compatibility).
+	TenantStatus_TENANT_STATUS_PENDING             TenantStatus = 8
+	TenantStatus_TENANT_STATUS_PENDING_ACCEPT      TenantStatus = 9
+	TenantStatus_TENANT_STATUS_WAITING_FOR_PAYMENT TenantStatus = 10
+	TenantStatus_TENANT_STATUS_PAST_DUE            TenantStatus = 11
+	TenantStatus_TENANT_STATUS_PAYMENT_FAILED      TenantStatus = 12
 )
 
 // Enum value maps for TenantStatus.
 var (
 	TenantStatus_name = map[int32]string{
-		0: "TENANT_STATUS_UNSPECIFIED",
-		1: "TENANT_STATUS_WIZARD_IN_PROGRESS",
-		2: "TENANT_STATUS_PROVISIONING",
-		3: "TENANT_STATUS_ACTIVE",
-		4: "TENANT_STATUS_PROVISIONING_FAILED",
-		5: "TENANT_STATUS_SUSPENDED",
-		6: "TENANT_STATUS_DELETED",
-		7: "TENANT_STATUS_ABANDONED",
+		0:  "TENANT_STATUS_UNSPECIFIED",
+		1:  "TENANT_STATUS_WIZARD_IN_PROGRESS",
+		2:  "TENANT_STATUS_PROVISIONING",
+		3:  "TENANT_STATUS_ACTIVE",
+		4:  "TENANT_STATUS_PROVISIONING_FAILED",
+		5:  "TENANT_STATUS_SUSPENDED",
+		6:  "TENANT_STATUS_DELETED",
+		7:  "TENANT_STATUS_ABANDONED",
+		8:  "TENANT_STATUS_PENDING",
+		9:  "TENANT_STATUS_PENDING_ACCEPT",
+		10: "TENANT_STATUS_WAITING_FOR_PAYMENT",
+		11: "TENANT_STATUS_PAST_DUE",
+		12: "TENANT_STATUS_PAYMENT_FAILED",
 	}
 	TenantStatus_value = map[string]int32{
 		"TENANT_STATUS_UNSPECIFIED":         0,
@@ -59,6 +71,11 @@ var (
 		"TENANT_STATUS_SUSPENDED":           5,
 		"TENANT_STATUS_DELETED":             6,
 		"TENANT_STATUS_ABANDONED":           7,
+		"TENANT_STATUS_PENDING":             8,
+		"TENANT_STATUS_PENDING_ACCEPT":      9,
+		"TENANT_STATUS_WAITING_FOR_PAYMENT": 10,
+		"TENANT_STATUS_PAST_DUE":            11,
+		"TENANT_STATUS_PAYMENT_FAILED":      12,
 	}
 )
 
@@ -91,21 +108,47 @@ func (TenantStatus) EnumDescriptor() ([]byte, []int) {
 
 // TenantDetail mirrors journey.TenantDetail (GET/PATCH response shape).
 type TenantDetail struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`     // tenants.id UUID (canonical identity)
-	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (immutable once status leaves wizard_in_progress)
-	Name          string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
-	Status        TenantStatus           `protobuf:"varint,4,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
-	Plan          string                 `protobuf:"bytes,5,opt,name=plan,proto3" json:"plan,omitempty"` // step-3 selection only (no charge in scope)
-	Industry      string                 `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
-	Timezone      string                 `protobuf:"bytes,7,opt,name=timezone,proto3" json:"timezone,omitempty"`
-	Currency      string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
-	Website       string                 `protobuf:"bytes,9,opt,name=website,proto3" json:"website,omitempty"`
-	SchemaName    string                 `protobuf:"bytes,10,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"` // tenant_{slug}
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`     // tenants.id UUID (canonical identity)
+	Slug       string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (immutable once status leaves wizard_in_progress)
+	Name       string                 `protobuf:"bytes,3,opt,name=name,proto3" json:"name,omitempty"`
+	Status     TenantStatus           `protobuf:"varint,4,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
+	Plan       string                 `protobuf:"bytes,5,opt,name=plan,proto3" json:"plan,omitempty"` // step-3 selection only (no charge in scope)
+	Industry   string                 `protobuf:"bytes,6,opt,name=industry,proto3" json:"industry,omitempty"`
+	Timezone   string                 `protobuf:"bytes,7,opt,name=timezone,proto3" json:"timezone,omitempty"`
+	Currency   string                 `protobuf:"bytes,8,opt,name=currency,proto3" json:"currency,omitempty"`
+	Website    string                 `protobuf:"bytes,9,opt,name=website,proto3" json:"website,omitempty"`
+	SchemaName string                 `protobuf:"bytes,10,opt,name=schema_name,json=schemaName,proto3" json:"schema_name,omitempty"` // tenant_{slug}
+	CreatedAt  *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt  *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Additive (TKT-316h, 000048): mask-only presence of the tenant's
+	// platform SaaS Subscription (sub_…-class id, anchor column only).
+	// Never carries the raw id, the status, or any card material —
+	// subscription_status stays server-side. Absent ⇐ older core
+	// (proto3 explicit presence; Go *bool; serialized only when set).
+	SubscriptionPresent *bool `protobuf:"varint,13,opt,name=subscription_present,json=subscriptionPresent,proto3,oneof" json:"subscription_present,omitempty"`
+	// Additive (TKT-316g, 000049): mask-only presence of the tenant's
+	// platform SaaS payment method (pm_…-class id, anchor column only).
+	// Never carries the raw id or any card material. Absent ⇐ older core
+	// (proto3 explicit presence; Go *bool; serialized only when set).
+	PaymentMethodPresent *bool `protobuf:"varint,14,opt,name=payment_method_present,json=paymentMethodPresent,proto3,oneof" json:"payment_method_present,omitempty"`
+	// Booking-fee policy (TKT-316f, revised under accepted ADR-012f):
+	// fee_value is a NON-OPTIONAL int64 INTEGER-MINOR-UNIT value for BOTH
+	// modes — currency minor units for fixed (3000 = $30.00), hundredths of
+	// a percent for percent (1250 = 12.50%). Never a string or float; the
+	// response always carries the value, so presence is not needed here.
+	// Named closed const sets (ADR-012f D4):
+	//
+	//	FEE_APPLICATION = {commission, surcharge}
+	//	FEE_KIND        = {fixed, percent}
+	//
+	// They stay TEXT on the wire and are validated at core only; 12/13/14
+	// are occupied, so 15/16/17 remain the pinned field numbers.
+	FeeApplication string `protobuf:"bytes,15,opt,name=fee_application,json=feeApplication,proto3" json:"fee_application,omitempty"`
+	FeeKind        string `protobuf:"bytes,16,opt,name=fee_kind,json=feeKind,proto3" json:"fee_kind,omitempty"`
+	FeeValue       int64  `protobuf:"varint,17,opt,name=fee_value,json=feeValue,proto3" json:"fee_value,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *TenantDetail) Reset() {
@@ -220,6 +263,41 @@ func (x *TenantDetail) GetUpdatedAt() *timestamppb.Timestamp {
 		return x.UpdatedAt
 	}
 	return nil
+}
+
+func (x *TenantDetail) GetSubscriptionPresent() bool {
+	if x != nil && x.SubscriptionPresent != nil {
+		return *x.SubscriptionPresent
+	}
+	return false
+}
+
+func (x *TenantDetail) GetPaymentMethodPresent() bool {
+	if x != nil && x.PaymentMethodPresent != nil {
+		return *x.PaymentMethodPresent
+	}
+	return false
+}
+
+func (x *TenantDetail) GetFeeApplication() string {
+	if x != nil {
+		return x.FeeApplication
+	}
+	return ""
+}
+
+func (x *TenantDetail) GetFeeKind() string {
+	if x != nil {
+		return x.FeeKind
+	}
+	return ""
+}
+
+func (x *TenantDetail) GetFeeValue() int64 {
+	if x != nil {
+		return x.FeeValue
+	}
+	return 0
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -496,8 +574,12 @@ type CreateTenantRequest struct {
 	Website        string                 `protobuf:"bytes,7,opt,name=website,proto3" json:"website,omitempty"`
 	IdempotencyKey string                 `protobuf:"bytes,8,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"` // from gateway Idempotency-Key header
 	ActorUserId    string                 `protobuf:"bytes,9,opt,name=actor_user_id,json=actorUserId,proto3" json:"actor_user_id,omitempty"`        // JWT-derived creator (gateway-validated)
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// TKT-316z R11: tenant class, bound lane-scoped at the SaaS own-row
+	// admit — 1 = tenant-as-org, 2 = tenant-market-operator (closed {1,2});
+	// missing/out-of-range is refused byte-identically at create.
+	Class         int32 `protobuf:"varint,10,opt,name=class,proto3" json:"class,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *CreateTenantRequest) Reset() {
@@ -591,6 +673,13 @@ func (x *CreateTenantRequest) GetActorUserId() string {
 		return x.ActorUserId
 	}
 	return ""
+}
+
+func (x *CreateTenantRequest) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
 }
 
 type CreateTenantResponse struct {
@@ -706,8 +795,12 @@ func (x *GetTenantRequest) GetSlug() string {
 }
 
 type GetTenantResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Tenant        *TenantDetail          `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Tenant *TenantDetail          `protobuf:"bytes,1,opt,name=tenant,proto3" json:"tenant,omitempty"`
+	// TKT-316z R11: the tenant-class discriminant rides GetTenant so no
+	// own-row read needs a join — 1 = tenant-as-org, 2 = tenant-market-operator;
+	// 0 = unset (legacy/out-of-lane row). Persisted on public.tenants.class.
+	Class         int32 `protobuf:"varint,2,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -749,17 +842,35 @@ func (x *GetTenantResponse) GetTenant() *TenantDetail {
 	return nil
 }
 
+func (x *GetTenantResponse) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
+}
+
 type PatchTenantRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Slug          string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (not updatable here)
-	Name          *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`
-	Industry      *string                `protobuf:"bytes,3,opt,name=industry,proto3,oneof" json:"industry,omitempty"`
-	Timezone      *string                `protobuf:"bytes,4,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
-	Currency      *string                `protobuf:"bytes,5,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
-	Website       *string                `protobuf:"bytes,6,opt,name=website,proto3,oneof" json:"website,omitempty"`
-	Plan          *string                `protobuf:"bytes,7,opt,name=plan,proto3,oneof" json:"plan,omitempty"` // Free|Pro|Enterprise selection
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Slug     string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"` // lookup key (not updatable here)
+	Name     *string                `protobuf:"bytes,2,opt,name=name,proto3,oneof" json:"name,omitempty"`
+	Industry *string                `protobuf:"bytes,3,opt,name=industry,proto3,oneof" json:"industry,omitempty"`
+	Timezone *string                `protobuf:"bytes,4,opt,name=timezone,proto3,oneof" json:"timezone,omitempty"`
+	Currency *string                `protobuf:"bytes,5,opt,name=currency,proto3,oneof" json:"currency,omitempty"`
+	Website  *string                `protobuf:"bytes,6,opt,name=website,proto3,oneof" json:"website,omitempty"`
+	Plan     *string                `protobuf:"bytes,7,opt,name=plan,proto3,oneof" json:"plan,omitempty"` // Free|Pro|Enterprise selection
+	// Booking-fee policy (TKT-316f, revised under accepted ADR-012f).
+	// fee_value is OPTIONAL int64: absent ⇒ leave the persisted value
+	// untouched, present 0 ⇒ set to zero. A bare proto3 scalar has no
+	// presence and would silently zero money on a partial PATCH (F1), so
+	// the oneof carrier is load-bearing. fee_application/kind keep the
+	// named closed const sets FEE_APPLICATION={commission,surcharge} and
+	// FEE_KIND={fixed,percent}; a present-but-empty value is refused at
+	// core (400). 8 is unused; 9/10/11 remain the pinned field numbers.
+	FeeApplication *string `protobuf:"bytes,9,opt,name=fee_application,json=feeApplication,proto3,oneof" json:"fee_application,omitempty"`
+	FeeKind        *string `protobuf:"bytes,10,opt,name=fee_kind,json=feeKind,proto3,oneof" json:"fee_kind,omitempty"`
+	FeeValue       *int64  `protobuf:"varint,11,opt,name=fee_value,json=feeValue,proto3,oneof" json:"fee_value,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *PatchTenantRequest) Reset() {
@@ -839,6 +950,27 @@ func (x *PatchTenantRequest) GetPlan() string {
 		return *x.Plan
 	}
 	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeApplication() string {
+	if x != nil && x.FeeApplication != nil {
+		return *x.FeeApplication
+	}
+	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeKind() string {
+	if x != nil && x.FeeKind != nil {
+		return *x.FeeKind
+	}
+	return ""
+}
+
+func (x *PatchTenantRequest) GetFeeValue() int64 {
+	if x != nil && x.FeeValue != nil {
+		return *x.FeeValue
+	}
+	return 0
 }
 
 type PatchTenantResponse struct {
@@ -930,11 +1062,14 @@ func (x *GetStatusRequest) GetSlug() string {
 }
 
 type GetStatusResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
-	Slug          string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
-	Status        TenantStatus           `protobuf:"varint,3,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
-	Steps         []*ProvisioningStep    `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Id     string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Slug   string                 `protobuf:"bytes,2,opt,name=slug,proto3" json:"slug,omitempty"`
+	Status TenantStatus           `protobuf:"varint,3,opt,name=status,proto3,enum=csprng.tenant.v1.TenantStatus" json:"status,omitempty"`
+	Steps  []*ProvisioningStep    `protobuf:"bytes,4,rep,name=steps,proto3" json:"steps,omitempty"`
+	// TKT-316z R11: the same discriminant rides GetStatus — 1 = tenant-as-org,
+	// 2 = tenant-market-operator; 0 = unset (legacy/out-of-lane row).
+	Class         int32 `protobuf:"varint,5,opt,name=class,proto3" json:"class,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -995,6 +1130,13 @@ func (x *GetStatusResponse) GetSteps() []*ProvisioningStep {
 		return x.Steps
 	}
 	return nil
+}
+
+func (x *GetStatusResponse) GetClass() int32 {
+	if x != nil {
+		return x.Class
+	}
+	return 0
 }
 
 type CompleteRequest struct {
@@ -1421,11 +1563,958 @@ func (x *ListInvitationsResponse) GetInvitations() []*InvitationView {
 	return nil
 }
 
+// ResolvePendingInviteRequest carries the RAW token over the mesh-internal
+// ops→core channel. Core looks it up by plaintext token equality
+// (tenant_identity_bun lookup shape); the token is never logged.
+type ResolvePendingInviteRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolvePendingInviteRequest) Reset() {
+	*x = ResolvePendingInviteRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolvePendingInviteRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolvePendingInviteRequest) ProtoMessage() {}
+
+func (x *ResolvePendingInviteRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolvePendingInviteRequest.ProtoReflect.Descriptor instead.
+func (*ResolvePendingInviteRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ResolvePendingInviteRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+type ResolvePendingInviteResponse struct {
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	TenantId  string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"` // tenants.id resolved from the row's tenant_slug
+	Role      string                 `protobuf:"bytes,2,opt,name=role,proto3" json:"role,omitempty"`                         // e.g. b2.org_admin
+	Email     string                 `protobuf:"bytes,3,opt,name=email,proto3" json:"email,omitempty"`                       // bound email, decrypted server-side
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// TKT-331j: the addressed tenant's display name, resolved
+	// server-side from the row's tenant_slug (never the tenant_id,
+	// never the slug itself). Lets the gateway serve the client
+	// InviteContext without a second lookup.
+	TenantName    string `protobuf:"bytes,5,opt,name=tenant_name,json=tenantName,proto3" json:"tenant_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolvePendingInviteResponse) Reset() {
+	*x = ResolvePendingInviteResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolvePendingInviteResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolvePendingInviteResponse) ProtoMessage() {}
+
+func (x *ResolvePendingInviteResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolvePendingInviteResponse.ProtoReflect.Descriptor instead.
+func (*ResolvePendingInviteResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ResolvePendingInviteResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *ResolvePendingInviteResponse) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *ResolvePendingInviteResponse) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *ResolvePendingInviteResponse) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *ResolvePendingInviteResponse) GetTenantName() string {
+	if x != nil {
+		return x.TenantName
+	}
+	return ""
+}
+
+// GetPendingAdminInvitesRequest takes no input: the adapter polls the whole
+// unconsumed, unexpired list at startup + every 5 minutes.
+type GetPendingAdminInvitesRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPendingAdminInvitesRequest) Reset() {
+	*x = GetPendingAdminInvitesRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPendingAdminInvitesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPendingAdminInvitesRequest) ProtoMessage() {}
+
+func (x *GetPendingAdminInvitesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPendingAdminInvitesRequest.ProtoReflect.Descriptor instead.
+func (*GetPendingAdminInvitesRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{23}
+}
+
+// PendingAdminInvite is one enumerated item. Token is returned for
+// Ops-side HashToken keying only and is never persisted or logged there.
+type PendingAdminInvite struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	TenantId      string                 `protobuf:"bytes,2,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`
+	Role          string                 `protobuf:"bytes,3,opt,name=role,proto3" json:"role,omitempty"`
+	Email         string                 `protobuf:"bytes,4,opt,name=email,proto3" json:"email,omitempty"` // decrypted server-side per row
+	ExpiresAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PendingAdminInvite) Reset() {
+	*x = PendingAdminInvite{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PendingAdminInvite) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PendingAdminInvite) ProtoMessage() {}
+
+func (x *PendingAdminInvite) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PendingAdminInvite.ProtoReflect.Descriptor instead.
+func (*PendingAdminInvite) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *PendingAdminInvite) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *PendingAdminInvite) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *PendingAdminInvite) GetRole() string {
+	if x != nil {
+		return x.Role
+	}
+	return ""
+}
+
+func (x *PendingAdminInvite) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *PendingAdminInvite) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+type GetPendingAdminInvitesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Invites       []*PendingAdminInvite  `protobuf:"bytes,1,rep,name=invites,proto3" json:"invites,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPendingAdminInvitesResponse) Reset() {
+	*x = GetPendingAdminInvitesResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPendingAdminInvitesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPendingAdminInvitesResponse) ProtoMessage() {}
+
+func (x *GetPendingAdminInvitesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPendingAdminInvitesResponse.ProtoReflect.Descriptor instead.
+func (*GetPendingAdminInvitesResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *GetPendingAdminInvitesResponse) GetInvites() []*PendingAdminInvite {
+	if x != nil {
+		return x.Invites
+	}
+	return nil
+}
+
+// AcceptInvitationRequest carries the raw token over the mesh-internal
+// ops→core channel plus the presented email and the client-produced
+// OPAQUE envelope. The token and record are never logged.
+type AcceptInvitationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	Record        []byte                 `protobuf:"bytes,3,opt,name=record,proto3" json:"record,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptInvitationRequest) Reset() {
+	*x = AcceptInvitationRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptInvitationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptInvitationRequest) ProtoMessage() {}
+
+func (x *AcceptInvitationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptInvitationRequest.ProtoReflect.Descriptor instead.
+func (*AcceptInvitationRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *AcceptInvitationRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *AcceptInvitationRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+func (x *AcceptInvitationRequest) GetRecord() []byte {
+	if x != nil {
+		return x.Record
+	}
+	return nil
+}
+
+type AcceptInvitationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	TenantId      string                 `protobuf:"bytes,1,opt,name=tenant_id,json=tenantId,proto3" json:"tenant_id,omitempty"`       // channel tenant id the identity materialized into
+	TenantSlug    string                 `protobuf:"bytes,2,opt,name=tenant_slug,json=tenantSlug,proto3" json:"tenant_slug,omitempty"` // channel slug (redirect target)
+	Status        string                 `protobuf:"bytes,3,opt,name=status,proto3" json:"status,omitempty"`                           // "accepted"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcceptInvitationResponse) Reset() {
+	*x = AcceptInvitationResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcceptInvitationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcceptInvitationResponse) ProtoMessage() {}
+
+func (x *AcceptInvitationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcceptInvitationResponse.ProtoReflect.Descriptor instead.
+func (*AcceptInvitationResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *AcceptInvitationResponse) GetTenantId() string {
+	if x != nil {
+		return x.TenantId
+	}
+	return ""
+}
+
+func (x *AcceptInvitationResponse) GetTenantSlug() string {
+	if x != nil {
+		return x.TenantSlug
+	}
+	return ""
+}
+
+func (x *AcceptInvitationResponse) GetStatus() string {
+	if x != nil {
+		return x.Status
+	}
+	return ""
+}
+
+// TKT-331j — DeclineInvitationRequest carries the raw token plus the
+// bound email (resolved server-side upstream by the gateway via
+// ResolvePendingInvite, never client-asserted). Token never logged.
+type DeclineInvitationRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Token         string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Email         string                 `protobuf:"bytes,2,opt,name=email,proto3" json:"email,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclineInvitationRequest) Reset() {
+	*x = DeclineInvitationRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclineInvitationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclineInvitationRequest) ProtoMessage() {}
+
+func (x *DeclineInvitationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclineInvitationRequest.ProtoReflect.Descriptor instead.
+func (*DeclineInvitationRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DeclineInvitationRequest) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *DeclineInvitationRequest) GetEmail() string {
+	if x != nil {
+		return x.Email
+	}
+	return ""
+}
+
+type DeclineInvitationResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Declined      bool                   `protobuf:"varint,1,opt,name=declined,proto3" json:"declined,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeclineInvitationResponse) Reset() {
+	*x = DeclineInvitationResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeclineInvitationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeclineInvitationResponse) ProtoMessage() {}
+
+func (x *DeclineInvitationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeclineInvitationResponse.ProtoReflect.Descriptor instead.
+func (*DeclineInvitationResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *DeclineInvitationResponse) GetDeclined() bool {
+	if x != nil {
+		return x.Declined
+	}
+	return false
+}
+
+// TKT-316g — CreatePaymentSetupIntentRequest carries the tenant slug
+// plus the caller-minted idempotency key for this save intent. The
+// key is never logged, never placed in Stripe metadata, never inspected
+// by the ops edge — forwarded verbatim only.
+type CreatePaymentSetupIntentRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Slug           string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	IdempotencyKey *string                `protobuf:"bytes,2,opt,name=idempotency_key,json=idempotencyKey,proto3,oneof" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *CreatePaymentSetupIntentRequest) Reset() {
+	*x = CreatePaymentSetupIntentRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePaymentSetupIntentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePaymentSetupIntentRequest) ProtoMessage() {}
+
+func (x *CreatePaymentSetupIntentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePaymentSetupIntentRequest.ProtoReflect.Descriptor instead.
+func (*CreatePaymentSetupIntentRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *CreatePaymentSetupIntentRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *CreatePaymentSetupIntentRequest) GetIdempotencyKey() string {
+	if x != nil && x.IdempotencyKey != nil {
+		return *x.IdempotencyKey
+	}
+	return ""
+}
+
+type CreatePaymentSetupIntentResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The SetupIntent client_secret for the Stripe Payment Element.
+	// Never logged anywhere — this is the one secret-class value on the
+	// wire for this flow.
+	ClientSecret  string `protobuf:"bytes,1,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePaymentSetupIntentResponse) Reset() {
+	*x = CreatePaymentSetupIntentResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePaymentSetupIntentResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePaymentSetupIntentResponse) ProtoMessage() {}
+
+func (x *CreatePaymentSetupIntentResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePaymentSetupIntentResponse.ProtoReflect.Descriptor instead.
+func (*CreatePaymentSetupIntentResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *CreatePaymentSetupIntentResponse) GetClientSecret() string {
+	if x != nil {
+		return x.ClientSecret
+	}
+	return ""
+}
+
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
+//
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
+type SavePaymentMethodRequest struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Slug            string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	PaymentMethodId string                 `protobuf:"bytes,2,opt,name=payment_method_id,json=paymentMethodId,proto3" json:"payment_method_id,omitempty"`
+	IdempotencyKey  *string                `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3,oneof" json:"idempotency_key,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *SavePaymentMethodRequest) Reset() {
+	*x = SavePaymentMethodRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePaymentMethodRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePaymentMethodRequest) ProtoMessage() {}
+
+func (x *SavePaymentMethodRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePaymentMethodRequest.ProtoReflect.Descriptor instead.
+func (*SavePaymentMethodRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *SavePaymentMethodRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *SavePaymentMethodRequest) GetPaymentMethodId() string {
+	if x != nil {
+		return x.PaymentMethodId
+	}
+	return ""
+}
+
+func (x *SavePaymentMethodRequest) GetIdempotencyKey() string {
+	if x != nil && x.IdempotencyKey != nil {
+		return *x.IdempotencyKey
+	}
+	return ""
+}
+
+type SavePaymentMethodResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Saved         bool                   `protobuf:"varint,1,opt,name=saved,proto3" json:"saved,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SavePaymentMethodResponse) Reset() {
+	*x = SavePaymentMethodResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SavePaymentMethodResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SavePaymentMethodResponse) ProtoMessage() {}
+
+func (x *SavePaymentMethodResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SavePaymentMethodResponse.ProtoReflect.Descriptor instead.
+func (*SavePaymentMethodResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *SavePaymentMethodResponse) GetSaved() bool {
+	if x != nil {
+		return x.Saved
+	}
+	return false
+}
+
+// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+// the OPAQUE ctoken_…-class token ref (NOT PII) is the only billing-detail
+// input on the wire. Core retrieves the LIVE token before confirmSetup
+// consumes it, reads payment_method_preview.billing_details.name/email,
+// and updates the SAME founder-minted platform Customer (D8). No PII
+// crosses our boundary from the client.
+type UpdateCustomerDetailsRequest struct {
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Slug                string                 `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
+	ConfirmationTokenId string                 `protobuf:"bytes,2,opt,name=confirmation_token_id,json=confirmationTokenId,proto3" json:"confirmation_token_id,omitempty"`
+	IdempotencyKey      *string                `protobuf:"bytes,3,opt,name=idempotency_key,json=idempotencyKey,proto3,oneof" json:"idempotency_key,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *UpdateCustomerDetailsRequest) Reset() {
+	*x = UpdateCustomerDetailsRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCustomerDetailsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCustomerDetailsRequest) ProtoMessage() {}
+
+func (x *UpdateCustomerDetailsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCustomerDetailsRequest.ProtoReflect.Descriptor instead.
+func (*UpdateCustomerDetailsRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *UpdateCustomerDetailsRequest) GetSlug() string {
+	if x != nil {
+		return x.Slug
+	}
+	return ""
+}
+
+func (x *UpdateCustomerDetailsRequest) GetConfirmationTokenId() string {
+	if x != nil {
+		return x.ConfirmationTokenId
+	}
+	return ""
+}
+
+func (x *UpdateCustomerDetailsRequest) GetIdempotencyKey() string {
+	if x != nil && x.IdempotencyKey != nil {
+		return *x.IdempotencyKey
+	}
+	return ""
+}
+
+type UpdateCustomerDetailsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Updated       bool                   `protobuf:"varint,1,opt,name=updated,proto3" json:"updated,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateCustomerDetailsResponse) Reset() {
+	*x = UpdateCustomerDetailsResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateCustomerDetailsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateCustomerDetailsResponse) ProtoMessage() {}
+
+func (x *UpdateCustomerDetailsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateCustomerDetailsResponse.ProtoReflect.Descriptor instead.
+func (*UpdateCustomerDetailsResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UpdateCustomerDetailsResponse) GetUpdated() bool {
+	if x != nil {
+		return x.Updated
+	}
+	return false
+}
+
+type ValidateBootstrapRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateBootstrapRequest) Reset() {
+	*x = ValidateBootstrapRequest{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateBootstrapRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateBootstrapRequest) ProtoMessage() {}
+
+func (x *ValidateBootstrapRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateBootstrapRequest.ProtoReflect.Descriptor instead.
+func (*ValidateBootstrapRequest) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{36}
+}
+
+type ValidateBootstrapResponse struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Subject string                 `protobuf:"bytes,1,opt,name=subject,proto3" json:"subject,omitempty"`
+	Jti     string                 `protobuf:"bytes,2,opt,name=jti,proto3" json:"jti,omitempty"`
+	// The tenant the credential is bound to, or empty for an unbound
+	// (pre-create) credential.
+	BoundTenantId string `protobuf:"bytes,3,opt,name=bound_tenant_id,json=boundTenantId,proto3" json:"bound_tenant_id,omitempty"`
+	ExpiryUnix    int64  `protobuf:"varint,4,opt,name=expiry_unix,json=expiryUnix,proto3" json:"expiry_unix,omitempty"`
+	IssuedAtUnix  int64  `protobuf:"varint,5,opt,name=issued_at_unix,json=issuedAtUnix,proto3" json:"issued_at_unix,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidateBootstrapResponse) Reset() {
+	*x = ValidateBootstrapResponse{}
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidateBootstrapResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidateBootstrapResponse) ProtoMessage() {}
+
+func (x *ValidateBootstrapResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_csprng_tenant_v1_tenant_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidateBootstrapResponse.ProtoReflect.Descriptor instead.
+func (*ValidateBootstrapResponse) Descriptor() ([]byte, []int) {
+	return file_csprng_tenant_v1_tenant_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *ValidateBootstrapResponse) GetSubject() string {
+	if x != nil {
+		return x.Subject
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetJti() string {
+	if x != nil {
+		return x.Jti
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetBoundTenantId() string {
+	if x != nil {
+		return x.BoundTenantId
+	}
+	return ""
+}
+
+func (x *ValidateBootstrapResponse) GetExpiryUnix() int64 {
+	if x != nil {
+		return x.ExpiryUnix
+	}
+	return 0
+}
+
+func (x *ValidateBootstrapResponse) GetIssuedAtUnix() int64 {
+	if x != nil {
+		return x.IssuedAtUnix
+	}
+	return 0
+}
+
 var File_csprng_tenant_v1_tenant_proto protoreflect.FileDescriptor
 
 const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
-	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x97\x03\n" +
+	"\x1dcsprng/tenant/v1/tenant.proto\x12\x10csprng.tenant.v1\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9f\x05\n" +
 	"\fTenantDetail\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
@@ -1442,7 +2531,14 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\n" +
 	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"T\n" +
+	"updated_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x126\n" +
+	"\x14subscription_present\x18\r \x01(\bH\x00R\x13subscriptionPresent\x88\x01\x01\x129\n" +
+	"\x16payment_method_present\x18\x0e \x01(\bH\x01R\x14paymentMethodPresent\x88\x01\x01\x12'\n" +
+	"\x0ffee_application\x18\x0f \x01(\tR\x0efeeApplication\x12\x19\n" +
+	"\bfee_kind\x18\x10 \x01(\tR\afeeKind\x12\x1b\n" +
+	"\tfee_value\x18\x11 \x01(\x03R\bfeeValueB\x17\n" +
+	"\x15_subscription_presentB\x19\n" +
+	"\x17_payment_method_present\"T\n" +
 	"\x10ProvisioningStep\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
 	"\x06status\x18\x02 \x01(\tR\x06status\x12\x14\n" +
@@ -1462,7 +2558,7 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x1c\n" +
 	"\tavailable\x18\x02 \x01(\bR\tavailable\x12A\n" +
 	"\x0ereserved_until\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rreservedUntil\x12'\n" +
-	"\x0freservation_ttl\x18\x04 \x01(\tR\x0ereservationTtl\"\x99\x02\n" +
+	"\x0freservation_ttl\x18\x04 \x01(\tR\x0ereservationTtl\"\xaf\x02\n" +
 	"\x13CreateTenantRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x1f\n" +
@@ -1473,16 +2569,19 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\bcurrency\x18\x06 \x01(\tR\bcurrency\x12\x18\n" +
 	"\awebsite\x18\a \x01(\tR\awebsite\x12'\n" +
 	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\x12\"\n" +
-	"\ractor_user_id\x18\t \x01(\tR\vactorUserId\"\x86\x01\n" +
+	"\ractor_user_id\x18\t \x01(\tR\vactorUserId\x12\x14\n" +
+	"\x05class\x18\n" +
+	" \x01(\x05R\x05class\"\x86\x01\n" +
 	"\x14CreateTenantResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x12\x12\n" +
 	"\x04name\x18\x03 \x01(\tR\x04name\x126\n" +
 	"\x06status\x18\x04 \x01(\x0e2\x1e.csprng.tenant.v1.TenantStatusR\x06status\"&\n" +
 	"\x10GetTenantRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"K\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"a\n" +
 	"\x11GetTenantResponse\x126\n" +
-	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\"\xa1\x02\n" +
+	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\x12\x14\n" +
+	"\x05class\x18\x02 \x01(\x05R\x05class\"\xc0\x03\n" +
 	"\x12PatchTenantRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12\x17\n" +
 	"\x04name\x18\x02 \x01(\tH\x00R\x04name\x88\x01\x01\x12\x1f\n" +
@@ -1490,23 +2589,32 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\btimezone\x18\x04 \x01(\tH\x02R\btimezone\x88\x01\x01\x12\x1f\n" +
 	"\bcurrency\x18\x05 \x01(\tH\x03R\bcurrency\x88\x01\x01\x12\x1d\n" +
 	"\awebsite\x18\x06 \x01(\tH\x04R\awebsite\x88\x01\x01\x12\x17\n" +
-	"\x04plan\x18\a \x01(\tH\x05R\x04plan\x88\x01\x01B\a\n" +
+	"\x04plan\x18\a \x01(\tH\x05R\x04plan\x88\x01\x01\x12,\n" +
+	"\x0ffee_application\x18\t \x01(\tH\x06R\x0efeeApplication\x88\x01\x01\x12\x1e\n" +
+	"\bfee_kind\x18\n" +
+	" \x01(\tH\aR\afeeKind\x88\x01\x01\x12 \n" +
+	"\tfee_value\x18\v \x01(\x03H\bR\bfeeValue\x88\x01\x01B\a\n" +
 	"\x05_nameB\v\n" +
 	"\t_industryB\v\n" +
 	"\t_timezoneB\v\n" +
 	"\t_currencyB\n" +
 	"\n" +
 	"\b_websiteB\a\n" +
-	"\x05_plan\"M\n" +
+	"\x05_planB\x12\n" +
+	"\x10_fee_applicationB\v\n" +
+	"\t_fee_kindB\f\n" +
+	"\n" +
+	"_fee_value\"M\n" +
 	"\x13PatchTenantResponse\x126\n" +
 	"\x06tenant\x18\x01 \x01(\v2\x1e.csprng.tenant.v1.TenantDetailR\x06tenant\"&\n" +
 	"\x10GetStatusRequest\x12\x12\n" +
-	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xa9\x01\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\"\xbf\x01\n" +
 	"\x11GetStatusResponse\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04slug\x18\x02 \x01(\tR\x04slug\x126\n" +
 	"\x06status\x18\x03 \x01(\x0e2\x1e.csprng.tenant.v1.TenantStatusR\x06status\x128\n" +
-	"\x05steps\x18\x04 \x03(\v2\".csprng.tenant.v1.ProvisioningStepR\x05steps\"N\n" +
+	"\x05steps\x18\x04 \x03(\v2\".csprng.tenant.v1.ProvisioningStepR\x05steps\x12\x14\n" +
+	"\x05class\x18\x05 \x01(\x05R\x05class\"N\n" +
 	"\x0fCompleteRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\x12'\n" +
 	"\x0fidempotency_key\x18\x02 \x01(\tR\x0eidempotencyKey\"n\n" +
@@ -1533,7 +2641,69 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\x16ListInvitationsRequest\x12\x12\n" +
 	"\x04slug\x18\x01 \x01(\tR\x04slug\"]\n" +
 	"\x17ListInvitationsResponse\x12B\n" +
-	"\vinvitations\x18\x01 \x03(\v2 .csprng.tenant.v1.InvitationViewR\vinvitations*\x89\x02\n" +
+	"\vinvitations\x18\x01 \x03(\v2 .csprng.tenant.v1.InvitationViewR\vinvitations\"3\n" +
+	"\x1bResolvePendingInviteRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\"\xc1\x01\n" +
+	"\x1cResolvePendingInviteResponse\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x12\n" +
+	"\x04role\x18\x02 \x01(\tR\x04role\x12\x14\n" +
+	"\x05email\x18\x03 \x01(\tR\x05email\x129\n" +
+	"\n" +
+	"expires_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12\x1f\n" +
+	"\vtenant_name\x18\x05 \x01(\tR\n" +
+	"tenantName\"\x1f\n" +
+	"\x1dGetPendingAdminInvitesRequest\"\xac\x01\n" +
+	"\x12PendingAdminInvite\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x1b\n" +
+	"\ttenant_id\x18\x02 \x01(\tR\btenantId\x12\x12\n" +
+	"\x04role\x18\x03 \x01(\tR\x04role\x12\x14\n" +
+	"\x05email\x18\x04 \x01(\tR\x05email\x129\n" +
+	"\n" +
+	"expires_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\"`\n" +
+	"\x1eGetPendingAdminInvitesResponse\x12>\n" +
+	"\ainvites\x18\x01 \x03(\v2$.csprng.tenant.v1.PendingAdminInviteR\ainvites\"]\n" +
+	"\x17AcceptInvitationRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\x12\x16\n" +
+	"\x06record\x18\x03 \x01(\fR\x06record\"p\n" +
+	"\x18AcceptInvitationResponse\x12\x1b\n" +
+	"\ttenant_id\x18\x01 \x01(\tR\btenantId\x12\x1f\n" +
+	"\vtenant_slug\x18\x02 \x01(\tR\n" +
+	"tenantSlug\x12\x16\n" +
+	"\x06status\x18\x03 \x01(\tR\x06status\"F\n" +
+	"\x18DeclineInvitationRequest\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x14\n" +
+	"\x05email\x18\x02 \x01(\tR\x05email\"7\n" +
+	"\x19DeclineInvitationResponse\x12\x1a\n" +
+	"\bdeclined\x18\x01 \x01(\bR\bdeclined\"w\n" +
+	"\x1fCreatePaymentSetupIntentRequest\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12,\n" +
+	"\x0fidempotency_key\x18\x02 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
+	"\x10_idempotency_key\"G\n" +
+	" CreatePaymentSetupIntentResponse\x12#\n" +
+	"\rclient_secret\x18\x01 \x01(\tR\fclientSecret\"\x9c\x01\n" +
+	"\x18SavePaymentMethodRequest\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x12*\n" +
+	"\x11payment_method_id\x18\x02 \x01(\tR\x0fpaymentMethodId\x12,\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
+	"\x10_idempotency_key\"1\n" +
+	"\x19SavePaymentMethodResponse\x12\x14\n" +
+	"\x05saved\x18\x01 \x01(\bR\x05saved\"\xa8\x01\n" +
+	"\x1cUpdateCustomerDetailsRequest\x12\x12\n" +
+	"\x04slug\x18\x01 \x01(\tR\x04slug\x122\n" +
+	"\x15confirmation_token_id\x18\x02 \x01(\tR\x13confirmationTokenId\x12,\n" +
+	"\x0fidempotency_key\x18\x03 \x01(\tH\x00R\x0eidempotencyKey\x88\x01\x01B\x12\n" +
+	"\x10_idempotency_key\"9\n" +
+	"\x1dUpdateCustomerDetailsResponse\x12\x18\n" +
+	"\aupdated\x18\x01 \x01(\bR\aupdated\"\x1a\n" +
+	"\x18ValidateBootstrapRequest\"\xb6\x01\n" +
+	"\x19ValidateBootstrapResponse\x12\x18\n" +
+	"\asubject\x18\x01 \x01(\tR\asubject\x12\x10\n" +
+	"\x03jti\x18\x02 \x01(\tR\x03jti\x12&\n" +
+	"\x0fbound_tenant_id\x18\x03 \x01(\tR\rboundTenantId\x12\x1f\n" +
+	"\vexpiry_unix\x18\x04 \x01(\x03R\n" +
+	"expiryUnix\x12$\n" +
+	"\x0eissued_at_unix\x18\x05 \x01(\x03R\fissuedAtUnix*\xab\x03\n" +
 	"\fTenantStatus\x12\x1d\n" +
 	"\x19TENANT_STATUS_UNSPECIFIED\x10\x00\x12$\n" +
 	" TENANT_STATUS_WIZARD_IN_PROGRESS\x10\x01\x12\x1e\n" +
@@ -1542,7 +2712,13 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"!TENANT_STATUS_PROVISIONING_FAILED\x10\x04\x12\x1b\n" +
 	"\x17TENANT_STATUS_SUSPENDED\x10\x05\x12\x19\n" +
 	"\x15TENANT_STATUS_DELETED\x10\x06\x12\x1b\n" +
-	"\x17TENANT_STATUS_ABANDONED\x10\a2\xcf\x06\n" +
+	"\x17TENANT_STATUS_ABANDONED\x10\a\x12\x19\n" +
+	"\x15TENANT_STATUS_PENDING\x10\b\x12 \n" +
+	"\x1cTENANT_STATUS_PENDING_ACCEPT\x10\t\x12%\n" +
+	"!TENANT_STATUS_WAITING_FOR_PAYMENT\x10\n" +
+	"\x12\x1a\n" +
+	"\x16TENANT_STATUS_PAST_DUE\x10\v\x12 \n" +
+	"\x1cTENANT_STATUS_PAYMENT_FAILED\x10\f2\xf6\r\n" +
 	"\x14TenantJourneyService\x12`\n" +
 	"\rSlugAvailable\x12&.csprng.tenant.v1.SlugAvailableRequest\x1a'.csprng.tenant.v1.SlugAvailableResponse\x12]\n" +
 	"\fCreateTenant\x12%.csprng.tenant.v1.CreateTenantRequest\x1a&.csprng.tenant.v1.CreateTenantResponse\x12T\n" +
@@ -1552,7 +2728,15 @@ const file_csprng_tenant_v1_tenant_proto_rawDesc = "" +
 	"\bComplete\x12!.csprng.tenant.v1.CompleteRequest\x1a\".csprng.tenant.v1.CompleteResponse\x12H\n" +
 	"\x05Retry\x12\x1e.csprng.tenant.v1.RetryRequest\x1a\x1f.csprng.tenant.v1.RetryResponse\x12i\n" +
 	"\x10CreateInvitation\x12).csprng.tenant.v1.CreateInvitationRequest\x1a*.csprng.tenant.v1.CreateInvitationResponse\x12f\n" +
-	"\x0fListInvitations\x12(.csprng.tenant.v1.ListInvitationsRequest\x1a).csprng.tenant.v1.ListInvitationsResponseB\xc8\x01\n" +
+	"\x0fListInvitations\x12(.csprng.tenant.v1.ListInvitationsRequest\x1a).csprng.tenant.v1.ListInvitationsResponse\x12u\n" +
+	"\x14ResolvePendingInvite\x12-.csprng.tenant.v1.ResolvePendingInviteRequest\x1a..csprng.tenant.v1.ResolvePendingInviteResponse\x12{\n" +
+	"\x16GetPendingAdminInvites\x12/.csprng.tenant.v1.GetPendingAdminInvitesRequest\x1a0.csprng.tenant.v1.GetPendingAdminInvitesResponse\x12i\n" +
+	"\x10AcceptInvitation\x12).csprng.tenant.v1.AcceptInvitationRequest\x1a*.csprng.tenant.v1.AcceptInvitationResponse\x12l\n" +
+	"\x11DeclineInvitation\x12*.csprng.tenant.v1.DeclineInvitationRequest\x1a+.csprng.tenant.v1.DeclineInvitationResponse\x12\x81\x01\n" +
+	"\x18CreatePaymentSetupIntent\x121.csprng.tenant.v1.CreatePaymentSetupIntentRequest\x1a2.csprng.tenant.v1.CreatePaymentSetupIntentResponse\x12l\n" +
+	"\x11SavePaymentMethod\x12*.csprng.tenant.v1.SavePaymentMethodRequest\x1a+.csprng.tenant.v1.SavePaymentMethodResponse\x12x\n" +
+	"\x15UpdateCustomerDetails\x12..csprng.tenant.v1.UpdateCustomerDetailsRequest\x1a/.csprng.tenant.v1.UpdateCustomerDetailsResponse\x12l\n" +
+	"\x11ValidateBootstrap\x12*.csprng.tenant.v1.ValidateBootstrapRequest\x1a+.csprng.tenant.v1.ValidateBootstrapResponseB\xc8\x01\n" +
 	"\x14com.csprng.tenant.v1B\vTenantProtoP\x01ZAgithub.com/csprng/core/internal/grpc/pb/csprng/tenant/v1;tenantv1\xa2\x02\x03CTX\xaa\x02\x10Csprng.Tenant.V1\xca\x02\x10Csprng\\Tenant\\V1\xe2\x02\x1cCsprng\\Tenant\\V1\\GPBMetadata\xea\x02\x12Csprng::Tenant::V1b\x06proto3"
 
 var (
@@ -1568,39 +2752,56 @@ func file_csprng_tenant_v1_tenant_proto_rawDescGZIP() []byte {
 }
 
 var file_csprng_tenant_v1_tenant_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_csprng_tenant_v1_tenant_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
 var file_csprng_tenant_v1_tenant_proto_goTypes = []any{
-	(TenantStatus)(0),                // 0: csprng.tenant.v1.TenantStatus
-	(*TenantDetail)(nil),             // 1: csprng.tenant.v1.TenantDetail
-	(*ProvisioningStep)(nil),         // 2: csprng.tenant.v1.ProvisioningStep
-	(*InvitationView)(nil),           // 3: csprng.tenant.v1.InvitationView
-	(*SlugAvailableRequest)(nil),     // 4: csprng.tenant.v1.SlugAvailableRequest
-	(*SlugAvailableResponse)(nil),    // 5: csprng.tenant.v1.SlugAvailableResponse
-	(*CreateTenantRequest)(nil),      // 6: csprng.tenant.v1.CreateTenantRequest
-	(*CreateTenantResponse)(nil),     // 7: csprng.tenant.v1.CreateTenantResponse
-	(*GetTenantRequest)(nil),         // 8: csprng.tenant.v1.GetTenantRequest
-	(*GetTenantResponse)(nil),        // 9: csprng.tenant.v1.GetTenantResponse
-	(*PatchTenantRequest)(nil),       // 10: csprng.tenant.v1.PatchTenantRequest
-	(*PatchTenantResponse)(nil),      // 11: csprng.tenant.v1.PatchTenantResponse
-	(*GetStatusRequest)(nil),         // 12: csprng.tenant.v1.GetStatusRequest
-	(*GetStatusResponse)(nil),        // 13: csprng.tenant.v1.GetStatusResponse
-	(*CompleteRequest)(nil),          // 14: csprng.tenant.v1.CompleteRequest
-	(*CompleteResponse)(nil),         // 15: csprng.tenant.v1.CompleteResponse
-	(*RetryRequest)(nil),             // 16: csprng.tenant.v1.RetryRequest
-	(*RetryResponse)(nil),            // 17: csprng.tenant.v1.RetryResponse
-	(*CreateInvitationRequest)(nil),  // 18: csprng.tenant.v1.CreateInvitationRequest
-	(*CreateInvitationResponse)(nil), // 19: csprng.tenant.v1.CreateInvitationResponse
-	(*ListInvitationsRequest)(nil),   // 20: csprng.tenant.v1.ListInvitationsRequest
-	(*ListInvitationsResponse)(nil),  // 21: csprng.tenant.v1.ListInvitationsResponse
-	(*timestamppb.Timestamp)(nil),    // 22: google.protobuf.Timestamp
+	(TenantStatus)(0),                        // 0: csprng.tenant.v1.TenantStatus
+	(*TenantDetail)(nil),                     // 1: csprng.tenant.v1.TenantDetail
+	(*ProvisioningStep)(nil),                 // 2: csprng.tenant.v1.ProvisioningStep
+	(*InvitationView)(nil),                   // 3: csprng.tenant.v1.InvitationView
+	(*SlugAvailableRequest)(nil),             // 4: csprng.tenant.v1.SlugAvailableRequest
+	(*SlugAvailableResponse)(nil),            // 5: csprng.tenant.v1.SlugAvailableResponse
+	(*CreateTenantRequest)(nil),              // 6: csprng.tenant.v1.CreateTenantRequest
+	(*CreateTenantResponse)(nil),             // 7: csprng.tenant.v1.CreateTenantResponse
+	(*GetTenantRequest)(nil),                 // 8: csprng.tenant.v1.GetTenantRequest
+	(*GetTenantResponse)(nil),                // 9: csprng.tenant.v1.GetTenantResponse
+	(*PatchTenantRequest)(nil),               // 10: csprng.tenant.v1.PatchTenantRequest
+	(*PatchTenantResponse)(nil),              // 11: csprng.tenant.v1.PatchTenantResponse
+	(*GetStatusRequest)(nil),                 // 12: csprng.tenant.v1.GetStatusRequest
+	(*GetStatusResponse)(nil),                // 13: csprng.tenant.v1.GetStatusResponse
+	(*CompleteRequest)(nil),                  // 14: csprng.tenant.v1.CompleteRequest
+	(*CompleteResponse)(nil),                 // 15: csprng.tenant.v1.CompleteResponse
+	(*RetryRequest)(nil),                     // 16: csprng.tenant.v1.RetryRequest
+	(*RetryResponse)(nil),                    // 17: csprng.tenant.v1.RetryResponse
+	(*CreateInvitationRequest)(nil),          // 18: csprng.tenant.v1.CreateInvitationRequest
+	(*CreateInvitationResponse)(nil),         // 19: csprng.tenant.v1.CreateInvitationResponse
+	(*ListInvitationsRequest)(nil),           // 20: csprng.tenant.v1.ListInvitationsRequest
+	(*ListInvitationsResponse)(nil),          // 21: csprng.tenant.v1.ListInvitationsResponse
+	(*ResolvePendingInviteRequest)(nil),      // 22: csprng.tenant.v1.ResolvePendingInviteRequest
+	(*ResolvePendingInviteResponse)(nil),     // 23: csprng.tenant.v1.ResolvePendingInviteResponse
+	(*GetPendingAdminInvitesRequest)(nil),    // 24: csprng.tenant.v1.GetPendingAdminInvitesRequest
+	(*PendingAdminInvite)(nil),               // 25: csprng.tenant.v1.PendingAdminInvite
+	(*GetPendingAdminInvitesResponse)(nil),   // 26: csprng.tenant.v1.GetPendingAdminInvitesResponse
+	(*AcceptInvitationRequest)(nil),          // 27: csprng.tenant.v1.AcceptInvitationRequest
+	(*AcceptInvitationResponse)(nil),         // 28: csprng.tenant.v1.AcceptInvitationResponse
+	(*DeclineInvitationRequest)(nil),         // 29: csprng.tenant.v1.DeclineInvitationRequest
+	(*DeclineInvitationResponse)(nil),        // 30: csprng.tenant.v1.DeclineInvitationResponse
+	(*CreatePaymentSetupIntentRequest)(nil),  // 31: csprng.tenant.v1.CreatePaymentSetupIntentRequest
+	(*CreatePaymentSetupIntentResponse)(nil), // 32: csprng.tenant.v1.CreatePaymentSetupIntentResponse
+	(*SavePaymentMethodRequest)(nil),         // 33: csprng.tenant.v1.SavePaymentMethodRequest
+	(*SavePaymentMethodResponse)(nil),        // 34: csprng.tenant.v1.SavePaymentMethodResponse
+	(*UpdateCustomerDetailsRequest)(nil),     // 35: csprng.tenant.v1.UpdateCustomerDetailsRequest
+	(*UpdateCustomerDetailsResponse)(nil),    // 36: csprng.tenant.v1.UpdateCustomerDetailsResponse
+	(*ValidateBootstrapRequest)(nil),         // 37: csprng.tenant.v1.ValidateBootstrapRequest
+	(*ValidateBootstrapResponse)(nil),        // 38: csprng.tenant.v1.ValidateBootstrapResponse
+	(*timestamppb.Timestamp)(nil),            // 39: google.protobuf.Timestamp
 }
 var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 0: csprng.tenant.v1.TenantDetail.status:type_name -> csprng.tenant.v1.TenantStatus
-	22, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
-	22, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
-	22, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
-	22, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
-	22, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
+	39, // 1: csprng.tenant.v1.TenantDetail.created_at:type_name -> google.protobuf.Timestamp
+	39, // 2: csprng.tenant.v1.TenantDetail.updated_at:type_name -> google.protobuf.Timestamp
+	39, // 3: csprng.tenant.v1.InvitationView.expires_at:type_name -> google.protobuf.Timestamp
+	39, // 4: csprng.tenant.v1.InvitationView.created_at:type_name -> google.protobuf.Timestamp
+	39, // 5: csprng.tenant.v1.SlugAvailableResponse.reserved_until:type_name -> google.protobuf.Timestamp
 	0,  // 6: csprng.tenant.v1.CreateTenantResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	1,  // 7: csprng.tenant.v1.GetTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
 	1,  // 8: csprng.tenant.v1.PatchTenantResponse.tenant:type_name -> csprng.tenant.v1.TenantDetail
@@ -1610,29 +2811,48 @@ var file_csprng_tenant_v1_tenant_proto_depIdxs = []int32{
 	0,  // 12: csprng.tenant.v1.RetryResponse.status:type_name -> csprng.tenant.v1.TenantStatus
 	3,  // 13: csprng.tenant.v1.CreateInvitationResponse.invitation:type_name -> csprng.tenant.v1.InvitationView
 	3,  // 14: csprng.tenant.v1.ListInvitationsResponse.invitations:type_name -> csprng.tenant.v1.InvitationView
-	4,  // 15: csprng.tenant.v1.TenantJourneyService.SlugAvailable:input_type -> csprng.tenant.v1.SlugAvailableRequest
-	6,  // 16: csprng.tenant.v1.TenantJourneyService.CreateTenant:input_type -> csprng.tenant.v1.CreateTenantRequest
-	8,  // 17: csprng.tenant.v1.TenantJourneyService.GetTenant:input_type -> csprng.tenant.v1.GetTenantRequest
-	10, // 18: csprng.tenant.v1.TenantJourneyService.PatchTenant:input_type -> csprng.tenant.v1.PatchTenantRequest
-	12, // 19: csprng.tenant.v1.TenantJourneyService.GetStatus:input_type -> csprng.tenant.v1.GetStatusRequest
-	14, // 20: csprng.tenant.v1.TenantJourneyService.Complete:input_type -> csprng.tenant.v1.CompleteRequest
-	16, // 21: csprng.tenant.v1.TenantJourneyService.Retry:input_type -> csprng.tenant.v1.RetryRequest
-	18, // 22: csprng.tenant.v1.TenantJourneyService.CreateInvitation:input_type -> csprng.tenant.v1.CreateInvitationRequest
-	20, // 23: csprng.tenant.v1.TenantJourneyService.ListInvitations:input_type -> csprng.tenant.v1.ListInvitationsRequest
-	5,  // 24: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
-	7,  // 25: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
-	9,  // 26: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
-	11, // 27: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
-	13, // 28: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
-	15, // 29: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
-	17, // 30: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
-	19, // 31: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
-	21, // 32: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
-	24, // [24:33] is the sub-list for method output_type
-	15, // [15:24] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	39, // 15: csprng.tenant.v1.ResolvePendingInviteResponse.expires_at:type_name -> google.protobuf.Timestamp
+	39, // 16: csprng.tenant.v1.PendingAdminInvite.expires_at:type_name -> google.protobuf.Timestamp
+	25, // 17: csprng.tenant.v1.GetPendingAdminInvitesResponse.invites:type_name -> csprng.tenant.v1.PendingAdminInvite
+	4,  // 18: csprng.tenant.v1.TenantJourneyService.SlugAvailable:input_type -> csprng.tenant.v1.SlugAvailableRequest
+	6,  // 19: csprng.tenant.v1.TenantJourneyService.CreateTenant:input_type -> csprng.tenant.v1.CreateTenantRequest
+	8,  // 20: csprng.tenant.v1.TenantJourneyService.GetTenant:input_type -> csprng.tenant.v1.GetTenantRequest
+	10, // 21: csprng.tenant.v1.TenantJourneyService.PatchTenant:input_type -> csprng.tenant.v1.PatchTenantRequest
+	12, // 22: csprng.tenant.v1.TenantJourneyService.GetStatus:input_type -> csprng.tenant.v1.GetStatusRequest
+	14, // 23: csprng.tenant.v1.TenantJourneyService.Complete:input_type -> csprng.tenant.v1.CompleteRequest
+	16, // 24: csprng.tenant.v1.TenantJourneyService.Retry:input_type -> csprng.tenant.v1.RetryRequest
+	18, // 25: csprng.tenant.v1.TenantJourneyService.CreateInvitation:input_type -> csprng.tenant.v1.CreateInvitationRequest
+	20, // 26: csprng.tenant.v1.TenantJourneyService.ListInvitations:input_type -> csprng.tenant.v1.ListInvitationsRequest
+	22, // 27: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:input_type -> csprng.tenant.v1.ResolvePendingInviteRequest
+	24, // 28: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:input_type -> csprng.tenant.v1.GetPendingAdminInvitesRequest
+	27, // 29: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:input_type -> csprng.tenant.v1.AcceptInvitationRequest
+	29, // 30: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:input_type -> csprng.tenant.v1.DeclineInvitationRequest
+	31, // 31: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:input_type -> csprng.tenant.v1.CreatePaymentSetupIntentRequest
+	33, // 32: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:input_type -> csprng.tenant.v1.SavePaymentMethodRequest
+	35, // 33: csprng.tenant.v1.TenantJourneyService.UpdateCustomerDetails:input_type -> csprng.tenant.v1.UpdateCustomerDetailsRequest
+	37, // 34: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:input_type -> csprng.tenant.v1.ValidateBootstrapRequest
+	5,  // 35: csprng.tenant.v1.TenantJourneyService.SlugAvailable:output_type -> csprng.tenant.v1.SlugAvailableResponse
+	7,  // 36: csprng.tenant.v1.TenantJourneyService.CreateTenant:output_type -> csprng.tenant.v1.CreateTenantResponse
+	9,  // 37: csprng.tenant.v1.TenantJourneyService.GetTenant:output_type -> csprng.tenant.v1.GetTenantResponse
+	11, // 38: csprng.tenant.v1.TenantJourneyService.PatchTenant:output_type -> csprng.tenant.v1.PatchTenantResponse
+	13, // 39: csprng.tenant.v1.TenantJourneyService.GetStatus:output_type -> csprng.tenant.v1.GetStatusResponse
+	15, // 40: csprng.tenant.v1.TenantJourneyService.Complete:output_type -> csprng.tenant.v1.CompleteResponse
+	17, // 41: csprng.tenant.v1.TenantJourneyService.Retry:output_type -> csprng.tenant.v1.RetryResponse
+	19, // 42: csprng.tenant.v1.TenantJourneyService.CreateInvitation:output_type -> csprng.tenant.v1.CreateInvitationResponse
+	21, // 43: csprng.tenant.v1.TenantJourneyService.ListInvitations:output_type -> csprng.tenant.v1.ListInvitationsResponse
+	23, // 44: csprng.tenant.v1.TenantJourneyService.ResolvePendingInvite:output_type -> csprng.tenant.v1.ResolvePendingInviteResponse
+	26, // 45: csprng.tenant.v1.TenantJourneyService.GetPendingAdminInvites:output_type -> csprng.tenant.v1.GetPendingAdminInvitesResponse
+	28, // 46: csprng.tenant.v1.TenantJourneyService.AcceptInvitation:output_type -> csprng.tenant.v1.AcceptInvitationResponse
+	30, // 47: csprng.tenant.v1.TenantJourneyService.DeclineInvitation:output_type -> csprng.tenant.v1.DeclineInvitationResponse
+	32, // 48: csprng.tenant.v1.TenantJourneyService.CreatePaymentSetupIntent:output_type -> csprng.tenant.v1.CreatePaymentSetupIntentResponse
+	34, // 49: csprng.tenant.v1.TenantJourneyService.SavePaymentMethod:output_type -> csprng.tenant.v1.SavePaymentMethodResponse
+	36, // 50: csprng.tenant.v1.TenantJourneyService.UpdateCustomerDetails:output_type -> csprng.tenant.v1.UpdateCustomerDetailsResponse
+	38, // 51: csprng.tenant.v1.TenantJourneyService.ValidateBootstrap:output_type -> csprng.tenant.v1.ValidateBootstrapResponse
+	35, // [35:52] is the sub-list for method output_type
+	18, // [18:35] is the sub-list for method input_type
+	18, // [18:18] is the sub-list for extension type_name
+	18, // [18:18] is the sub-list for extension extendee
+	0,  // [0:18] is the sub-list for field type_name
 }
 
 func init() { file_csprng_tenant_v1_tenant_proto_init() }
@@ -1640,14 +2860,18 @@ func file_csprng_tenant_v1_tenant_proto_init() {
 	if File_csprng_tenant_v1_tenant_proto != nil {
 		return
 	}
+	file_csprng_tenant_v1_tenant_proto_msgTypes[0].OneofWrappers = []any{}
 	file_csprng_tenant_v1_tenant_proto_msgTypes[9].OneofWrappers = []any{}
+	file_csprng_tenant_v1_tenant_proto_msgTypes[30].OneofWrappers = []any{}
+	file_csprng_tenant_v1_tenant_proto_msgTypes[32].OneofWrappers = []any{}
+	file_csprng_tenant_v1_tenant_proto_msgTypes[34].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_csprng_tenant_v1_tenant_proto_rawDesc), len(file_csprng_tenant_v1_tenant_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   38,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

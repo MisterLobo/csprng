@@ -48,7 +48,7 @@ These tickets were cut independently and need a common parent to coordinate sequ
 | [TKT-239](TKT-239-jwt-validator-rotation-rehearsal.md) | §3 JWT profile | Validator-rotation rehearsal log + dual-issuance window/removal runbook | draft |
 | [TKT-240](TKT-240-migration-trigger-gates.md) | §4 Migration trigger thresholds | Sustained counts + runbook-rehearsal record | draft |
 | [TKT-241](TKT-241-hsm-custody-rehearsal.md) | §5 HSM custody | Custody-rehearsal log + audit-trail design | draft |
-| [TKT-242](TKT-242-passkey-device-matrix-recovery.md) | §6 Passkey policy | Device-matrix test report + recovery-kit flow review | draft |
+| [TKT-242](TKT-242-passkey-device-matrix-recovery.md) | §6 Passkey policy | Device-matrix test report + recovery-kit flow review | done |
 | [TKT-243](TKT-243-enrollment-revocation-sizing.md) | §7 Enrollment-revocation | Load-tested sizing report + offboard-rehearsal record | draft |
 
 ## Dependency chain

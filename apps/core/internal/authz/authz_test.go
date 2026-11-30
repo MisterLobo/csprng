@@ -270,7 +270,7 @@ func validClaims(subject, tenant string, roles []string) Claims {
 func TestValidateClaimsHappyPath(t *testing.T) {
 	secret := []byte("phase1-test-secret-please-rotate")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestValidateClaimsHappyPath(t *testing.T) {
 func TestValidateClaimsMissingSubject(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("", "t_9f3k", []string{string(RoleOrgAdmin)})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -318,7 +318,7 @@ func TestValidateClaimsMissingSubject(t *testing.T) {
 func TestValidateClaimsMissingTenantIDForNonB1(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "", []string{string(RoleOrgAdmin)})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestValidateClaimsMissingTenantIDForNonB1(t *testing.T) {
 func TestValidateClaimsB1TenantIDOptional(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_root", "", []string{string(RoleB1PlatformAdmin)})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestValidateClaimsWrongAudience(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
 	c.Audience = []string{"other.service"}
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -381,7 +381,7 @@ func TestValidateClaimsExpired(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
 	c.Expiry = time.Now().Add(-1 * time.Minute).Unix()
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -402,7 +402,7 @@ func TestValidateClaimsExpired(t *testing.T) {
 func TestValidateClaimsTamperedSignature(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -435,7 +435,7 @@ func TestValidateClaimsTamperedSignature(t *testing.T) {
 func TestValidateClaimsWrongSecret(t *testing.T) {
 	signing := []byte("phase1-old-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
-	raw, err := MintClaims(c, signing)
+	raw, err := MintClaims(c, signing, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -457,7 +457,7 @@ func TestValidateClaimsBadKidRejected(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
 	c.Kid = "unknown-kid"
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -491,7 +491,7 @@ func TestValidateClaimsMissingIssuer(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin)})
 	c.Issuer = ""
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestValidateClaimsMissingIssuer(t *testing.T) {
 func TestValidateClaimsUnknownRoleInList(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", []string{string(RoleOrgAdmin), "ghost.role"})
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}
@@ -541,7 +541,7 @@ func TestValidateClaimsUnknownRoleInList(t *testing.T) {
 func TestValidateClaimsEmptyRoles(t *testing.T) {
 	secret := []byte("phase1-test-secret")
 	c := validClaims("u_alice", "t_9f3k", nil)
-	raw, err := MintClaims(c, secret)
+	raw, err := MintClaims(c, secret, nil)
 	if err != nil {
 		t.Fatalf("MintClaims: %v", err)
 	}

@@ -19,15 +19,23 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	TenantJourneyService_SlugAvailable_FullMethodName    = "/csprng.tenant.v1.TenantJourneyService/SlugAvailable"
-	TenantJourneyService_CreateTenant_FullMethodName     = "/csprng.tenant.v1.TenantJourneyService/CreateTenant"
-	TenantJourneyService_GetTenant_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/GetTenant"
-	TenantJourneyService_PatchTenant_FullMethodName      = "/csprng.tenant.v1.TenantJourneyService/PatchTenant"
-	TenantJourneyService_GetStatus_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/GetStatus"
-	TenantJourneyService_Complete_FullMethodName         = "/csprng.tenant.v1.TenantJourneyService/Complete"
-	TenantJourneyService_Retry_FullMethodName            = "/csprng.tenant.v1.TenantJourneyService/Retry"
-	TenantJourneyService_CreateInvitation_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/CreateInvitation"
-	TenantJourneyService_ListInvitations_FullMethodName  = "/csprng.tenant.v1.TenantJourneyService/ListInvitations"
+	TenantJourneyService_SlugAvailable_FullMethodName            = "/csprng.tenant.v1.TenantJourneyService/SlugAvailable"
+	TenantJourneyService_CreateTenant_FullMethodName             = "/csprng.tenant.v1.TenantJourneyService/CreateTenant"
+	TenantJourneyService_GetTenant_FullMethodName                = "/csprng.tenant.v1.TenantJourneyService/GetTenant"
+	TenantJourneyService_PatchTenant_FullMethodName              = "/csprng.tenant.v1.TenantJourneyService/PatchTenant"
+	TenantJourneyService_GetStatus_FullMethodName                = "/csprng.tenant.v1.TenantJourneyService/GetStatus"
+	TenantJourneyService_Complete_FullMethodName                 = "/csprng.tenant.v1.TenantJourneyService/Complete"
+	TenantJourneyService_Retry_FullMethodName                    = "/csprng.tenant.v1.TenantJourneyService/Retry"
+	TenantJourneyService_CreateInvitation_FullMethodName         = "/csprng.tenant.v1.TenantJourneyService/CreateInvitation"
+	TenantJourneyService_ListInvitations_FullMethodName          = "/csprng.tenant.v1.TenantJourneyService/ListInvitations"
+	TenantJourneyService_ResolvePendingInvite_FullMethodName     = "/csprng.tenant.v1.TenantJourneyService/ResolvePendingInvite"
+	TenantJourneyService_GetPendingAdminInvites_FullMethodName   = "/csprng.tenant.v1.TenantJourneyService/GetPendingAdminInvites"
+	TenantJourneyService_AcceptInvitation_FullMethodName         = "/csprng.tenant.v1.TenantJourneyService/AcceptInvitation"
+	TenantJourneyService_DeclineInvitation_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/DeclineInvitation"
+	TenantJourneyService_CreatePaymentSetupIntent_FullMethodName = "/csprng.tenant.v1.TenantJourneyService/CreatePaymentSetupIntent"
+	TenantJourneyService_SavePaymentMethod_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/SavePaymentMethod"
+	TenantJourneyService_UpdateCustomerDetails_FullMethodName    = "/csprng.tenant.v1.TenantJourneyService/UpdateCustomerDetails"
+	TenantJourneyService_ValidateBootstrap_FullMethodName        = "/csprng.tenant.v1.TenantJourneyService/ValidateBootstrap"
 )
 
 // TenantJourneyServiceClient is the client API for TenantJourneyService service.
@@ -83,6 +91,70 @@ type TenantJourneyServiceClient interface {
 	CreateInvitation(ctx context.Context, in *CreateInvitationRequest, opts ...grpc.CallOption) (*CreateInvitationResponse, error)
 	// GET /v1/tenants/{slug}/invitations. Token-free views.
 	ListInvitations(ctx context.Context, in *ListInvitationsRequest, opts ...grpc.CallOption) (*ListInvitationsResponse, error)
+	// TKT-277j: resolve one pending admin invite by its raw token.
+	// Core decrypts the bound email server-side via Transit `pii-email`
+	// and returns the record fields; the plaintext token is never logged
+	// and is not present in this response. Unknown/expired tokens are
+	// NOT_FOUND (consumed rows are destroyed at accept, so absence is
+	// consumed). Mesh-internal ops→core hop only.
+	ResolvePendingInvite(ctx context.Context, in *ResolvePendingInviteRequest, opts ...grpc.CallOption) (*ResolvePendingInviteResponse, error)
+	// TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+	// so the Ops adapter can poll and register them at startup + every
+	// 5 minutes. Each item carries the raw Token for Ops-side HashToken
+	// keying only (never persisted or logged); Email is decrypted
+	// server-side per row. No Consumed field: absence IS consumed.
+	GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error)
+	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+	AcceptInvitation(ctx context.Context, in *AcceptInvitationRequest, opts ...grpc.CallOption) (*AcceptInvitationResponse, error)
+	// TKT-331j: record an invite decline for the org-member path.
+	// Thin carrier over authz.DeclineInvite (existing semantics,
+	// unchanged): the channel is resolved from the pending row's tenant
+	// slug server-side, never supplied by the caller. No bootstrap
+	// session: mesh-internal, token-authorized (same posture as
+	// ResolvePendingInvite / AcceptInvitation). The token is never
+	// logged. Denial collapses to InvalidArgument.
+	DeclineInvitation(ctx context.Context, in *DeclineInvitationRequest, opts ...grpc.CallOption) (*DeclineInvitationResponse, error)
+	// TKT-316g: first-admin payment step — create a SetupIntent for the
+	// tenant-bound platform customer. Tenant-origin `b2.org_admin` of the
+	// addressed tenant AND tenant stage ∈ {wizard_in_progress,
+	// provisioning} — otherwise the RPC refuses fail-closed. The caller
+	// (the page) mints one stable idempotency_key per save intent and
+	// reuses it on every retry; core passes it verbatim to the Stripe
+	// edge as the request-level Idempotency-Key. The returned
+	// client_secret is never logged. Mesh-internal ops→core hop.
+	CreatePaymentSetupIntent(ctx context.Context, in *CreatePaymentSetupIntentRequest, opts ...grpc.CallOption) (*CreatePaymentSetupIntentResponse, error)
+	// TKT-316g: first-admin payment step — record the confirmed payment
+	// method on the tenant row (stores payment_method_id, patches nothing
+	// else) and fire the ordinary SaaS subscription against the
+	// operator-pinned plan read back from the tenant record: create when
+	// the tenant carries no subscription, attach/swap (UpdateSubscriptionPlan)
+	// when it does — never a second subscription on re-entry. Same window
+	// binding as CreatePaymentSetupIntent. The idempotency_key rides
+	// payload-carried end to end, never into Stripe metadata, never a log
+	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
+	// ops→core hop.
+	SavePaymentMethod(ctx context.Context, in *SavePaymentMethodRequest, opts ...grpc.CallOption) (*SavePaymentMethodResponse, error)
+	// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+	// retrieve the LIVE single-use ConfirmationToken, read the billing
+	// name/email the user entered on the Stripe Payment Element from its
+	// payment_method_preview, and update the SAME founder-minted platform
+	// Customer (D8). Called by the page BEFORE confirmSetup consumes the
+	// token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+	// crosses our wire — never the name/email (PII, Stripe only).
+	// Mesh-internal ops→core hop.
+	UpdateCustomerDetails(ctx context.Context, in *UpdateCustomerDetailsRequest, opts ...grpc.CallOption) (*UpdateCustomerDetailsResponse, error)
+	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
+	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
+	// NEVER a proto message field, never a claims payload, never a
+	// signature field. Empty request; response carries exactly the five
+	// fields {subject, jti, bound_tenant_id, expiry_unix, issued_at_unix}.
+	// Max 5s caller-side deadline, no retries, registry-wired fail-closed.
+	// Every non-parse outcome denies with Unauthenticated (the one
+	// envelope; no discrimination between malformed, expired, revoked,
+	// wrong-audience, or B2-shaped material). Mesh-internal ops→core hop;
+	// the B1 bootstrap class only — a B2-pattern credential never
+	// validates on this path and is refused wholesale (R15).
+	ValidateBootstrap(ctx context.Context, in *ValidateBootstrapRequest, opts ...grpc.CallOption) (*ValidateBootstrapResponse, error)
 }
 
 type tenantJourneyServiceClient struct {
@@ -183,6 +255,86 @@ func (c *tenantJourneyServiceClient) ListInvitations(ctx context.Context, in *Li
 	return out, nil
 }
 
+func (c *tenantJourneyServiceClient) ResolvePendingInvite(ctx context.Context, in *ResolvePendingInviteRequest, opts ...grpc.CallOption) (*ResolvePendingInviteResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolvePendingInviteResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_ResolvePendingInvite_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) GetPendingAdminInvites(ctx context.Context, in *GetPendingAdminInvitesRequest, opts ...grpc.CallOption) (*GetPendingAdminInvitesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPendingAdminInvitesResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_GetPendingAdminInvites_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) AcceptInvitation(ctx context.Context, in *AcceptInvitationRequest, opts ...grpc.CallOption) (*AcceptInvitationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AcceptInvitationResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_AcceptInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) DeclineInvitation(ctx context.Context, in *DeclineInvitationRequest, opts ...grpc.CallOption) (*DeclineInvitationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeclineInvitationResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_DeclineInvitation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) CreatePaymentSetupIntent(ctx context.Context, in *CreatePaymentSetupIntentRequest, opts ...grpc.CallOption) (*CreatePaymentSetupIntentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreatePaymentSetupIntentResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_CreatePaymentSetupIntent_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) SavePaymentMethod(ctx context.Context, in *SavePaymentMethodRequest, opts ...grpc.CallOption) (*SavePaymentMethodResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SavePaymentMethodResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_SavePaymentMethod_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) UpdateCustomerDetails(ctx context.Context, in *UpdateCustomerDetailsRequest, opts ...grpc.CallOption) (*UpdateCustomerDetailsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateCustomerDetailsResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_UpdateCustomerDetails_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *tenantJourneyServiceClient) ValidateBootstrap(ctx context.Context, in *ValidateBootstrapRequest, opts ...grpc.CallOption) (*ValidateBootstrapResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ValidateBootstrapResponse)
+	err := c.cc.Invoke(ctx, TenantJourneyService_ValidateBootstrap_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // TenantJourneyServiceServer is the server API for TenantJourneyService service.
 // All implementations must embed UnimplementedTenantJourneyServiceServer
 // for forward compatibility.
@@ -236,6 +388,70 @@ type TenantJourneyServiceServer interface {
 	CreateInvitation(context.Context, *CreateInvitationRequest) (*CreateInvitationResponse, error)
 	// GET /v1/tenants/{slug}/invitations. Token-free views.
 	ListInvitations(context.Context, *ListInvitationsRequest) (*ListInvitationsResponse, error)
+	// TKT-277j: resolve one pending admin invite by its raw token.
+	// Core decrypts the bound email server-side via Transit `pii-email`
+	// and returns the record fields; the plaintext token is never logged
+	// and is not present in this response. Unknown/expired tokens are
+	// NOT_FOUND (consumed rows are destroyed at accept, so absence is
+	// consumed). Mesh-internal ops→core hop only.
+	ResolvePendingInvite(context.Context, *ResolvePendingInviteRequest) (*ResolvePendingInviteResponse, error)
+	// TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+	// so the Ops adapter can poll and register them at startup + every
+	// 5 minutes. Each item carries the raw Token for Ops-side HashToken
+	// keying only (never persisted or logged); Email is decrypted
+	// server-side per row. No Consumed field: absence IS consumed.
+	GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error)
+	// TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+	AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error)
+	// TKT-331j: record an invite decline for the org-member path.
+	// Thin carrier over authz.DeclineInvite (existing semantics,
+	// unchanged): the channel is resolved from the pending row's tenant
+	// slug server-side, never supplied by the caller. No bootstrap
+	// session: mesh-internal, token-authorized (same posture as
+	// ResolvePendingInvite / AcceptInvitation). The token is never
+	// logged. Denial collapses to InvalidArgument.
+	DeclineInvitation(context.Context, *DeclineInvitationRequest) (*DeclineInvitationResponse, error)
+	// TKT-316g: first-admin payment step — create a SetupIntent for the
+	// tenant-bound platform customer. Tenant-origin `b2.org_admin` of the
+	// addressed tenant AND tenant stage ∈ {wizard_in_progress,
+	// provisioning} — otherwise the RPC refuses fail-closed. The caller
+	// (the page) mints one stable idempotency_key per save intent and
+	// reuses it on every retry; core passes it verbatim to the Stripe
+	// edge as the request-level Idempotency-Key. The returned
+	// client_secret is never logged. Mesh-internal ops→core hop.
+	CreatePaymentSetupIntent(context.Context, *CreatePaymentSetupIntentRequest) (*CreatePaymentSetupIntentResponse, error)
+	// TKT-316g: first-admin payment step — record the confirmed payment
+	// method on the tenant row (stores payment_method_id, patches nothing
+	// else) and fire the ordinary SaaS subscription against the
+	// operator-pinned plan read back from the tenant record: create when
+	// the tenant carries no subscription, attach/swap (UpdateSubscriptionPlan)
+	// when it does — never a second subscription on re-entry. Same window
+	// binding as CreatePaymentSetupIntent. The idempotency_key rides
+	// payload-carried end to end, never into Stripe metadata, never a log
+	// line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
+	// ops→core hop.
+	SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error)
+	// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+	// retrieve the LIVE single-use ConfirmationToken, read the billing
+	// name/email the user entered on the Stripe Payment Element from its
+	// payment_method_preview, and update the SAME founder-minted platform
+	// Customer (D8). Called by the page BEFORE confirmSetup consumes the
+	// token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+	// crosses our wire — never the name/email (PII, Stripe only).
+	// Mesh-internal ops→core hop.
+	UpdateCustomerDetails(context.Context, *UpdateCustomerDetailsRequest) (*UpdateCustomerDetailsResponse, error)
+	// TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
+	// bootstrap credential riding `authorization: Bearer …` gRPC metadata —
+	// NEVER a proto message field, never a claims payload, never a
+	// signature field. Empty request; response carries exactly the five
+	// fields {subject, jti, bound_tenant_id, expiry_unix, issued_at_unix}.
+	// Max 5s caller-side deadline, no retries, registry-wired fail-closed.
+	// Every non-parse outcome denies with Unauthenticated (the one
+	// envelope; no discrimination between malformed, expired, revoked,
+	// wrong-audience, or B2-shaped material). Mesh-internal ops→core hop;
+	// the B1 bootstrap class only — a B2-pattern credential never
+	// validates on this path and is refused wholesale (R15).
+	ValidateBootstrap(context.Context, *ValidateBootstrapRequest) (*ValidateBootstrapResponse, error)
 	mustEmbedUnimplementedTenantJourneyServiceServer()
 }
 
@@ -272,6 +488,30 @@ func (UnimplementedTenantJourneyServiceServer) CreateInvitation(context.Context,
 }
 func (UnimplementedTenantJourneyServiceServer) ListInvitations(context.Context, *ListInvitationsRequest) (*ListInvitationsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListInvitations not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) ResolvePendingInvite(context.Context, *ResolvePendingInviteRequest) (*ResolvePendingInviteResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolvePendingInvite not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) GetPendingAdminInvites(context.Context, *GetPendingAdminInvitesRequest) (*GetPendingAdminInvitesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPendingAdminInvites not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) AcceptInvitation(context.Context, *AcceptInvitationRequest) (*AcceptInvitationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AcceptInvitation not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) DeclineInvitation(context.Context, *DeclineInvitationRequest) (*DeclineInvitationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeclineInvitation not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) CreatePaymentSetupIntent(context.Context, *CreatePaymentSetupIntentRequest) (*CreatePaymentSetupIntentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePaymentSetupIntent not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) SavePaymentMethod(context.Context, *SavePaymentMethodRequest) (*SavePaymentMethodResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SavePaymentMethod not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) UpdateCustomerDetails(context.Context, *UpdateCustomerDetailsRequest) (*UpdateCustomerDetailsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateCustomerDetails not implemented")
+}
+func (UnimplementedTenantJourneyServiceServer) ValidateBootstrap(context.Context, *ValidateBootstrapRequest) (*ValidateBootstrapResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ValidateBootstrap not implemented")
 }
 func (UnimplementedTenantJourneyServiceServer) mustEmbedUnimplementedTenantJourneyServiceServer() {}
 func (UnimplementedTenantJourneyServiceServer) testEmbeddedByValue()                              {}
@@ -456,6 +696,150 @@ func _TenantJourneyService_ListInvitations_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _TenantJourneyService_ResolvePendingInvite_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolvePendingInviteRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).ResolvePendingInvite(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_ResolvePendingInvite_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).ResolvePendingInvite(ctx, req.(*ResolvePendingInviteRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_GetPendingAdminInvites_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPendingAdminInvitesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).GetPendingAdminInvites(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_GetPendingAdminInvites_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).GetPendingAdminInvites(ctx, req.(*GetPendingAdminInvitesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_AcceptInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AcceptInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).AcceptInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_AcceptInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).AcceptInvitation(ctx, req.(*AcceptInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_DeclineInvitation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeclineInvitationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).DeclineInvitation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_DeclineInvitation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).DeclineInvitation(ctx, req.(*DeclineInvitationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_CreatePaymentSetupIntent_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePaymentSetupIntentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).CreatePaymentSetupIntent(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_CreatePaymentSetupIntent_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).CreatePaymentSetupIntent(ctx, req.(*CreatePaymentSetupIntentRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_SavePaymentMethod_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SavePaymentMethodRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).SavePaymentMethod(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_SavePaymentMethod_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).SavePaymentMethod(ctx, req.(*SavePaymentMethodRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_UpdateCustomerDetails_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateCustomerDetailsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).UpdateCustomerDetails(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_UpdateCustomerDetails_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).UpdateCustomerDetails(ctx, req.(*UpdateCustomerDetailsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _TenantJourneyService_ValidateBootstrap_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ValidateBootstrapRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(TenantJourneyServiceServer).ValidateBootstrap(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: TenantJourneyService_ValidateBootstrap_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(TenantJourneyServiceServer).ValidateBootstrap(ctx, req.(*ValidateBootstrapRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // TenantJourneyService_ServiceDesc is the grpc.ServiceDesc for TenantJourneyService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -498,6 +882,38 @@ var TenantJourneyService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListInvitations",
 			Handler:    _TenantJourneyService_ListInvitations_Handler,
+		},
+		{
+			MethodName: "ResolvePendingInvite",
+			Handler:    _TenantJourneyService_ResolvePendingInvite_Handler,
+		},
+		{
+			MethodName: "GetPendingAdminInvites",
+			Handler:    _TenantJourneyService_GetPendingAdminInvites_Handler,
+		},
+		{
+			MethodName: "AcceptInvitation",
+			Handler:    _TenantJourneyService_AcceptInvitation_Handler,
+		},
+		{
+			MethodName: "DeclineInvitation",
+			Handler:    _TenantJourneyService_DeclineInvitation_Handler,
+		},
+		{
+			MethodName: "CreatePaymentSetupIntent",
+			Handler:    _TenantJourneyService_CreatePaymentSetupIntent_Handler,
+		},
+		{
+			MethodName: "SavePaymentMethod",
+			Handler:    _TenantJourneyService_SavePaymentMethod_Handler,
+		},
+		{
+			MethodName: "UpdateCustomerDetails",
+			Handler:    _TenantJourneyService_UpdateCustomerDetails_Handler,
+		},
+		{
+			MethodName: "ValidateBootstrap",
+			Handler:    _TenantJourneyService_ValidateBootstrap_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

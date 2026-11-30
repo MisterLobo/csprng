@@ -1,0 +1,50 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:42:30Z",
+    "endpoint_or_event": "GET http://localhost:3000/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/checkout?_rsc=1f689",
+    "payload_or_excerpt": "200; Continue to payment link clicked on /bookings; checkout renders heading Complete your payment, Secure payment input frame (Stripe Payment Element iframe) and Save payment method",
+    "source": "reqid=394; before.snapshot.txt / after.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:43:02Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/booking/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/payment/setup-intent",
+    "payload_or_excerpt": "201 x2; response {\"clientSecret\":\"seti_1Uh5ZSHMAa8GfovOfNRNNPCz_secret_ViWcHKkp5J5GY6SzxmBiIWqAjIBiYSV\"}",
+    "source": "reqid=402,403; setup-intent.request.network-request / setup-intent.response.network-response"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:43:02Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/booking/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/payment/context",
+    "payload_or_excerpt": "404 x2; {\"message\":\"Cannot GET /api/v1/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/payment/context\",\"error\":\"Not Found\",\"statusCode\":404}",
+    "source": "reqid=422,423; payment-context-404.response.network-response; console msgid=48,51"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->stripe",
+    "timestamp": "2026-11-29T10:43:03Z",
+    "endpoint_or_event": "POST https://r.stripe.com/b (Stripe telemetry, multiple)",
+    "payload_or_excerpt": "200; Stripe.js / Payment Element telemetry frames, no card data entered and no charge made",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=473-519"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->stripe",
+    "timestamp": "2026-11-29T10:43:03Z",
+    "endpoint_or_event": "GET https://js.stripe.com/v3/.deploy_status_henson.json",
+    "payload_or_excerpt": "200; Stripe.js asset/deploy status",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=476,485"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:43:02Z",
+    "endpoint_or_event": "Payment context route absent",
+    "payload_or_excerpt": "apps/web/src/lib/booking/checkout.ts:283 calls /bookings/<id>/payment/context; no gateway GET route exists for /api/v1/bookings/<id>/payment/context, which returns Nest's 404 Not Found body recorded above",
+    "source": "read-only grep of apps/web/src/lib/booking/checkout.ts:283 and apps/web/src/app/api/booking/[...path]/route.ts:102-106; runtime 404 body from reqid=422 response file"
+  }
+]

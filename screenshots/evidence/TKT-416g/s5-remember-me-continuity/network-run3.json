@@ -1,0 +1,90 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T21:08:53+08:00 (local clock at capture; response header not read)",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (pre-registration, reqid=49)",
+    "payload_or_excerpt": "401; generic denial before any session existed. Not the expiry discriminator.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=49"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T21:09:0x+08:00 (local clock minute at capture; response header not read)",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (fresh test/dev account, step 1, reqid=52)",
+    "payload_or_excerpt": "200; OPAQUE registration request accepted for proof.rememberme.run3.1795957733@example.com.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=52"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T21:09:0x+08:00 (local clock minute at capture; response header not read)",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (fresh test/dev account, step 2, reqid=53)",
+    "payload_or_excerpt": "200; OPAQUE record stored; browser redirected to /auth/login.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=53"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T21:09:1x+08:00 (local clock minute at capture; response header not read)",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/login (fresh test/dev account, steps 1 and 2, reqid=65, reqid=66)",
+    "payload_or_excerpt": "200 twice; Gateway issued the Core access JWT for sub d3fde752-3a80-4c63-46ce-5d517d7289eb.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=65,66"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "Sun, 29 Nov 2026 13:09:13 GMT (= 2026-11-29T21:09:13+08:00)",
+    "endpoint_or_event": "POST http://localhost:3000/api/auth/session (remember-me sign-in, reqid=67)",
+    "payload_or_excerpt": "200; request body contained the Core JWT (omitted), remember:true and the refresh JWT (omitted). Response body {\"stored\":true}. Set-Cookie response headers verbatim (token values omitted): csprng_auth_token=<JWT omitted>; Path=/; HttpOnly; SameSite=lax AND csprng_refresh_token=<JWT omitted>; Path=/api/auth; HttpOnly; SameSite=lax — refresh cookie present and HttpOnly because remember=true. JWT claims observed: iat=1795957753, exp=1795957843 (90s apart), sub=d3fde752-3a80-4c63-46ce-5d517d7289eb, sid=8ef7d0be-ece5-4db2-b92f-805470f79137, tenant_id=adc32ffc-236a-4265-a403-32f1fbc3e3b5.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=67; response header date Sun, 29 Nov 2026 13:09:13 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "2026-11-29T21:09:1x+08:00 (local clock minute at capture; response header not read)",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/validate (dashboard JWT validation, reqid=83, reqid=84)",
+    "payload_or_excerpt": "200; Gateway validated the access JWT and returned subject d3fde752-3a80-4c63-46ce-5d517d7289eb with role c.consumer.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=83,84; dashboard-run3.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T21:11:02+08:00 (document landing reqid=88; no header read)",
+    "endpoint_or_event": "GET http://localhost:3000/auth/login?reason=unauthorized (post-reload document, reqid=88)",
+    "payload_or_excerpt": "200; rendered 'Welcome Back' with a sign-in form — the post-expiry landing, NOT the authenticated dashboard.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=88; after-run3.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "Sun, 29 Nov 2026 13:11:02 GMT (= 2026-11-29T21:11:02+08:00)",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (genuinely expired protected hop, reqid=114)",
+    "payload_or_excerpt": "401; response body exactly {\"authenticated\":false,\"code\":\"access_token_expired\",\"message\":\"Session expired or invalid. Please sign in again.\"}. This is the exact discriminator code: access_token_expired. The request Cookie header carried both csprng_refresh_token and the expired csprng_auth_token.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=114; response header date Sun, 29 Nov 2026 13:11:02 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "Sun, 29 Nov 2026 13:11:03 GMT (= 2026-11-29T21:11:03+08:00)",
+    "endpoint_or_event": "POST http://localhost:3000/api/auth/refresh (BFF same-origin, reqid=115)",
+    "payload_or_excerpt": "401; response body exactly {\"code\":\"unauthenticated\",\"message\":\"Session expired or invalid. Please sign in again.\"}. Content-length 0. The csprng_refresh_token cookie was present and sent in this request's Cookie header. This is the ONLY refresh POST in the entire run — the refresh endpoint appears exactly once in this transcript.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=115; response header date Sun, 29 Nov 2026 13:11:03 GMT"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "Sun, 29 Nov 2026 13:11:03 GMT (= 2026-11-29T21:11:03+08:00)",
+    "endpoint_or_event": "DELETE http://localhost:3000/api/auth/session (session teardown, reqid=116)",
+    "payload_or_excerpt": "200; response body exactly {\"cleared\":true}. Set-Cookie cleared both cookies: csprng_auth_token=; Path=/; Max-Age=0; HttpOnly; SameSite=lax and csprng_refresh_token=; Path=/api/auth; Max-Age=0; HttpOnly; SameSite=lax. No authenticated session rehydration followed.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=116; response header date Sun, 29 Nov 2026 13:11:03 GMT"
+  },
+  {
+    "protocol": "OBSERVATION",
+    "direction": "browser->DOM",
+    "timestamp": "2026-11-29T21:11:0x+08:00 (local clock at capture)",
+    "endpoint_or_event": "Session-after state (evaluate_script on the post-reload page)",
+    "payload_or_excerpt": "{\"href\":\"http://localhost:3000/auth/login?reason=unauthorized\",\"hasProtectedMarker\":false,\"hasSignInForm\":true,...} — no 'Protected Route Active', no sign-in-form absence; the user is logged out. This is the decisive FAIL observation, recorded verbatim and not synthesized.",
+    "source": "chrome-devtools-nomedia evaluate_script; after-run3.snapshot.txt; messages-run3.txt"
+  }
+]

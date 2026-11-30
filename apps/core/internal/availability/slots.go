@@ -234,6 +234,17 @@ func nextDateString(date string) string {
 	return parsed.AddDate(0, 0, 1).Format("2006-01-02")
 }
 
+// BookingMarkerInactive reports whether a booking marker row's status
+// belongs to the inactive classes (cancelled, expired, released, …) that
+// do NOT hold a slot. It is the exported delegate of this package's
+// single status classifier (bookingInactive): a consumer outside this
+// package — the production slot checker in the wiring layer per ADR-039
+// D20 — must read the SAME status list instead of carrying a copy that
+// would drift from the query view. TKT-302.
+func BookingMarkerInactive(status string) bool {
+	return bookingInactive(status)
+}
+
 func bookingInactive(status string) bool {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "cancelled", "canceled", "expired", "released", "rejected", "no-show", "no_show":

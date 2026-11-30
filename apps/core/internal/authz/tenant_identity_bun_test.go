@@ -87,7 +87,7 @@ func TestBunTenantIdentitySQLShapes(t *testing.T) {
 	tenantOnly := map[string]string{
 		"select ident by sub":      render(selectTenantIdentBySubSQL, "sub_01"),
 		"select ident by user":     render(selectTenantIdentByUserSQL, uuid.New()),
-		"insert tenant user":       render(insertTenantUserSQL, uuid.New(), "Alice"),
+		"insert tenant user":       render(insertTenantUserSQL, uuid.New()),
 		"insert tenant ident":      render(insertTenantIdentSQL, "sub_01", uuid.New(), []byte("rec")),
 		"insert tenant membership": render(insertTenantMembershipSQL, uuid.New(), "c.consumer"),
 		"select tenant roles":      render(selectTenantRolesSQL, uuid.New()),

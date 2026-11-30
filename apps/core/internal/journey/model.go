@@ -10,23 +10,80 @@ package journey
 import (
 	"strings"
 	"time"
+
+	"github.com/csprng/core/internal/feetypes"
 )
+
+// Booking-fee closed option sets (TKT-316f R5, ADR-012f D4). The types and
+// byte values live ONCE in the leaf package internal/feetypes so the
+// canonical Bun model and journey can both name them without an import cycle
+// (models cannot import journey). These aliases keep every journey call site
+// byte-identical; Valid() comes with the aliased type, Parse* are thin
+// forwarders. The DB keeps plain TEXT columns with no CHECK — the journey
+// service is the sole fail-closed validator.
+type FeeApplication = feetypes.FeeApplication
+type FeeKind = feetypes.FeeKind
+
+const (
+	FeeApplicationCommission = feetypes.FeeApplicationCommission
+	FeeApplicationSurcharge  = feetypes.FeeApplicationSurcharge
+	FeeKindFixed             = feetypes.FeeKindFixed
+	FeeKindPercent           = feetypes.FeeKindPercent
+)
+
+func ParseFeeApplication(s string) (FeeApplication, bool) {
+	return feetypes.ParseFeeApplication(s)
+}
+
+func ParseFeeKind(s string) (FeeKind, bool) {
+	return feetypes.ParseFeeKind(s)
+}
+
+const (
+	defaultFeeApplication = string(FeeApplicationCommission)
+	defaultFeeKind        = string(FeeKindPercent)
+	// ADR-012f D1/D2/F1: one int64 INTEGER MINOR-UNIT value for both modes.
+	// fixed bound 999,999,999.99 -> 99999999999; percent bound 100.00%
+	// -> 10000 hundredths. Zero is a real value, not an unset sentinel.
+	defaultFeeValue    int64 = 0
+	maxFeeValueFixed   int64 = 99999999999
+	maxFeeValuePercent int64 = 10000
+)
+
+// orDefault maps a zero-value persisted cell to its TKT-316f default.
+// A fresh/legacy row with no fee application/kind reads as the no-fee
+// tenant. FeeValue is NOT passed here: its integer zero is a real value.
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
 
 // Tenant is the service-level tenant entity: one public.tenants row.
 // ID is the canonical identity (UUID string); Slug is the
 // user-facing lookup key resolved at the boundary, never joined by.
 type Tenant struct {
-	ID         string
-	Slug       string
-	Subdomain  string
-	Name       string
-	SchemaName string
-	Status     TenantStatus
-	Plan       string
-	Industry   string
-	Timezone   string
-	Currency   string
-	Website    string
+	ID              string
+	Slug            string
+	Subdomain       string
+	Name            string
+	SchemaName      string
+	Status          TenantStatus
+	Plan            string
+	Industry        string
+	RequirementList string
+	IndustrySource  string
+	Timezone        string
+	Currency        string
+	Website         string
+	// Class is the tenant-class discriminant (TKT-316z R11): 1 =
+	// tenant-as-org, 2 = tenant-market-operator; nil for a
+	// legacy/out-of-lane row (the persisted column is nullable —
+	// F-DISPATCH-2 forbids a DB CHECK/NOT NULL gate). Wired from
+	// CreateTenantRequest.Class at create; carried to the Bun row by
+	// toDBTenant and read back by fromDBTenant.
+	Class *int
 	// AdminEmail is the wizard founder's contact address (000036,
 	// TKT-125n): validated at CreateTenant, persisted on the row, and
 	// carried onto the TenantRef seam by Complete/RetryTenant as the
@@ -35,6 +92,27 @@ type Tenant struct {
 	AdminEmail string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	// SaaS subscription projection cells (000048, TKT-316h).
+	// SubscriptionID is the Stripe Subscription anchor
+	// (sub_…-class); SubscriptionStatus the mapped provider state.
+	// Both are mask-only: never serialized into Detail(), never
+	// logged, never read at an admission seam. Detail() projects
+	// presence only.
+	SubscriptionID     *string
+	SubscriptionStatus *string
+	// PaymentMethodID is the opaque pm_…-class payment-method anchor
+	// (000049, TKT-316g). Mask-only: never serialized into Detail(),
+	// never logged, never read at an admission seam. Detail() projects
+	// presence only.
+	PaymentMethodID *string
+	// Booking-fee policy (TKT-316f, revised under ADR-012f): application
+	// mode × value kind × int64 integer-minor-unit value. Carried to/from
+	// the Bun row by the store adapter and projected onto TenantDetail by
+	// Detail(). FeeValue is currency minor units for fixed and hundredths
+	// of a percent for percent; never a string or float.
+	FeeApplication string
+	FeeKind        string
+	FeeValue       int64
 }
 
 // CanTransition reports whether the frozen state machine
@@ -51,18 +129,24 @@ func CanTransition(from, to TenantStatus) bool {
 // Detail projects the frozen TenantDetail wire shape.
 func (t *Tenant) Detail() TenantDetail {
 	return TenantDetail{
-		ID:         t.ID,
-		Slug:       t.Slug,
-		Name:       t.Name,
-		Status:     t.Status,
-		Plan:       t.Plan,
-		Industry:   t.Industry,
-		Timezone:   t.Timezone,
-		Currency:   t.Currency,
-		Website:    t.Website,
-		SchemaName: t.SchemaName,
-		CreatedAt:  t.CreatedAt,
-		UpdatedAt:  t.UpdatedAt,
+		ID:                   t.ID,
+		Slug:                 t.Slug,
+		Name:                 t.Name,
+		Status:               t.Status,
+		Plan:                 t.Plan,
+		Industry:             t.Industry,
+		Timezone:             t.Timezone,
+		Currency:             t.Currency,
+		Website:              t.Website,
+		SchemaName:           t.SchemaName,
+		CreatedAt:            t.CreatedAt,
+		UpdatedAt:            t.UpdatedAt,
+		Class:                t.Class,                                              // TKT-316z R11: read-side discriminant carrier (nil = legacy/out-of-lane)
+		SubscriptionPresent:  t.SubscriptionID != nil,                              // mask-only presence; raw id never crosses
+		PaymentMethodPresent: t.PaymentMethodID != nil && *t.PaymentMethodID != "", // mask-only presence; raw id never crosses
+		FeeApplication:       orDefault(t.FeeApplication, defaultFeeApplication),
+		FeeKind:              orDefault(t.FeeKind, defaultFeeKind),
+		FeeValue:             t.FeeValue,
 	}
 }
 

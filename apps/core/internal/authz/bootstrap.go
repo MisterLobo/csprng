@@ -2,12 +2,16 @@ package authz
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/openbao"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -42,8 +46,12 @@ import (
 //
 // The wire envelope is an HS256 JWT (kid-dispatched, allowlisted)
 // mirroring the Phase 1 Core mint mechanics — but with a disjoint
-// claim profile (sub + purpose + aud + exp + iat + jti; NO roles,
-// NO tenant_id), so the two credentials are never confusable.
+// claim profile (sub + purpose + aud + exp + iat + jti + roles;
+// NO tenant_id), so the two credentials are never confusable. The
+// purpose-bound `roles` claim (TKT-384) carries exactly the stamped
+// b1.platform_admin capability; it is NOT a Core JWT roles grant — the
+// dedicated purpose/aud separation still denies this token on every
+// Core auth path, and journey.Service scopes it to the bound row.
 
 // BootstrapPurposeTenantBootstrap is the `purpose` claim value
 // carried by every bootstrap registration-session credential. The
@@ -90,6 +98,20 @@ const (
 // Secret and Keys are mutually exclusive key sources: when Keys is
 // non-empty the signing/verification key is Keys[Kid] (fail-closed
 // on unknown kid); otherwise Secret is used.
+//
+// Transit is the OpenBao client for asymmetric JWT signing (TKT-309).
+// When non-nil, MintBootstrapCredential signs via the Transit sign
+// endpoint rather than HS256; the caller must ensure the Transit key
+// exists at the configured key path before calling (boot wiring does:
+// see server.bootMintTransitClient). An armed config needs NO
+// Secret/Keys — the key lives in Transit and is never consulted on
+// this path — and the kid must be DefaultBootstrapKid because the kid
+// selects the Transit key (authz.mintTransitKeyForKid); any other kid
+// fails the mint. VerificationKeyFunc carries the SPKI PEM lookup
+// for ValidateBootstrapCredential's RS256 verification, sourced from
+// the TKT-289b seam (ReadPubKeyFromValkey, core:pubkey-bootstrap);
+// HS256 verification falls back to Secret/Keys only for legacy tokens
+// minted before the asymmetric mint landed.
 type BootstrapConfig struct {
 	Issuer   string
 	Audience string
@@ -99,6 +121,13 @@ type BootstrapConfig struct {
 	TTL      time.Duration
 	Now      func() time.Time
 	Leeway   time.Duration
+	Transit  *openbao.TransitClient
+	// VerificationKeyFunc returns the verification key for the
+	// credential's `kid` header, used by ValidateBootstrapCredential
+	// for RS256 tokens when the Transit asymmetric path is armed
+	// (TKT-289b seam). It defaults to the production SPKI/Valkey
+	// KeyFunc when set by server wiring.
+	VerificationKeyFunc func(kid string) (any, error)
 }
 
 func (c BootstrapConfig) resolveIssuer() string {
@@ -168,9 +197,12 @@ func (c BootstrapConfig) bootstrapKeyFunc() func(kid string) (any, error) {
 }
 
 // bootstrapJWTClaims is the jwt/v5 mirror of the bootstrap
-// credential profile: sub + purpose + aud + iss + exp + iat + jti.
-// Deliberately NO roles and NO tenant_id — there is nothing for a
-// validator to mistake for a grant.
+// credential profile: sub + purpose + aud + iss + exp + iat + jti +
+// roles. Deliberately NO tenant_id. TKT-384 adds the purpose-bound
+// roles claim: the mint stamps exactly b1.platform_admin so the
+// capability matrix can discriminate the bootstrap leg at /complete.
+// It is NOT a Core JWT grant (the dedicated aud denies it on those
+// paths) and the journey service still scopes it to the bound row.
 type bootstrapJWTClaims struct {
 	Subject  string           `json:"sub"`
 	Purpose  string           `json:"purpose"`
@@ -179,6 +211,7 @@ type bootstrapJWTClaims struct {
 	Expiry   int64            `json:"exp,omitempty"`
 	IssuedAt int64            `json:"iat,omitempty"`
 	JTI      string           `json:"jti,omitempty"`
+	Roles    []string         `json:"roles"`
 }
 
 // GetExpirationTime implements jwt.Claims.
@@ -224,6 +257,9 @@ var (
 	errBootstrapJTI       = fmt.Errorf("%w: missing jti", ErrInvalidBootstrap)
 	errBootstrapSig       = fmt.Errorf("%w: signature invalid", ErrInvalidBootstrap)
 	errBootstrapMalformed = fmt.Errorf("%w: malformed credential", ErrInvalidBootstrap)
+	// errBootstrapRoles is returned when the purpose-bound roles claim
+	// is missing or names a role outside the closed matrix (TKT-384).
+	errBootstrapRoles = fmt.Errorf("%w: invalid roles", ErrInvalidBootstrap)
 )
 
 // ErrBootstrapRevoked is returned when a revoked bootstrap
@@ -241,6 +277,14 @@ var ErrBootstrapUnavailable = errors.New("authz: bootstrap mint unavailable")
 // jti is already bound to a different tenants.id: one token yields
 // at most one wizard row.
 var ErrBootstrapBoundElsewhere = errors.New("authz: bootstrap credential already bound to another tenant")
+
+// ErrBootstrapBindUnavailable is returned by BindTenant when the
+// binding cannot be persisted to the durable store. It is
+// deliberately OUTSIDE the ErrInvalidBootstrap tree (like
+// ErrBootstrapUnavailable) so callers map it to availability
+// (503) rather than caller-fault (403/400): a create must not
+// succeed leaving a founder whose subsequent own-row PATCH denies.
+var ErrBootstrapBindUnavailable = errors.New("authz: bootstrap binding unavailable")
 
 // MintBootstrapCredential mints a registration-session credential
 // for sub (the freshly-registered user id) and returns the compact
@@ -264,10 +308,6 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 	issuer := cfg.resolveIssuer()
 	audience := cfg.resolveAudience()
 	kid := cfg.resolveKid()
-	secret, err := cfg.bootstrapSigningKey(kid)
-	if err != nil {
-		return "", "", err
-	}
 	ttl := cfg.resolveTTL()
 	n := cfg.resolveNow()()
 	bc := bootstrapJWTClaims{
@@ -278,6 +318,30 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 		Expiry:   n.Add(ttl).Unix(),
 		IssuedAt: n.Unix(),
 		JTI:      uuid.NewString(),
+		// TKT-384: the bootstrap credential's capability label for
+		// the SaaS/B1 provisioning leg. The operator process grants
+		// the founder's b1_admins row before minting (recorded as a
+		// process invariant in the TKT-384 Decision log); this mint
+		// path's trust boundary is unchanged — still shape-only, no
+		// repository consult. The role is scoped by the dedicated
+		// purpose/aud and the jti↔tenant binding, never a global grant.
+		Roles: []string{string(RoleB1PlatformAdmin)},
+	}
+	// The signing key is resolved ONLY for the HS256 path: when a Transit
+	// client is wired (TKT-309) the secret is never consulted — Transit
+	// holds the key — so an armed mint config needs no symmetric material
+	// at all. Requiring one here would force the armed path to keep holding
+	// the HS256 secret the migration exists to remove.
+	if cfg.Transit != nil {
+		raw, err := mintBootstrapTransit(bc, kid, cfg.Transit)
+		if err != nil {
+			return "", "", err
+		}
+		return raw, bc.JTI, nil
+	}
+	secret, err := cfg.bootstrapSigningKey(kid)
+	if err != nil {
+		return "", "", err
 	}
 	tok := jwt.NewWithClaims(jwt.SigningMethodHS256, bc)
 	tok.Header["kid"] = kid
@@ -286,6 +350,65 @@ func MintBootstrapCredential(sub string, cfg BootstrapConfig) (token, jti string
 		return "", "", fmt.Errorf("%w: %v", ErrBootstrapUnavailable, err)
 	}
 	return raw, bc.JTI, nil
+}
+
+// mintBootstrapTransit signs bc via OpenBao Transit's sign endpoint and
+// returns a compact JWS. The signing input (base64url header + "." +
+// base64url payload) is built here, exactly as a JWS defines it, and
+// handed to Transit to sign — Transit returns a signature, never key
+// material. This mirrors mintClaimsTransit (mint.go) for the bootstrap
+// claim profile, which carries purpose instead of tenant_id/roles.
+//
+// Fail-closed on every step: an unmapped kid, a marshal failure, a
+// transport error, an empty response, a missing signature, or a signature
+// whose envelope is not Transit's documented shape all return
+// ErrBootstrapUnavailable. There is no fallback to HS256 — a
+// Transit-configured mint that cannot reach Transit must fail rather
+// than silently downgrade.
+func mintBootstrapTransit(bc bootstrapJWTClaims, kid string, transit *openbao.TransitClient) (string, error) {
+	signPath, err := mintTransitSignPath(kid)
+	if err != nil {
+		return "", fmt.Errorf("%w: %v", ErrBootstrapUnavailable, err)
+	}
+
+	headerJSON, err := json.Marshal(map[string]interface{}{
+		"alg": mintTransitJWSAlg,
+		"kid": kid,
+	})
+	if err != nil {
+		return "", fmt.Errorf("%w: marshal jwt header: %v", ErrBootstrapUnavailable, err)
+	}
+	payloadJSON, err := json.Marshal(bc)
+	if err != nil {
+		return "", fmt.Errorf("%w: marshal claims: %v", ErrBootstrapUnavailable, err)
+	}
+	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
+		base64.RawURLEncoding.EncodeToString(payloadJSON)
+
+	// Transit's documented sign contract: `input` is base64-encoded,
+	// `hash_algorithm` is sha2-256 and `signature_algorithm` is
+	// pkcs1v15 (RS256), pinned exactly as mintClaimsTransit pins them.
+	input := map[string]interface{}{
+		"input":               base64.StdEncoding.EncodeToString([]byte(signingInput)),
+		"hash_algorithm":      mintTransitHashAlgorithm,
+		"signature_algorithm": mintTransitSignatureAlgorithm,
+	}
+	resp, err := transit.Logical().Write(signPath, input)
+	if err != nil {
+		return "", fmt.Errorf("%w: transit sign %s: %v", ErrBootstrapUnavailable, signPath, err)
+	}
+	if resp == nil || resp.Data == nil {
+		return "", fmt.Errorf("%w: transit sign %s: empty response", ErrBootstrapUnavailable, signPath)
+	}
+	sig, ok := resp.Data["signature"].(string)
+	if !ok || strings.TrimSpace(sig) == "" {
+		return "", fmt.Errorf("%w: transit sign %s: no signature in response", ErrBootstrapUnavailable, signPath)
+	}
+	rawSig, err := decodeTransitSignature(sig)
+	if err != nil {
+		return "", fmt.Errorf("%w: transit sign %s: %v", ErrBootstrapUnavailable, signPath, err)
+	}
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(rawSig), nil
 }
 
 // BootstrapSession is the validated bootstrap credential: the
@@ -300,6 +423,13 @@ type BootstrapSession struct {
 	BoundTenantID string
 	Expiry        int64
 	IssuedAt      int64
+	// Roles are the typed capabilities parsed from the credential's
+	// purpose-bound roles claim (TKT-384). journey.Service reads them
+	// through the authz matrix to discriminate the two /complete legs.
+	// Empty on a session constructed outside ValidateBootstrapCredential
+	// (e.g. in-process callers); such a session denies every capability
+	// by default.
+	Roles []Role
 }
 
 // ValidateBootstrapCredential parses the raw bootstrap credential,
@@ -328,6 +458,22 @@ func ValidateBootstrapCredential(raw string, cfg BootstrapConfig, reg *Bootstrap
 	keyFunc := cfg.bootstrapKeyFunc()
 	jwtKeyFunc := func(t *jwt.Token) (any, error) {
 		kid, _ := t.Header["kid"].(string)
+		// RS256 tokens verify locally against the bootstrap public
+		// key (SPKI PEM from the TKT-289b Valkey seam, carried on
+		// VerificationKeyFunc) — never via Transit, and never via
+		// the HS256 secret. An RS256 token with no public key wired
+		// fails closed: falling back to the HMAC key would be a
+		// key-confusion downgrade.
+		if _, ok := t.Method.(*jwt.SigningMethodRSA); ok {
+			if cfg.VerificationKeyFunc == nil {
+				return nil, errors.New("authz: no bootstrap verification key configured")
+			}
+			return cfg.VerificationKeyFunc(kid)
+		}
+		// HS256 is retained only as a legacy verify fallback for
+		// tokens minted before the asymmetric mint landed (bounded
+		// by the 30m TTL, so the window closes on its own); the
+		// mint path never produces HS256 once Transit is armed.
 		return keyFunc(kid)
 	}
 
@@ -377,12 +523,28 @@ func ValidateBootstrapCredential(raw string, cfg BootstrapConfig, reg *Bootstrap
 	if now().Add(cfg.Leeway).After(time.Unix(parsed.Expiry, 0)) {
 		return nil, errBootstrapExpired
 	}
+	// TKT-384: the capability claim is mandatory and closed. An empty
+	// roles array, or any role outside the seven-role matrix, denies —
+	// never default to an implicit grant (deny by default is pinned in
+	// the matrix Decision log).
+	if len(parsed.Roles) == 0 {
+		return nil, errBootstrapRoles
+	}
+	roles := make([]Role, 0, len(parsed.Roles))
+	for _, raw := range parsed.Roles {
+		r, err := ParseRole(raw)
+		if err != nil {
+			return nil, errBootstrapRoles
+		}
+		roles = append(roles, r)
+	}
 
 	sess := &BootstrapSession{
 		Subject:  parsed.Subject,
 		JTI:      parsed.JTI,
 		Expiry:   parsed.Expiry,
 		IssuedAt: parsed.IssuedAt,
+		Roles:    roles,
 	}
 	if reg != nil {
 		bound, err := reg.lookup(parsed.JTI, parsed.Subject, parsed.IssuedAt)
@@ -461,7 +623,7 @@ type BootstrapRegistry struct {
 	// BootstrapConfig.Now) so hermetic tests can time-travel
 	// past TTL horizons. Set once before serving; never
 	// mutate while serving.
-	Now             func() time.Time
+	Now func() time.Time
 	// SessionTTL is the record lifetime horizon (TKT-088): expiry
 	// bumps on bind, unknown-JTI tombstones, and the subject-
 	// revocation horizon all derive from it. Zero or negative
@@ -503,6 +665,36 @@ func (r *BootstrapRegistry) sessionTTL() time.Duration {
 	return BootstrapSessionTTL
 }
 
+// UpsertBootstrapSessionSQL is the single write shape for a
+// bootstrap session row, shared by BootstrapRegistry.Track (in-server
+// mint via AuthService.MintBootstrapCredential) and the operator
+// `admin b1 mint-bootstrap` CLI (DB-direct, same table). One carrier:
+// drift between the two mint paths is the defect this helper closes.
+// $3 empty means "preserve the existing bound_tenant" (Track at mint
+// never overwrites a binding); a non-empty $3 is the tenant being
+// bound (BindTenant at first create).
+const UpsertBootstrapSessionSQL = `INSERT INTO public.bootstrap_sessions (jti, sub, bound_tenant, revoked, expiry)
+VALUES ($1, $2, NULLIF($3, ''), false, $4)
+ON CONFLICT (jti) DO UPDATE SET
+  sub = EXCLUDED.sub,
+  bound_tenant = COALESCE(EXCLUDED.bound_tenant, public.bootstrap_sessions.bound_tenant),
+  revoked = EXCLUDED.revoked,
+  expiry = EXCLUDED.expiry`
+
+// UpsertBootstrapSession writes one row through UpsertBootstrapSessionSQL.
+// exec is the caller's Exec seam: *bun.DB supplies
+// `db.ExecContext`, the CLI's b1DB (pgx.Conn) supplies `db.Exec`.
+// The driver result type is intentionally discarded: the write
+// either errors or lands. boundTenant == "" preserves any existing
+// binding (mint); a UUID writes it.
+func UpsertBootstrapSession(ctx context.Context, exec func(context.Context, string, ...any) (any, error), jti, sub, boundTenant string, expiry int64) error {
+	if exec == nil {
+		return ErrBootstrapUnavailable
+	}
+	_, err := exec(ctx, UpsertBootstrapSessionSQL, jti, sub, boundTenant, expiry)
+	return err
+}
+
 // Track registers jti→sub at mint time so the later binding and
 // revocation have a record to act on. Unknown jtis still validate
 // by signature (the HMAC is the authority — only Core can mint),
@@ -529,9 +721,11 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 	}
 	r.sessions[jti] = rec
 	if r.db != nil {
-		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
-			JTI: jti, Sub: sub, BoundTenant: "", Revoked: false, Expiry: expiryUnix,
-		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, expiry = EXCLUDED.expiry, revoked = EXCLUDED.revoked").Exec(context.Background())
+		_ = UpsertBootstrapSession(context.Background(),
+			func(ctx context.Context, q string, args ...any) (any, error) {
+				return r.db.DB.ExecContext(ctx, q, args...)
+			},
+			jti, sub, "", expiryUnix)
 	}
 }
 
@@ -544,6 +738,8 @@ func (r *BootstrapRegistry) Track(jti, sub string, expiryUnix int64) {
 // its expiry is now+the session TTL horizon (recorded on the row
 // for observability; founder resolution ignores it — expiry never
 // revokes foundership — and memory purge exempts bound records).
+// The durable write is authoritative: a failed persist returns
+// ErrBootstrapBindUnavailable and leaves no in-memory binding.
 func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 	if r == nil {
 		return nil
@@ -581,12 +777,22 @@ func (r *BootstrapRegistry) BindTenant(jti, sub, tenantID string) error {
 			rec.expiry = now().Add(r.sessionTTL()).Unix()
 		}
 	}
-	r.sessions[jti] = rec
+	// Persist FIRST, commit to memory ONLY after the durable write
+	// succeeds. A failed write must leave no in-memory binding:
+	// otherwise lookup (DB-first, memory-fallback) could report a
+	// bound founder that the DB never recorded — split-brain. The
+	// create caller fails closed on this error instead of returning
+	// a 201 whose founder later gets a PATCH 404.
 	if r.db != nil {
-		_, _ = r.db.NewInsert().Model(&models.BootstrapRecordBun{
-			JTI: jti, Sub: sub, BoundTenant: tenantID, Revoked: false, Expiry: rec.expiry,
-		}).On("CONFLICT (jti) DO UPDATE SET sub = EXCLUDED.sub, bound_tenant = EXCLUDED.bound_tenant, revoked = EXCLUDED.revoked, expiry = EXCLUDED.expiry").Exec(context.Background())
+		if err := UpsertBootstrapSession(context.Background(),
+			func(ctx context.Context, q string, args ...any) (any, error) {
+				return r.db.DB.ExecContext(ctx, q, args...)
+			},
+			jti, sub, tenantID, rec.expiry); err != nil {
+			return fmt.Errorf("%w: %w", ErrBootstrapBindUnavailable, err)
+		}
 	}
+	r.sessions[jti] = rec
 	return nil
 }
 

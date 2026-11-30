@@ -274,6 +274,16 @@ func TestMembershipHasNoTenantIDOnPerTenantTables(t *testing.T) {
 	// (1) Per-tenant tables MUST NOT have tenant_id.
 	for _, m := range TenantModels() {
 		t.Run("per-tenant/"+typeNameOf(m), func(t *testing.T) {
+			// TKT-317 exemption: Orgs.TenantID is the ADR-038a
+			// sentinel carrier (NULL = non-tenant org participation,
+			// uuid.Nil = org-as-tenant), NOT the schema-boundary
+			// tenant column this guard forbids — the row still
+			// lives inside one tenant schema. Same exemption as
+			// TestTenantTableHasNoTenantIDColumn; recorded in
+			// TKT-317's decision log.
+			if typeNameOf(m) == "Orgs" {
+				return
+			}
 			if hasFieldNamed(m, "TenantID") {
 				t.Errorf("%s must not declare a TenantID field per rbac-rls.md §3.1", typeNameOf(m))
 			}

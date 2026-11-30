@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/csprng/core/internal/models"
+	"github.com/csprng/core/internal/tenantstatus"
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 )
@@ -64,12 +65,19 @@ ON CONFLICT DO NOTHING
 `
 
 	// selectActiveTenantBySlugSQL is the entry-channel resolution:
-	// slug (client routing hint) → the row, gated on the frozen
-	// 'active' status (journey contracts_draft StatusActive + 000006
+	// slug (client routing hint) → the row, gated on the allowed status
+	// set passed by the caller (frozen journey statuses; 000006
 	// tenants_status_journey_chk). Existence and servability resolve
-	// in ONE predicate so unknown and inactive are indistinguishable
-	// downstream — the no-oracle rule holds at the SQL layer, not
-	// just in Go.
+	// in ONE predicate so unknown and non-allowed statuses are
+	// indistinguishable downstream — the no-oracle rule holds at the
+	// SQL layer, not just in Go. Default callers pass no set and get
+	// {'active'}; only AcceptInvite's B1 branch widens it to
+	// {'active','pending_accept'} (the tenant awaits first-admin
+	// acceptance at that point, ADR-011a D2 row 7). This is ONE
+	// resolver and ONE predicate — no parallel invite-only door.
+	// bun.List expands the []string into the IN list; a bare slice would
+	// be formatted as a quoted JSON literal. bun.In is deprecated in
+	// Bun v1.2.18 (SA1019) — List is its nondeprecated equivalent.
 	//
 	// `schema_name` is selected because the isolation boundary IS the
 	// schema (architecture.md:93) and TKT-141 F3 makes the row the
@@ -83,10 +91,13 @@ ON CONFLICT DO NOTHING
 	// (ResolveTenantChannelByID) needs the ROW's own slug to build a
 	// channel and to run the same F3 cross-check, and reporting it from
 	// this query keeps one projection for both doors.
+	// `status` is projected for the log-only core.accept.resolve_row
+	// diagnostic (TKT-316o); the servability gate stays in WHERE, so a
+	// denied resolve still returns no row and discloses no status.
 	selectActiveTenantBySlugSQL = `
-SELECT id, slug, schema_name
+SELECT id, slug, schema_name, status
 FROM public.tenants
-WHERE slug = ? AND status = 'active'
+WHERE slug = ? AND status IN (?)
 `
 
 	// selectActiveTenantByIDSQL is the TKT-191 id-keyed twin: the wire
@@ -97,7 +108,18 @@ WHERE slug = ? AND status = 'active'
 	// holding an id learns nothing about tenants it does not hold.
 	// Columns stay named (house rule: never SELECT *).
 	selectActiveTenantByIDSQL = `
-SELECT id, slug, schema_name
+SELECT id, slug, schema_name, status
+FROM public.tenants
+WHERE id = ? AND status = 'active'
+`
+
+	// selectTenantIndustrySQL is the TKT-103d industryReader read: the
+	// tenancy's stored industry, verbatim, behind the same frozen
+	// 'active' gate. Unknown and inactive collapse onto the same
+	// refusal — the caller learns nothing about tenants it cannot
+	// already resolve.
+	selectTenantIndustrySQL = `
+SELECT industry
 FROM public.tenants
 WHERE id = ? AND status = 'active'
 `
@@ -126,12 +148,33 @@ WHERE id = ?
 )
 
 // enrollmentActiveTenantStatus is the frozen servability gate for
-// entry-channel resolution. It duplicates journey.StatusActive's value
-// ("active") as a string literal because authz cannot import journey
-// (journey imports authz — sharing would cycle). If the frozen
-// vocabulary ever changes, this constant and the SQL above change
-// together; the SQL-shape test pins the literal.
-const enrollmentActiveTenantStatus = "active"
+// entry-channel resolution. authz cannot import journey (journey imports
+// authz — sharing would cycle), so both name the SAME byte through the
+// leaf package apps/core/internal/tenantstatus: journey.StatusActive is
+// an alias of tenantstatus.StatusActive, and this constant is that
+// constant too. No literal is duplicated; the SQL-shape test still pins
+// the persisted byte in the SQL text.
+const enrollmentActiveTenantStatus = string(tenantstatus.StatusActive)
+
+// inviteAcceptTenantStatus is the TKT-368b status the B1 first-admin
+// invite-accept edge owns: the tenant has been provisioned but the
+// first admin has not accepted yet (ADR-011a D2 row 7 / D11's
+// provisioning → pending_accept → waiting_for_payment fact). It is the
+// leaf constant tenantstatus.StatusPendingAccept, which
+// journey.StatusPendingAccept also aliases — the cycle reason above
+// applies, but the byte is no longer mirrored as a literal.
+const inviteAcceptTenantStatus = string(tenantstatus.StatusPendingAccept)
+
+// resolveTenantStatuses applies the active-only default. Every existing
+// caller of ResolveTenant / ResolveTenantChannel passes no statuses and
+// is therefore byte-identical in behavior; only the B1 invite-accept
+// call site opts in to {active, pending_accept}.
+func resolveTenantStatuses(statuses []string) []string {
+	if len(statuses) == 0 {
+		return []string{enrollmentActiveTenantStatus}
+	}
+	return statuses
+}
 
 // BunUserDirectory is the SQL-backed UserDirectory. The DB handle is
 // caller-owned (server.Run builds it once at startup); a nil handle
@@ -316,28 +359,31 @@ var _ TenantDirectory = (*BunTenantDirectory)(nil)
 // shared regime.
 var _ TenantIDDirectory = (*BunTenantDirectory)(nil)
 
-// ResolveTenant implements TenantDirectory. Zero rows (unknown slug
-// or non-active status — the SQL predicate does not distinguish)
-// collapse onto ErrEnrollmentDenied with the single generic message:
-// the no-oracle rule holds at the storage layer. Multiple rows is
-// corrupt data (slug UNIQUE should make it unreachable) and fails
-// closed loud. A nil handle fails closed non-Denied (never "unknown
-// tenant" on outage).
+// ResolveTenant implements TenantDirectory. The optional statuses
+// argument defaults to {'active'}; passing {'active','pending_accept'}
+// is the invite-accept-only widening (see selectActiveTenantBySlugSQL).
+// Zero rows (unknown slug or a non-allowed status — the SQL predicate
+// does not distinguish) collapse onto ErrEnrollmentDenied with the
+// single generic message: the no-oracle rule holds at the storage
+// layer. Multiple rows is corrupt data (slug UNIQUE should make it
+// unreachable) and fails closed loud. A nil handle fails closed
+// non-Denied (never "unknown tenant" on outage).
 //
 // The returned SchemaName is the ROW's stored value, read in the same
 // query as the id — not a value recomputed from the slug. That is the
 // whole point of TKT-141 F3: the resolver's cross-check is only
 // meaningful if this seam reports the row.
-func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (TenantResolution, error) {
+func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string, statuses ...string) (TenantResolution, error) {
 	if d == nil || d.DB == nil {
 		return TenantResolution{}, fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
 	}
 	if slug == "" {
 		return TenantResolution{}, ErrEnrollmentDenied
 	}
+	allowed := bun.List(resolveTenantStatuses(statuses))
 	rows, err := recordRetry(ctx, func() ([]models.Tenant, error) {
 		var out []models.Tenant
-		if err := d.DB.NewRaw(selectActiveTenantBySlugSQL, slug).Scan(ctx, &out); err != nil {
+		if err := d.DB.NewRaw(selectActiveTenantBySlugSQL, slug, allowed).Scan(ctx, &out); err != nil {
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil, nil
 			}
@@ -355,7 +401,7 @@ func (d *BunTenantDirectory) ResolveTenant(ctx context.Context, slug string) (Te
 		if rows[0].ID == uuid.Nil {
 			return TenantResolution{}, fmt.Errorf("authz: tenant row has nil id")
 		}
-		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug, Status: rows[0].Status}, nil
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one slug")
 	}
@@ -407,8 +453,39 @@ func (d *BunTenantDirectory) ResolveTenantByID(ctx context.Context, id uuid.UUID
 			// a tenant the caller never named.
 			return TenantResolution{}, fmt.Errorf("authz: tenant row does not match the requested id")
 		}
-		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug}, nil
+		return TenantResolution{ID: rows[0].ID, SchemaName: rows[0].SchemaName, Slug: rows[0].Slug, Status: rows[0].Status}, nil
 	default:
 		return TenantResolution{}, fmt.Errorf("authz: multiple tenants share one id")
 	}
+}
+
+// IndustryForTenant implements industryReader (TKT-103d): it returns
+// the tenancy's stored industry verbatim, behind the frozen 'active'
+// gate. Unknown and inactive collapse onto the same generic refusal.
+// The industryReader method set carries no ctx (pinned signature), so
+// the read runs on context.Background().
+func (d *BunTenantDirectory) IndustryForTenant(id uuid.UUID) (string, error) {
+	if d == nil || d.DB == nil {
+		return "", fmt.Errorf("authz: BunTenantDirectory has no *bun.DB")
+	}
+	if id == uuid.Nil {
+		return "", ErrEnrollmentDenied
+	}
+	var industry string
+	_, err := recordRetry(context.Background(), func() (struct{}, error) {
+		if err := d.DB.NewRaw(selectTenantIndustrySQL, id).Scan(context.Background(), &industry); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return struct{}{}, ErrEnrollmentDenied
+			}
+			return struct{}{}, fmt.Errorf("authz: read tenant industry: %w", err)
+		}
+		if industry == "" {
+			return struct{}{}, ErrEnrollmentDenied
+		}
+		return struct{}{}, nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return industry, nil
 }

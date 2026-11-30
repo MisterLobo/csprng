@@ -3,17 +3,22 @@ package authz
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
+	"unicode"
 
+	"github.com/csprng/core/internal/openbao"
 	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
 )
 
 // Claims is the Phase 1 core-minted JWT claim envelope for csprng/core,
 // frozen against docs/architecture/auth.md OPAQUE-first profile and
 // docs/architecture/rbac-rls.md §2.3. The exported fields mirror the
 // wire-format claim names — sub, tenant_id, roles, aud, iss, exp, iat,
-// kid. Optional fields (nbf, jti) are omitted from the JSON tag until
-// a concrete consumer needs them.
+// kid — plus the sid amendment (ADR-017b D2) and the rotation-only
+// jti / refresh_family_id carriers. Optional nbf is omitted from the
+// JSON tag until a concrete consumer needs it.
 //
 // Phase 1 invariant (auth.md §1 MUSTs): the sub is a stable opaque
 // identifier that never changes across a user's lifetime (no
@@ -65,6 +70,21 @@ type Claims struct {
 	// 2 will use kid to select per-issuer verification material per
 	// auth.md §1.
 	Kid string `json:"kid,omitempty"`
+
+	// SessionID (`sid`) is the stable opaque session identifier
+	// (ADR-017b D2). It survives refresh rotation and is the sole key
+	// of the revocation denylist. A session-scoped token without a
+	// well-formed sid is denied with ErrSessionSIDMissing; there is
+	// no fingerprint-only fallback.
+	SessionID string `json:"sid"`
+
+	// JTI (`jti`) is carried only by refresh credentials: the
+	// single-use rotation nonce whose reuse revokes the whole family.
+	JTI string `json:"jti,omitempty"`
+
+	// RefreshFamilyID (`refresh_family_id`) groups refresh credentials
+	// minted by one rotation chain. It never appears on an access JWT.
+	RefreshFamilyID string `json:"refresh_family_id,omitempty"`
 }
 
 // jwtClaims is the jwt/v5-compatible mirror of Claims that
@@ -73,14 +93,17 @@ type Claims struct {
 // own Claims so application code never sees the jwt/v5 type. The
 // conversion is one-line at the parse boundary.
 type jwtClaims struct {
-	Subject  string   `json:"sub"`
-	TenantID string   `json:"tenant_id,omitempty"`
-	Roles    []string `json:"roles"`
-	Audience []string `json:"aud"`
-	Issuer   string   `json:"iss"`
-	Expiry   int64    `json:"exp"`
-	IssuedAt int64    `json:"iat,omitempty"`
-	Kid      string   `json:"kid,omitempty"`
+	Subject         string   `json:"sub"`
+	TenantID        string   `json:"tenant_id,omitempty"`
+	Roles           []string `json:"roles"`
+	Audience        []string `json:"aud"`
+	Issuer          string   `json:"iss"`
+	Expiry          int64    `json:"exp"`
+	IssuedAt        int64    `json:"iat,omitempty"`
+	Kid             string   `json:"kid,omitempty"`
+	SessionID       string   `json:"sid"`
+	JTI             string   `json:"jti,omitempty"`
+	RefreshFamilyID string   `json:"refresh_family_id,omitempty"`
 }
 
 // GetExpirationTime implements jwt.Claims.
@@ -119,15 +142,28 @@ func (j jwtClaims) GetAudience() (jwt.ClaimStrings, error) {
 // struct intentionally omits them so application code can keep
 // using the simpler field-only form.
 func toJWT(c Claims) jwtClaims {
+	// A session-scoped Core JWT always carries a sid. Callers that do
+	// not pin one (the legacy mint call sites) get a fresh opaque id
+	// here; rotation callers pin the existing sid explicitly so the
+	// denylist key survives the new access token. A non-blank but
+	// malformed sid is preserved so the validator can deny it rather
+	// than silently repairing caller-supplied claims.
+	sid := c.SessionID
+	if strings.TrimSpace(sid) == "" {
+		sid = uuid.NewString()
+	}
 	return jwtClaims{
-		Subject:  c.Subject,
-		TenantID: c.TenantID,
-		Roles:    c.Roles,
-		Audience: c.Audience,
-		Issuer:   c.Issuer,
-		Expiry:   c.Expiry,
-		IssuedAt: c.IssuedAt,
-		Kid:      c.Kid,
+		Subject:         c.Subject,
+		TenantID:        c.TenantID,
+		Roles:           c.Roles,
+		Audience:        c.Audience,
+		Issuer:          c.Issuer,
+		Expiry:          c.Expiry,
+		IssuedAt:        c.IssuedAt,
+		Kid:             c.Kid,
+		SessionID:       sid,
+		JTI:             c.JTI,
+		RefreshFamilyID: c.RefreshFamilyID,
 	}
 }
 
@@ -136,14 +172,17 @@ func toJWT(c Claims) jwtClaims {
 // unmarshal, so this is a structural copy.
 func fromJWT(j jwtClaims) Claims {
 	return Claims{
-		Subject:  j.Subject,
-		TenantID: j.TenantID,
-		Roles:    j.Roles,
-		Audience: []string(j.Audience),
-		Issuer:   j.Issuer,
-		Expiry:   j.Expiry,
-		IssuedAt: j.IssuedAt,
-		Kid:      j.Kid,
+		Subject:         j.Subject,
+		TenantID:        j.TenantID,
+		Roles:           j.Roles,
+		Audience:        []string(j.Audience),
+		Issuer:          j.Issuer,
+		Expiry:          j.Expiry,
+		IssuedAt:        j.IssuedAt,
+		Kid:             j.Kid,
+		SessionID:       j.SessionID,
+		JTI:             j.JTI,
+		RefreshFamilyID: j.RefreshFamilyID,
 	}
 }
 
@@ -152,6 +191,32 @@ func fromJWT(j jwtClaims) Claims {
 // The typed sub-errors below let callers distinguish reasons
 // (expiry vs signature vs shape) without leaking jwt/v5 internals.
 var ErrInvalidClaims = errors.New("authz: invalid claims")
+
+// ErrSessionSIDMissing is the fail-closed denial for every session-scoped
+// path that receives a token with an absent, blank, whitespace-only or
+// otherwise malformed `sid` (ADR-017b D2, TKT-416a R1). It wraps
+// ErrInvalidClaims so existing callers keep one error family, while a
+// session gate can distinguish "no usable session id" from other claim
+// defects without reading any device hint.
+var ErrSessionSIDMissing = fmt.Errorf("%w: missing or malformed sid", ErrInvalidClaims)
+
+// validSessionSID checks only the structural shape of an opaque session
+// id: non-empty, no leading/trailing whitespace and no embedded
+// whitespace or control rune. It deliberately does not invent an
+// alphabet or a length bound — ADR-017 owns the id contract — but a
+// sid that cannot be carried as one clean wire token never becomes a
+// denylist key or an authorization predicate.
+func validSessionSID(sid string) bool {
+	if sid == "" || sid != strings.TrimSpace(sid) {
+		return false
+	}
+	for _, r := range sid {
+		if unicode.IsSpace(r) || unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 var (
 	errMissingSubject   = fmt.Errorf("%w: missing sub", ErrInvalidClaims)
@@ -214,10 +279,11 @@ type ValidateConfig struct {
 //  1. structural parse (jwt/v5 handles this)
 //  2. alg ∈ {HS256, RS256}; alg=none rejected (jwt/v5 + our check)
 //  3. signature verification with the configured key (jwt/v5)
-//  4. iss / aud / exp / roles / sub / tenant_id shape checks
+//  4. iss / aud / exp / roles / sub / sid / tenant_id shape checks
 //     (our typed layer; library's WithIssuer/WithAudience/WithExpirationRequired
 //     also enforce these in the library's parser, but we re-check
-//     so the error types are ours, not jwt/v5's)
+//     so the error types are ours, not jwt/v5's). A malformed sid
+//     resolves to ErrSessionSIDMissing.
 //
 // The order matters: signature checks must run before semantic
 // checks so a tampered token cannot probe the validator's error
@@ -276,6 +342,12 @@ func ValidateClaims(raw string, cfg ValidateConfig) (*Claims, error) {
 	c := fromJWT(parsed)
 	if c.Subject == "" {
 		return nil, errMissingSubject
+	}
+	// Session-scoped validation: a token without a usable sid is not a
+	// legacy session-less bearer — it is denied, with one sentinel,
+	// before any revocation lookup can fall back to a fingerprint.
+	if !validSessionSID(c.SessionID) {
+		return nil, ErrSessionSIDMissing
 	}
 	if c.Issuer == "" {
 		return nil, errMissingIssuer
@@ -374,14 +446,26 @@ func classifyJWTError(err error) error {
 	}
 }
 
-// MintClaims produces an HS256-signed compact JWS from a Claims
-// payload using github.com/golang-jwt/jwt/v5. It exists for tests
-// and for the Phase 1 core-minted JWT issuer; production code that
-// mints tokens can use the same library directly via this helper
-// to keep the wire format consistent across the codebase.
+// MintClaims produces a signed compact JWS from a Claims payload using
+// github.com/golang-jwt/jwt/v5. It exists for tests and for the Phase 1
+// core-minted JWT issuer; production code that mints tokens can use the
+// same library directly via this helper to keep the wire format consistent
+// across the codebase.
 //
 // kid is required so the validator can dispatch (Phase 2) but a
 // non-empty placeholder is accepted in Phase 1.
+//
+// TWO SIGNING PATHS, selected by transit (TKT-289a / ADR-037):
+//
+//   - transit != nil — OpenBao Transit asymmetric signing (RS256) with a
+//     non-exportable platform key. The signing call, the kid → key mapping
+//     and the Transit wire shapes live in mint.go (mintClaimsTransit); an
+//     unmapped kid or an unreachable Transit fails the mint — there is no
+//     downgrade to HS256 on this path.
+//   - transit == nil — the Phase 1 HS256 path over secret. This is the
+//     wave-1 mechanism ADR-037 replaces; it survives only for callers that
+//     wire no Transit client (hermetic tests, and the dev boot fallback —
+//     production refuses to boot without CSPRNG_MINT_TRANSIT=1).
 //
 // The function intentionally does NOT validate the claim fields:
 // the validator is the single source of truth for what makes a
@@ -390,7 +474,12 @@ func classifyJWTError(err error) error {
 // path can be exercised end-to-end. A production caller that
 // mints real tokens should validate the Claims struct before
 // calling MintClaims.
-func MintClaims(c Claims, secret []byte) (string, error) {
+func MintClaims(c Claims, secret []byte, transit *openbao.TransitClient) (string, error) {
+	// Transit path: asymmetric signing via OpenBao.
+	if transit != nil {
+		return mintClaimsTransit(c, transit)
+	}
+
 	if len(secret) == 0 {
 		return "", errors.New("authz: cannot mint: empty secret")
 	}
@@ -405,6 +494,8 @@ func MintClaims(c Claims, secret []byte) (string, error) {
 	return tok.SignedString(secret)
 }
 
+// ---------------------------------------------------------------------------
+// Issuer allowlist + multi-kid dispatch (TKT-070 Phase 1, Repair R5)
 // ---------------------------------------------------------------------------
 // Issuer allowlist + multi-kid dispatch (TKT-070 Phase 1, Repair R5)
 // ---------------------------------------------------------------------------

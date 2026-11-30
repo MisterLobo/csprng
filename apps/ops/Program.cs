@@ -8,6 +8,8 @@
 using System;
 using System.Threading;
 using CsPrng.Ops;
+using CsPrng.Ops.AdminEdge;
+using CsPrng.Ops.TenantJourney;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -47,10 +49,45 @@ builder.WebHost.ConfigureKestrel(options =>
 // DI: gRPC services (Health + Signal proxy)
 builder.Services.AddOpsGrpcServices();
 
+// TKT-277a — admin-edge security foundation (D3/D6(a)-(d)/D8): auth, CORS,
+// rate-limiting, session lifecycle, CSRF, operator allowlist, per-origin session
+// stores. Adds to the TKT-061 runtime; changes nothing existing.
+builder.Services.AddAdminEdge();
+
+// TKT-277b — accept entry point's security gate (D6(e)): the ruling's generic
+// -denial envelope, the three rate-limit dimensions, and the denial-audit
+// sink for the unauthenticated, token-authorized invite-entry surface.
+builder.Services.AddAdminAcceptGate();
+
+// TKT-277d — admin-side journey REST APIs (D4): the frozen-contract endpoints
+// + the D5 admin-surface accept endpoints, forwarding to core's
+// TenantJourneyService over the ops→core gRPC hop (D6(d)).
+builder.Services.AddTenantJourney();
+
+// TKT-316q — the market-catalog authoring Save (ADR-041f D4): the thin
+// ops→core CatalogAdminService hop. TryAddSingleton seam — test venues
+// replace via RemoveAll + AddSingleton.
+builder.Services.AddCatalogAdmin();
+
+// TKT-316r — the market-wrap absorber (ADR-041f D5-class paste leg):
+// two thin routes (pubkey read + opaque absorber) on the same hop
+// pattern. TryAddSingleton seams — test venues replace wholesale.
+builder.Services.AddMarketWrap();
+
 // HTTP minimal API services
 builder.Services.AddEndpointsApiExplorer();
 
 var app = builder.Build();
+
+// TKT-277a — admin-edge security pipeline (rate-limit → CORS → CSRF → auth),
+// registered before any endpoint so every request is gated (default-deny).
+app.UseAdminEdge();
+
+// TKT-277b — accept entry point's gate (D6(e)), registered after the edge
+// chain (the edge-wide per-IP limiter, CORS, CSRF, and auth layers govern
+// first) and before the endpoint mapping (the gate's denials short-circuit
+// before the accept endpoint — TKT-277d — runs).
+app.UseAdminAcceptGate();
 
 // HTTP health endpoints (platform contract: root paths, no /api prefix)
 app.MapGet("/healthz", () => Results.Json(new { status = "ok" }))
@@ -64,6 +101,24 @@ app.MapGet("/metrics", () => Results.Text(
     "# TYPE csprng_ops_requests_total counter\n",
     contentType: "text/plain; version=0.0.4"))
    .ExcludeFromDescription();
+
+// TKT-277a — admin auth surface + default-deny fallback. The journey REST APIs
+// (TKT-277d) extend this surface on the hardened edge.
+app.MapAdminEdgeEndpoints();
+
+// TKT-277d — admin-side journey REST endpoints + admin-surface accept
+// endpoints (frozen /v1/* paths; the accept endpoints sit behind the 277b
+// gate registered above).
+app.MapTenantJourneyEndpoints();
+
+// TKT-316q — POST /v1/tenants/{slug}/market-catalog/save (thin; forwards to
+// core's CatalogAdminService.SaveOverrides; ADR-041f D4).
+app.MapCatalogAdminEndpoints();
+
+// TKT-316r — GET /v1/tenants/{slug}/stripe/market-wrap-pubkey + POST
+// /v1/tenants/{slug}/stripe/market-wrap (thin; core's
+// CatalogAdminService.ExportMarketPubkey / StoreMarketWrap; ADR-041f).
+app.MapMarketWrapEndpoints();
 
 // gRPC service endpoints
 app.MapOpsGrpcServices();

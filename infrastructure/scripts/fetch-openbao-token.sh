@@ -9,7 +9,12 @@
 # exec boundary); read-only for this host copy path.
 # Rerun-safe: key file present -> overwrite .env OPENBAO_TOKEN line
 # unconditionally; all other .env lines stay byte-identical. Secrets travel
-# via local shell vars only (never argv) and are never printed.
+# via local shell vars and are never printed. TKT-425 mirrors the CORE-ONLY
+# credential set into cluster-only Secret core-openbao via kubectl
+# --from-literal: DSN, Valkey URL, OpenBao token and every minting/assertion
+# credential, sourced from the gitignored apps/core/.env. Values are NEVER
+# echoed or committed; only key NAMES appear in this script's log. The
+# mode-600 .env behavior stays unchanged.
 # Usage: ./infrastructure/scripts/fetch-openbao-token.sh
 # Invoked by the Tilt `openbao-token` local_resource; also safe to run manually.
 
@@ -23,6 +28,12 @@ DEPLOY="deploy/openbao"
 CONTAINER="openbao"
 KEY_FILE="/openbao/unseal/openbao-init.json"
 DATA_DIR="/openbao/data"
+
+# Pre-existing documented dev defaults, used ONLY when the gitignored .env has
+# no value: DSN credentials from config.go:136 (in-cluster host from the
+# former Dockerfile ENV) and the Valkey dev password from valkey.yaml:12-16.
+DEV_DATABASE_URL='postgres://csprng_app:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8'
+DEV_VALKEY_URL='rediss://default:valkey-dev-password@valkey:6380'
 
 # Dev-only escape hatch: wipe pod + PVC, then run the normal ceremony fresh.
 # Default path (no flag) never deletes anything.
@@ -89,6 +100,81 @@ sync_env() {
   echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
 }
 
+# Read ONE value from the gitignored host .env. NEVER print the value.
+env_value() {
+  local key="$1" file="$REPO_ROOT/apps/core/.env"
+  [ -f "$file" ] || return 0
+  grep -m1 "^${key}=" "$file" 2>/dev/null | cut -d= -f2- || true
+}
+
+# Add one key to the Secret args. Absent keys are OMITTED (never invented);
+# only the key NAME is logged. $2 is an optional documented dev fallback.
+SECRET_ARGS=()
+add_secret_from_env() {
+  local key="$1" fallback="${2-}" value=""
+  value="$(env_value "$key")"
+  if [ -z "$value" ] && [ -n "$fallback" ]; then value="$fallback"; fi
+  if [ -z "$value" ]; then
+    echo "  $key: absent — omitted (no invented value)."
+    return 0
+  fi
+  SECRET_ARGS+=("--from-literal=${key}=${value}")
+  echo "  $key: included."
+  value=""
+}
+
+# TKT-425: mirror the CORE-ONLY credential set into Secret core-openbao.
+# The host .env path only serves native dev; Core inside the cluster has no
+# access to it. Secret material is cluster-only: never printed, never written
+# into the repo. Create/update is idempotent (dry-run + apply), so reruns of
+# this Tilt resource are safe.
+sync_secret() {
+  SECRET_ARGS=()
+  add_secret_from_env OPENBAO_TOKEN "$ROOT_TOKEN"
+  # Host .env DSN points at localhost:5432 (native dev); the pod must dial
+  # the in-cluster postgres Service. Translate host form before mirroring.
+  local dsn=""
+  dsn="$(env_value DATABASE_URL)"
+  if [ -z "$dsn" ]; then dsn="$DEV_DATABASE_URL"; fi
+  dsn="$(printf '%s' "$dsn" | sed -e 's#@localhost:5432/#@postgres:5432/#g' -e 's#@\[::1\]:5432/#@postgres:5432/#g' -e 's#postgres://csprng:#postgres://csprng_app:#')"
+  SECRET_ARGS+=("--from-literal=DATABASE_URL=${dsn}")
+  echo "  DATABASE_URL: included (in-cluster host)."
+  dsn=""
+  add_secret_from_env VALKEY_URL "$DEV_VALKEY_URL"
+  local key
+  # VAULT_TOKEN IS mirrored: credential-shaped by name, even though cmd/core
+  # uses OPENBAO_TOKEN (transit.go:104). It must never land in a ConfigMap.
+  for key in \
+    CSPRNG_JOIN_TICKET_SECRET \
+    CSPRNG_TENANT_ADMIN_ASSERTION_SECRET \
+    STRIPE_SECRET_KEY \
+    STRIPE_WH_SECRET \
+    CSPRNG_BOOKING_NOOP_SIGNING_KEY \
+    VAULT_TOKEN; do
+    add_secret_from_env "$key"
+  done
+  # Prod boot requires a STABLE availability cursor secret >= 16 bytes
+  # (server.go:1073). The host dev .env often carries a short value; derive
+  # a deterministic 64-byte hex from it so restarts keep one cursor identity.
+  # Never print the source or derived value.
+  local cursor=""
+  cursor="$(env_value CSPRNG_AVAILABILITY_CURSOR_SECRET)"
+  if [ -n "$cursor" ] && [ "${#cursor}" -lt 16 ]; then
+    cursor="$(printf '%s' "$cursor" | sha256sum | cut -d' ' -f1)"
+    SECRET_ARGS+=("--from-literal=CSPRNG_AVAILABILITY_CURSOR_SECRET=${cursor}")
+    echo "  CSPRNG_AVAILABILITY_CURSOR_SECRET: included (derived, stable, 64 bytes)."
+    cursor=""
+  fi
+  if [ "${#SECRET_ARGS[@]}" -eq 0 ]; then
+    echo "Error: no Core credential values available to mirror into Secret core-openbao." >&2
+    return 1
+  fi
+  kubectl -n "$NAMESPACE" create secret generic core-openbao \
+    "${SECRET_ARGS[@]}" --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -
+  SECRET_ARGS=()
+  echo "Cluster Secret core-openbao updated (keys listed above; values not printed)."
+}
+
 # Copy-only loop (~10 min: 120 x 5s). Status poll is the true gate — no pod-Ready wait.
 # The sidecar owns init/unseal/enables; here: key present -> copy token to
 # .env; else terminal keyless check -> else poll.
@@ -98,6 +184,7 @@ while [ "$POLLS" -lt 120 ]; do
     echo "Key file present; copying token to .env..."
     load_token_from_key_file || exit 1
     sync_env
+    sync_secret
     ROOT_TOKEN=""
     exit 0
   fi

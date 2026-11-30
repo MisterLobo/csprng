@@ -3,7 +3,7 @@
  *
  * OWNERSHIP: this file is the BOOKING journey lane's own client surface. It
  * is deliberately NOT part of `lib/tenant-journey/api.ts` — that file is the
- * FOUNDER (tenant-onboarding) journey's surface (TKT-049), and the two
+ * FOUNDER (tenant onboarding) journey's surface (TKT-049), and the two
  * journeys are orthogonal. A 2026-10-12 correction (TKT-125m decision log)
  * moved the booking types and `createBooking` out of the founder file and
  * into this one; the founder file is byte-unchanged from its pre-slice state.
@@ -17,13 +17,11 @@
  * surfaces as a `JourneyApiError` the caller renders honestly — success is
  * never fabricated client-side.
  *
- * TRANSPORT DISCIPLINE — shared foundations imported, discipline body
- * duplicated. The two FOUNDATIONS that the founder module exports are taken
- * from it, so the booking lane invents neither an origin nor an error class:
- *   - `gatewayBase()` (the gateway-only origin override, dev `:3001`), and
- *   - `JourneyApiError` (re-exported below so one class identity serves the
- *     whole app — an error thrown here is the class the rest of the app
- *     already catches).
+ * TRANSPORT DISCIPLINE — the error class is shared, the discipline body is
+ * booking-local. The `JourneyApiError` FOUNDATION that the founder module
+ * exports is re-exported below, so the booking lane invents neither an error
+ * class nor an origin: every call is same-origin and goes through the
+ * `/api/booking` BFF, which reads the durable session cookie server-side.
  * The discipline BODY — `Idempotency-Key` default on POST, the envelope
  * mapping, the no-fabricated-success mapping — is implemented by the
  * booking-local `bookingRequest()` below, because the founder module's
@@ -33,12 +31,12 @@
  */
 
 import {
-  gatewayBase,
   JourneyApiError,
   type ErrorEnvelope,
   type RequestOptions,
 } from '../tenant-journey/api';
-
+import { mintIdempotencyKey } from './idempotency';
+import { base64ToBytes } from '../crk/ceremony';
 export { JourneyApiError };
 export type { RequestOptions };
 
@@ -95,6 +93,8 @@ export interface BookingEnvelopeFields {
   ciphertextLtNonceB64?: string;
   dhSaltB64?: string;
   ephemeralConsumerPubkeyB64?: string;
+  ephemeralConsumerWrappedPrivkeyB64?: string;
+  ephemeralConsumerWrappedPrivkeyNonceB64?: string;
 }
 
 /** The envelope field names, in one place. */
@@ -108,6 +108,8 @@ const BOOKING_ENVELOPE_FIELD_NAMES: readonly (keyof BookingEnvelopeFields)[] = [
   'ciphertextLtNonceB64',
   'dhSaltB64',
   'ephemeralConsumerPubkeyB64',
+  'ephemeralConsumerWrappedPrivkeyB64',
+  'ephemeralConsumerWrappedPrivkeyNonceB64',
 ];
 
 /**
@@ -139,21 +141,48 @@ export type BookingStatus =
   | 'COMPLETED'
   | 'NO_SHOW';
 
-/** The booking read seam's view, as a create echoes it back. */
+/**
+ * The envelope read view (TKT-051q) — snake_case inner keys verbatim with
+ * the proto `BookingEnvelope` field names. This is the READ type; the
+ * create-side `BookingEnvelopeFields` above is a different (camelCase)
+ * surface for the web→gateway create request and is not edited here.
+ */
+export interface BookingEnvelopeView {
+  alg?: string;
+  version?: number;
+  booking_id?: string;
+  ciphertext_ephemeral_b64?: string;
+  ciphertext_ephemeral_nonce_b64?: string;
+  ciphertext_lt_b64?: string;
+  ciphertext_lt_nonce_b64?: string;
+  dh_salt_b64?: string;
+  ephemeral_consumer_pubkey_b64?: string;
+  ephemeral_consumer_wrapped_privkey_b64?: string;
+  ephemeral_consumer_wrapped_privkey_nonce_b64?: string;
+}
+
+/**
+ * The booking read seam's view. `consumer_id` is a RESPONSE-SIDE carrier only:
+ * a verified, entitled detail read may carry the server-derived ConsumerID
+ * (TKT-410e). It is absent for every other caller — never an empty string and
+ * never fabricated client-side.
+ */
 export interface BookingView {
   id: string;
   provider_id: string;
-  consumer_id: string;
+  consumer_id?: string;
   org_id?: string;
   created_by?: string;
   slot_start: string;
   slot_end: string;
   status: BookingStatus;
   created_at: string;
+  expires_at?: string;
   confirmed_at?: string;
   cancelled_at?: string;
   cancel_reason?: string;
   slot_occupied: boolean;
+  booking_envelope?: BookingEnvelopeView;
 }
 
 /* ------------------------------------------------------------------ */
@@ -161,18 +190,22 @@ export interface BookingView {
 /* ------------------------------------------------------------------ */
 
 function newIdempotencyKey(): string {
-  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
-    return crypto.randomUUID();
-  }
-  return `${Date.now()}-${Math.floor(Math.random() * 1e9)}`;
+  // TKT-155c: opaque 256-bit base64url token, matching engine
+  // NewIdempotencyToken() (apps/core/internal/booking/ids.go). UUID-shaped
+  // tokens are rejected server-side (IDEMPOTENCY_KEY_NOT_OPAQUE).
+  return mintIdempotencyKey();
 }
+
+/** The same-origin catch-all BFF that owns the server-side bearer attach. */
+const BOOKING_BFF_BASE = '/api/booking';
 
 /**
  * The booking lane's own `request()`: the founder module's discipline,
  * re-implemented because that module's `request()` is private and the
- * founder lane's file is not this lane's to edit. Same origin
- * (`gatewayBase()` + `/api/v1`), same POST `Idempotency-Key` default, same
- * `JourneyApiError` mapping, same no-fabricated-success posture.
+ * founder lane's file is not this lane's to edit. Same-origin BFF transport
+ * (`/api/booking` + the `/api/v1` path family), same POST `Idempotency-Key`
+ * default, same `JourneyApiError` mapping, same no-fabricated-success
+ * posture. No credential is attached here — the BFF owns that.
  */
 async function bookingRequest<T>(
   path: string,
@@ -181,7 +214,6 @@ async function bookingRequest<T>(
   const method = opts.method ?? 'GET';
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers['Content-Type'] = 'application/json';
-  if (opts.bearer) headers['Authorization'] = `Bearer ${opts.bearer}`;
   if (method === 'POST') {
     headers['Idempotency-Key'] = opts.idempotencyKey ?? newIdempotencyKey();
   } else if (opts.idempotencyKey) {
@@ -190,7 +222,7 @@ async function bookingRequest<T>(
 
   let res: Response;
   try {
-    res = await fetch(`${gatewayBase()}/api/v1${path}`, {
+    res = await fetch(`${BOOKING_BFF_BASE}${path}`, {
       method,
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -246,6 +278,38 @@ async function bookingRequest<T>(
  * The opaque DHKE envelope (TKT-125m) rides this same request as optional
  * fields — there is deliberately no second route for the sealed record.
  */
+export interface SlotView {
+  provider_id: string;
+  start_utc: string;
+  end_utc: string;
+}
+
+export interface QuerySlotsResponse {
+  providerId: string;
+  slots: SlotView[];
+  nextCursor?: string;
+  windowAdjusted?: boolean;
+}
+
+export function querySlots(
+  providerId: string,
+  startDate: string,
+  endDate: string,
+  cursor?: string,
+): Promise<QuerySlotsResponse> {
+  const params = new URLSearchParams();
+  params.set('provider_id', providerId);
+  params.set('start_date', startDate);
+  params.set('end_date', endDate);
+  if (cursor) params.set('cursor', cursor);
+  return bookingRequest<QuerySlotsResponse>(
+    `/availability/slots?${params.toString()}`,
+    {
+      method: 'GET',
+    },
+  );
+}
+
 export function createBooking(
   body: CreateBookingRequest,
   opts: RequestOptions = {},
@@ -255,4 +319,153 @@ export function createBooking(
     method: 'POST',
     body,
   });
+}
+
+export async function getBooking(bookingId: string): Promise<BookingView> {
+  const view = await bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}`,
+    {
+      method: 'GET',
+    },
+  );
+  if (view === null || typeof view !== 'object') return view;
+  const carried = (view as { consumer_id?: unknown }).consumer_id;
+  if (typeof carried === 'string' && carried.length > 0) return view;
+  // The read did not carry an authoritative ConsumerID. Omit the key
+  // entirely — never surface `""` and never invent a participant id.
+  const withoutCarrier: BookingView = { ...view };
+  delete withoutCarrier.consumer_id;
+  return withoutCarrier;
+}
+
+export function confirmBooking(bookingId: string): Promise<BookingView> {
+  return bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}/confirm`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+export function rejectBooking(bookingId: string): Promise<BookingView> {
+  return bookingRequest<BookingView>(
+    `/bookings/${encodeURIComponent(bookingId)}/reject`,
+    {
+      method: 'POST',
+    },
+  );
+}
+
+/**
+ * Dev-only payment simulation (TKT-156g). Uses the same booking-local helper
+ * and same-origin BFF as every other booking call, so the durable HttpOnly
+ * cookie is resolved server-side into the single upstream bearer. This module
+ * attaches no credential and never reads a cached token.
+ */
+export function simulateBookingPayment(
+  id: string,
+  signal?: AbortSignal,
+): Promise<BookingView> {
+  return bookingRequest(
+    '/bookings/' + encodeURIComponent(id) + '/payment/simulate',
+    { method: 'POST', signal },
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Provider public — discovery→booking handoff                         */
+/* ------------------------------------------------------------------ */
+
+/** A service option offered by a provider. */
+export interface ServiceOption {
+  name: string;
+  price_cents: number;
+  duration_minutes: number;
+}
+
+/** Public profile returned by `GET /api/v1/providers/{id}/public`. */
+export interface ProviderPublicView {
+  providerId: string;
+  displayName: string;
+  serviceTypes: string[];
+  avatarUrl: string;
+  slotDurationMinutes: number;
+  verified?: boolean;
+}
+
+/**
+ * Fetch the public profile for a provider.
+ * Backend route: `GET /api/v1/providers/{id}/public` (added by backend-api).
+ */
+export function fetchProviderPublic(
+  providerId: string,
+): Promise<ProviderPublicView> {
+  return bookingRequest<ProviderPublicView>(
+    `/providers/${encodeURIComponent(providerId)}/public`,
+    { method: 'GET' },
+  ).then((data) => {
+    if (!data || typeof data !== 'object') {
+      throw new JourneyApiError(
+        'invalid_provider_response',
+        'Provider data unavailable.',
+        502,
+      );
+    }
+    const view = data as unknown as Record<string, unknown>;
+    if (
+      typeof view.displayName !== 'string' ||
+      !Array.isArray(view.serviceTypes)
+    ) {
+      throw new JourneyApiError(
+        'invalid_provider_response',
+        'Provider data unavailable.',
+        502,
+      );
+    }
+    return data as ProviderPublicView;
+  });
+}
+
+/**
+ * Fetch a provider's long-term X25519 public key from the gateway and
+ * base64-decode it into the 32 raw bytes the booking DHKE call site
+ * (TKT-125m) consumes. The gateway returns `{ pubkey: "<base64>" }`;
+ * this helper performs the decode only — no curve arithmetic, no key
+ * derivation (that is TKT-125b).
+ *
+ * The same-origin BFF owns the session credential; the caller passes no
+ * token. Typed errors (JourneyApiError) propagate on miss (404) and auth
+ * (401) so callers can branch on `code`/`status`.
+ */
+export interface ProviderPubkeyResponse {
+  pubkey: string;
+}
+
+export async function fetchProviderPubkey(
+  providerId: string,
+): Promise<Uint8Array> {
+  const data = await bookingRequest<ProviderPubkeyResponse>(
+    `/providers/${encodeURIComponent(providerId)}/pubkey`,
+    { method: 'GET' },
+  );
+  if (
+    !data ||
+    typeof data !== 'object' ||
+    typeof (data as { pubkey?: unknown }).pubkey !== 'string'
+  ) {
+    throw new JourneyApiError(
+      'invalid_provider_pubkey',
+      'Provider pubkey unavailable.',
+      502,
+    );
+  }
+  const bytes = base64ToBytes((data as ProviderPubkeyResponse).pubkey);
+  if (bytes.length !== 32) {
+    throw new JourneyApiError(
+      'invalid_provider_pubkey',
+      'Provider pubkey unavailable.',
+      502,
+    );
+  }
+  return bytes;
 }

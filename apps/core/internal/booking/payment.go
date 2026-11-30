@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/csprng/core/internal/coreexit"
 	"strings"
 	"time"
 )
@@ -380,6 +381,18 @@ func (s *Service) ApplyPaymentSignal(ctx context.Context, kid string, sig Paymen
 			"payment currency does not match the booking deposit")
 	}
 
+	// D-F2: capture the identical fee-inclusive authorization at the verified
+	// PENDING → HELD seam. It runs AFTER A1 passes and BEFORE the only state
+	// mutation, so a capture failure transitions nothing and alerts on the
+	// existing channel (no new denial class, R4). The amount is the one
+	// authorized at create — never a caller-supplied figure.
+	if s.charge != nil {
+		if capErr := s.charge.Capture(ctx, kid, sig.BookingID); capErr != nil {
+			s.alert(denialReasonChargeCaptureFailed)
+			return PaymentOutcome{}, feeAPIError(capErr)
+		}
+	}
+
 	// 5. The only mutation in this file. Expected-state, so a second
 	// signal that slipped past dedup (a genuine concurrency race, which
 	// the adversarial sibling proves) cannot double-apply: it finds the
@@ -483,6 +496,7 @@ type PaymentFailure struct {
 // asserting it would assert something untrue.
 func (s *Service) ApplyPaymentFailure(ctx context.Context, kid string, sig PaymentSignal) (PaymentFailure, *APIError) {
 	if apiErr := s.applyEvent(kid, sig); apiErr != nil {
+		coreexit.LogCoreExit("booking.ApplyPaymentFailure", coreexit.ReasonBackendOutage, coreexit.CauseStoreUnavailable, coreexit.StatusError)
 		return PaymentFailure{}, apiErr
 	}
 	if sig.EventType != EventPaymentIntentFailed {

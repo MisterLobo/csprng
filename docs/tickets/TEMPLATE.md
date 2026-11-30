@@ -1,3 +1,5 @@
+<!-- Structure: docs/tickets/TEMPLATE.md — read before cutting, editing, or implementing -->
+
 # Ticket: <short title>
 
 - **Type:** feature | bugfix | patch | docs | research
@@ -104,6 +106,54 @@
 
 <One paragraph: what will be true when this ticket is done.>
 
+## Requirements
+
+<!-- REQUIREMENTS RULE (user directive 2026-11-18, standing house-wide):
+  Requirements are the binding implementation RULES of this ticket, named
+  by ID (R1, R2, …). Every rule of how the work is done lives here —
+  custody, venue discipline, mask-safety, idempotence, determinism,
+  rollback, error envelopes, byte-cited constraints — stated as testable
+  constraints. They are NOT restatements of the Goal and NOT
+  implementation notes (file names belong in Implementation details).
+
+  Applicability (standing; 2026-11-18):
+  - Every ticket cut from this template carries this section. New tickets
+    that lack it are defective at cut time and do not pass pre-flight.
+  - Tickets that pre-date this rule (old tickets) only gain the section
+    when they are dispatched for implementation — backfilled in the same
+    commit that records the dispatch. Old tickets never gain it
+    retroactively for vanity, closure, or hygiene; done and closed tickets
+    are never touched; an in-flight old ticket backfills at its next
+    stage-flip after dispatch, never mid-review.
+
+  Binding contract:
+  - Every Requirement here MUST be satisfied, and MUST be traced by at
+    least one AC — an AC that cites no Requirement verifies nothing
+    binding; a Requirement no AC traces is decoration, not law.
+  - Every AC MUST cite the Requirement ID(s) it verifies on the AC line
+    (e.g. "- [ ] **AC1 — ... (R3)**").
+  - Requirements are implementation law, not implementation detail: they
+    constrain the HOW, never name the WHERE only. "Use foo.go :182" is not
+    a requirement; "no code path may produce plaintext market key bytes"
+    is.
+  - A requirement that cannot be judged at review (no byte-expressible,
+    grep-able, or exit-coded pin) is a defect in the ticket — never a
+    judgement call for the reviewer to make silently.
+  - Requirements never supersede an accepted ADR's pin silently. A
+    requirement that contradicts, narrows, widens, or re-routes any pin in
+    an accepted ADR MUST name the ADR and the superseded pin by file+line
+    and carry the amendment marker (`Supersedes: <ADR-NNN> <pin ID|clause>,
+    via <amendment fold|ratifying ruling>`). Requirements with no
+    supersession must state `Supersedes: none` on the requirement line. An
+    unnamed supersession is a blocking defect at pre-flight.
+
+  Requirements are binding on the implementer and on the review; the
+  review grades them exactly as it grades the ACs. The Requirements list
+  is not optional and not placeholder when a ticket is drafted.
+-->
+
+- **R1 — <rule class>.** <the binding rule, testable, byte-checkable where applicable; never vague; never a non-goal; Supersedes: <none | ADR path + pin>>
+
 ## Background / context
 
 <Why this work exists. Link related tickets, code paths, or prior session files.>
@@ -114,6 +164,88 @@
   - ...
 - Out of scope / non-goals:
   - ...
+
+<!-- SCOPE BOUNDARY RULE (user directive 2026-10-15, binding on new tickets):
+  For every interface this ticket CONSUMES, the Scope must state where
+  the boundary sits: which half is this ticket's work and which half
+  belongs to the ticket that owns the interface. Naming a dependency is
+  not enough — "driven against the TKT-207b primitives" without saying
+  WHICH primitives this ticket drives leaves the driver unowned (that is
+  how the media plane went unbuilt under 16 green ACs, TKT-207c).
+  Enforced structurally by `scripts/gate-ticket-scope-clarity.mjs`
+  (fail-closed in `.husky/pre-commit`): F2/F3 require both lists to be
+  present. The TRUTH of the stated boundaries is graded by QA/review,
+  never by the gate. -->
+
+## Reproduction (bugfix tickets — REQUIRED)
+
+<!-- BUGFIX RULE (user directive 2026-10-26, binding on `fix`-type tickets):
+  A bugfix ticket MUST record BOTH halves, here or in `## Plan`:
+
+  1. REPRODUCTION — the exact steps that trigger the bug, the expected
+     result, the actual result, and the environment/commit where it
+     reproduces. "It doesn't work" is not a reproduction; a reproduction
+     another engineer can follow without asking a question is.
+  2. THE FIX — the steps taken, or the code snippet that constitutes the
+     fix, with `file:line`. This is what makes the 5-line threshold
+     auditable, and what lets a later reader see the defect and its
+     correction in one place.
+
+  The fix must be SCOPED AND NARROW — only the defective code path, no
+  drive-by refactors, no opportunistic features, no reformatting of
+  untouched lines. A fix whose production-code change exceeds 5 lines
+  takes the FULL QA-stage code review (`A` floor, team lead, `## Audit`
+  row, `L8`); 5 lines or fewer may close on the narrow path. The count is
+  `git diff --numstat` over production paths, excluding tests, docs,
+  migrations, generated code, lockfiles and formatting-only changes. It
+  counts ADDED AND REMOVED lines, so "5" is really about 2-3 lines
+  rewritten, and it is counted PER TICKET, not per commit — splitting one
+  fix across several small commits does not earn the exemption. Ambiguity
+  counts as MORE than 5.
+
+  Risk escalates regardless of size — any fix touching auth/authz, crypto
+  or key handling, tenant isolation / RLS, schema or migrations, a PII
+  path, CONCURRENCY OR LOCKING, RESOURCE LIMITS (timeouts, pool/buffer/
+  retry sizes), SERIALIZATION OR A WIRE FORMAT, or CACHE INVALIDATION
+  takes the full review.
+
+  A fix that makes the reproduction pass while the cause survives is a
+  SYMPTOM PATCH — a `C` under criterion `F` at best, regardless of size.
+  Source of truth: `docs/house-rules.md` -> "Bugfix tickets". -->
+
+**Steps to reproduce**
+
+1. ...
+2. ...
+
+**Expected:** <what should happen>
+**Actual:** <what happens instead>
+**Reproduces on:** <commit / environment>
+
+**The fix** — <the steps taken, or the code snippet, with `file:line`>
+
+## Implementation details
+
+<!-- IMPL-DETAILS RULE (user directive 2026-10-15, binding on new tickets):
+  The details this ticket COMMITS TO — event names, message shapes,
+  struct layout, protocol variants, the seam's trait boundary — are
+  written in the ticket, not left to the implementer's discretion. A
+  detail the ticket does not fix is a detail free to drift from the
+  ticket's own ACs.
+  For every interface this ticket CONSUMES, state where the boundary
+  sits (which half is this ticket's work, which half belongs to the
+  owning ticket) — the same boundary rule as Scope, applied to the
+  details.
+  This section is a STRUCTURAL FLOOR target: the gate proves the
+  section is present and non-placeholder. It does not grade quality —
+  whether the stated details are sufficient to implement without
+  inventing contract decisions is graded by QA/review (scale A+..F,
+  B− floor; see docs/house-rules.md, AGENTS.md, and
+  .hermes/skills/productivity/nx-workflow/references/ticket-promotion-review.md
+  §2b). -->
+
+- <the details this ticket commits to — event names, message shapes, struct layout, protocol variants, the seam's trait boundary>
+- <for every interface this ticket consumes: where the boundary sits — which half is this ticket's work, which half belongs to the ticket that owns the interface>
 
 <!-- PREREQUISITES (user directive 2026-09-30, binding on new tickets):
   If the work requires LIVE INFRA (database, cluster, ports, credentials,
@@ -140,10 +272,12 @@
 
 1. ...
 2. ...
-3. QA gate (owner: testing + QA agents): run the ticket's scoped suite
-   with coverage (`go test ./... -coverprofile=coverage.out`,
-   `go tool cover -func=coverage.out`) and static analysis
-   (`go vet ./...`); record results in `## Audit`.
+3. QA gate (owner: testing + QA agents + team lead): run the ticket's scoped
+   suite with coverage (`go test ./... -coverprofile=coverage.out`,
+   `go tool cover -func=coverage.out`), run static analysis
+   (`go vet ./...`), and **have the team lead perform the code review** —
+   seven criteria, `A` floor, grade + per-criterion findings recorded in
+   `## Audit`.
 4. Lead close-out (owner: team lead): verify 100% ACs ticked, all commits
    landed, QA green cited from `## Audit`; record the close verdict +
    commit SHAs in `## Audit` and flip `Status` in the same commit.
@@ -174,6 +308,9 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 ## Acceptance criteria
 
 <!-- AC STANDARD (2xx+; user directive 2026-09-30, binding on new tickets):
+  0. Requirements coverage: every AC cites the Requirements it verifies
+     on the AC line (`… (R3)`). An AC citing no Requirement is not a pass
+     bar. Every Requirement appears in at least one AC.
   1. Direct to the point: each AC names ONE checkable outcome, no compound
      conditions. If an AC needs "and", split it.
   2. Runnable + agent-verifiable: every AC carries its own pass bar — the
@@ -260,6 +397,17 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 
 ## Verification
 
+Commands run and their evidence (implementer pastes outputs at close):
+
+```
+<command 1>  → <exit 0 + summary>
+<command 2>  → <exit 0 + summary>
+```
+
+<!-- FILES-TOUCHED REQUIREMENT (user directive 2026-10-13, binding on new tickets):
+  see the `## Files touched (TKT-XXX)` section below — it carries the
+  full placement, format, append-only and close-out-gate rules -->
+
 <Commands run and their evidence, e.g. `npx nx run @csprng/web:test` — output summary.>
 
 ## Audit (QA result + close-out, binding on new tickets per user directive 2026-10-04)
@@ -268,7 +416,7 @@ A decision without reasoning is incomplete — explain the why, not just the wha
   - QA result MUST be logged here, not only in `## Verification`.
     Each gate row names the owner agent, the exact command, the exit
     code / output summary, and the date.
-  - Row ORDER is the gate order: test → static → doc integrity → close.
+  - Row ORDER is the gate order: test → static → **code review** → doc integrity → close.
     The doc-integrity gate is the FINAL gate and always sits immediately
     above the close-verdict row. It is READ-ONLY: it reports, it never
     edits, and every finding is classed REGRESSION (blocks) vs
@@ -286,8 +434,40 @@ A decision without reasoning is incomplete — explain the why, not just the wha
 | ---- | ----- | ------------- | ------------- |
 | <YYYY-MM-DD> | <testing/qa agent> | QA gate: `<command>` | <exit 0 + summary, coverage %> |
 | <YYYY-MM-DD> | <qa agent> | Static gate: `go vet ./...` | <exit 0, no findings> |
+| <YYYY-MM-DD> | <team lead> | **Code review (QA stage) — grade <A\|A+>** | <per-criterion findings, each with its evidence> |
 | <YYYY-MM-DD> | <devops-qa agent> | **Doc-integrity gate (FINAL gate, read-only): `<doc-integrity command>`** | <exit 0; REGRESSION 0; HISTORICAL-DISCLOSED N reported, never rewritten; `(est.)` sections untouched> |
 | <YYYY-MM-DD> | <team lead> | Close verdict + commits: `<full SHA> <subject>` | <ACs x/y ticked, QA + doc integrity cited, Status → done> |
+
+## Files touched (TKT-XXX)
+
+<!-- FILES-TOUCHED REQUIREMENT (user directive 2026-10-13, binding on new tickets):
+  Every ticket includes this section from the outset; a `done` ticket MUST
+  carry it. It lists every file modified or created while working on the
+  ticket. This section:
+  - Lists each file path with the date it landed and the short SHA the
+    landing commit is known by (as `git log --oneline` prints it — the
+    corpus convention); the same commits carry a `Refs: TKT-XXX` footer
+  - Is placed before `## Risks / open questions` (at the end of the ticket;
+    after the Audit section)
+  - Follows the append-only principle — never rewrite, reorder, or delete
+    existing rows; supersede with a new dated entry if the scope changes
+  - Serves as the canonical record of scope, complementary to the Decision
+    log (which records why) and the Plan (which records what was planned)
+  - Is checked by the Supervisor as part of the close-out gate: a `done`
+    ticket found without a `## Files touched` section is incomplete and
+    stays `in-progress` until the section is added
+  - Rows are filled at landing time — the Commit cells cannot exist at
+    cut time; the placeholder row is expected at cut and is filled by the
+    landing lane, one short-SHA per row (the `git log --oneline` form)
+  - New tickets MUST include this section from the outset; it is not
+    optional or addable after the fact
+  - Exception: design-only / spec-only tickets may reference "no code
+    changes" but must still list the artifacts (doc files, ADRs, etc.) that
+    were created or modified, with commit SHAs where applicable -->
+
+| File | Date | Commit |
+| ---- | ---- | ------ |
+| <path> | <YYYY-MM-DD> | <short SHA> |
 
 ## Risks / open questions
 

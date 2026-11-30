@@ -1,0 +1,36 @@
+uid=62_0 RootWebArea "CSPRNG" url="http://localhost:3000/bookings"
+  uid=62_1 banner
+    uid=62_2 link "CSPRNG home" url="http://localhost:3000/"
+      uid=62_3 "csprng"
+      uid=62_4 "."
+    uid=62_5 navigation "Main navigation"
+      uid=62_6 link "Home" url="http://localhost:3000/"
+      uid=62_8 link "Dashboard" url="http://localhost:3000/dashboard"
+      uid=62_10 link "Profile" url="http://localhost:3000/provider/profile"
+      uid=62_12 link "Bookings" url="http://localhost:3000/bookings"
+      uid=62_14 link "Sessions" url="http://localhost:3000/session"
+      uid=62_16 link "Conference" url="http://localhost:3000/conference"
+      uid=62_18 button "Sign out"
+    uid=62_19 button "Switch to light mode"
+  uid=62_20 main
+    uid=62_21 link "← Dashboard" url="http://localhost:3000/"
+    uid=62_23 heading "Calendar & Bookings" level="1"
+    uid=62_24 link "+ New Booking" url="http://localhost:3000/booking"
+    uid=62_26 tab "All" selectable selected
+    uid=62_27 tab "Upcoming" selectable
+    uid=62_28 tab "Past" selectable
+    uid=62_29 tab "Cancelled" selectable
+    uid=62_30 heading "Bookings1 entries" level="2"
+    uid=62_31 tab "List" selectable selected
+    uid=62_32 tab "Week" selectable
+    uid=62_33 tab "Month" selectable
+    uid=62_34 "NOV"
+    uid=62_35 "29"
+    uid=62_36 "Sun"
+    uid=62_37 link "02a24a0c-d656-4f8b-bec9-4f49e3c52dfc" url="http://localhost:3000/bookings/b3de32da-668d-419b-9256-48ae46b6fc30"
+    uid=62_39 "Pending"
+    uid=62_40 "7:00 PM – 8:00 PM"
+    uid=62_41 link "Continue to payment" url="http://localhost:3000/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/checkout"
+    uid=62_43 button "Simulate Payment"
+  uid=62_44 button "Open Next.js Dev Tools" expandable haspopup="menu"
+  uid=62_45 alert atomic live="assertive" relevant="additions text"

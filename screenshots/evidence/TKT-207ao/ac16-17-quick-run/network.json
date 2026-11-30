@@ -1,0 +1,76 @@
+[
+  {
+    "protocol": "http",
+    "peer": "alice.proof.1795937175326@example.com",
+    "pageId": 14,
+    "reqid": 105,
+    "method": "POST",
+    "url": "http://localhost:3000/api/rtc/join-ticket",
+    "status": 200,
+    "note": "Join ticket minted by the device-preview Join button via the standard path. Ticket/token/header values deliberately not recorded."
+  },
+  {
+    "protocol": "http",
+    "peer": "provider2.proof.1795937175326@example.com",
+    "pageId": 15,
+    "reqid": 105,
+    "method": "POST",
+    "url": "http://localhost:3000/api/rtc/join-ticket",
+    "status": 200,
+    "note": "Join ticket minted after /bookings -> booking detail -> Join live session -> device preview Join. Ticket/token/header values deliberately not recorded."
+  },
+  {
+    "protocol": "socket.io/engine.io",
+    "peer": "alice",
+    "pageId": 14,
+    "reqid": 104,
+    "method": "GET",
+    "url": "http://localhost:33001/socket.io/?EIO=4&transport=polling&t=lvjemps7",
+    "status": 200,
+    "note": "Engine.IO handshake (SID redacted). Page-side instrumentation is the DevTools Network panel on the live page; no window-level socket frame hook is exposed by the app, so no frame payload is fabricated."
+  },
+  {
+    "protocol": "socket.io/engine.io",
+    "peer": "alice",
+    "pageId": 14,
+    "reqids": [106, 107, 108],
+    "method": "GET",
+    "url": "http://localhost:33001/socket.io/?EIO=4&transport=polling&sid=<redacted>",
+    "status": 200,
+    "note": "Three subsequent polling frames after join; SIDs redacted; payloads not stored (may carry ticket claims)."
+  },
+  {
+    "protocol": "socket.io/engine.io",
+    "peer": "provider2",
+    "pageId": 15,
+    "reqid": 104,
+    "method": "GET",
+    "url": "http://localhost:33001/socket.io/?EIO=4&transport=polling&t=lw62jll4",
+    "status": 200,
+    "note": "Engine.IO handshake (SID redacted)."
+  },
+  {
+    "protocol": "socket.io/engine.io",
+    "peer": "provider2",
+    "pageId": 15,
+    "reqids": [106, 107],
+    "method": "GET",
+    "url": "http://localhost:33001/socket.io/?EIO=4&transport=polling&sid=<redacted>",
+    "status": 200,
+    "note": "Two subsequent polling frames after join; SIDs redacted; payloads not stored."
+  },
+  {
+    "protocol": "server-log",
+    "source": "apps/signal/tmp/signal-debug.log",
+    "since": "2026-11-29T08:55:27Z",
+    "lines": [
+      "71210:2026-11-29T08:57:46.341482Z DEBUG signal::rtc::signaling::debug_cause: apps/signal/src/rtc/signaling/debug_cause.rs:92: live_session_stage=WS_CLIENTMESSAGE_CONSUME",
+      "71237:2026-11-29T08:57:46.524151Z DEBUG signal::rtc::signaling::debug_cause: apps/signal/src/rtc/signaling/debug_cause.rs:92: live_session_stage=WS_CLIENTMESSAGE_CONSUME",
+      "71238:2026-11-29T08:57:46.524399Z DEBUG signal::rtc::signaling::debug_cause: apps/signal/src/rtc/signaling/debug_cause.rs:92: live_session_stage=WS_CLIENTMESSAGE_CONSUME",
+      "71250:2026-11-29T08:57:46.559334Z DEBUG signal::rtc::signaling::debug_cause: apps/signal/src/rtc/signaling/debug_cause.rs:92: live_session_stage=WS_CLIENTMESSAGE_CONSUME"
+    ],
+    "drop_lines": [],
+    "close_lines": [],
+    "note": "Grant-only window: 4 end-anchored grants, zero consumer.rs:749: drop(), zero consumer.rs:758: close()."
+  }
+]

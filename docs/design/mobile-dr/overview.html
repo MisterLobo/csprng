@@ -1,0 +1,502 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>
+      Flutter Mobile DR Client — Overview &amp; Screen Spec · CSPRNG Design
+    </title>
+    <style>
+      :root {
+        --p600: #667eea;
+        --p700: #764ba2;
+        --g50: #f9fafb;
+        --g100: #f3f4f6;
+        --g200: #e5e7eb;
+        --g300: #d1d5db;
+        --g500: #6b7280;
+        --g700: #374151;
+        --g800: #1f2937;
+        --g900: #111827;
+        --ok: #059669;
+        --warn: #b45309;
+        --err: #dc2626;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--g100);
+        color: var(--g800);
+        line-height: 1.55;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 1080px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 26px;
+        color: var(--g900);
+        letter-spacing: -0.02em;
+      }
+      .sub {
+        color: var(--g500);
+        font-size: 14px;
+        margin-top: 4px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--g200);
+        border-radius: 14px;
+        padding: 24px;
+        margin-bottom: 20px;
+      }
+      h2 {
+        font-size: 17px;
+        color: var(--g900);
+        margin: 20px 0 8px;
+      }
+      h2:first-child {
+        margin-top: 0;
+      }
+      h3 {
+        font-size: 14px;
+        color: var(--g900);
+        margin: 14px 0 6px;
+      }
+      p,
+      li {
+        font-size: 13.5px;
+      }
+      ul {
+        padding-left: 20px;
+        margin: 6px 0;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 13px;
+        margin: 8px 0;
+      }
+      th,
+      td {
+        border: 1px solid var(--g200);
+        padding: 8px 10px;
+        text-align: left;
+        vertical-align: top;
+      }
+      th {
+        background: var(--g50);
+      }
+      code {
+        font-family: ui-monospace, Menlo, monospace;
+        font-size: 12px;
+        background: var(--g100);
+        padding: 1px 4px;
+        border-radius: 4px;
+      }
+      a {
+        color: var(--p600);
+      }
+      .tag {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 700;
+        background: #eef2ff;
+        color: var(--p700);
+        margin: 2px 4px 2px 0;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 12px;
+      }
+      .screen {
+        border: 1px solid var(--g200);
+        border-radius: 12px;
+        padding: 14px;
+      }
+      .screen b {
+        color: var(--g900);
+      }
+      .note {
+        font-size: 12px;
+        color: var(--g500);
+      }
+      footer {
+        font-size: 12px;
+        color: var(--g500);
+        margin-top: 16px;
+      }
+      @media (max-width: 640px) {
+        .card {
+          padding: 16px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <header>
+        <h1>Flutter Mobile DR Client — Overview &amp; Screen Spec</h1>
+        <p class="sub">
+          Design-only static mockups for TKT-249c · plain HTML/CSS, no
+          production code · 2026-11-10
+        </p>
+      </header>
+
+      <section class="card">
+        <h2>What this is</h2>
+        <p>
+          Screen spec + HTML mockups for the Flutter mobile client in
+          <a href="../../tickets/TKT-249c-flutter-frb-mobile-client.md"
+            >TKT-249c</a
+          >
+          (parent:
+          <a href="../../tickets/TKT-249-native-dr-clients.md">TKT-249</a>).
+          TKT-249c is crypto-focused — Flutter + flutter_rust_bridge (FRB),
+          opaque <code>DrSession</code>, ARM verification, byte-exact interop
+          with the web DR from TKT-248a/b — and its Scope explicitly does
+          <b>not</b> cover UI. This slice supplies the missing UI mockups; it
+          does not change TKT-249c scope, ACs, or the
+          <code>crates/dr</code> API.
+        </p>
+        <p>
+          Precedents followed (all verified present):
+          <code>docs/design/sessions/mobile.html</code> (390px single-column,
+          system font, card list),
+          <code>docs/design/session/room-mobile.html</code> (430px full-bleed
+          call, PiP, bottom controls, safe-area),
+          <code>docs/design/front-door/front-door-mobile.html</code> (480px,
+          skip-link, focus-visible, reduced-motion),
+          <code>docs/design/provider-join/provider-join-mobile.html</code>
+          (420px shell, progress + card pattern).
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Intended product surfaces</h2>
+        <table>
+          <tr>
+            <th>Surface</th>
+            <th>What it is</th>
+            <th>Repo basis</th>
+          </tr>
+          <tr>
+            <td>Splash / sign-in</td>
+            <td>
+              First launch; OPAQUE sign-in (passkey where offered); CRK unwrap
+              happens here, never transmitted. No chat content before auth.
+            </td>
+            <td>
+              ADR-033 Amd.1 CRK lifecycle (OPAQUE unwrap); house DON'Ts (OPAQUE,
+              passkeys)
+            </td>
+          </tr>
+          <tr>
+            <td>Chat list</td>
+            <td>
+              Conversations home. Per-row DR status (not per-row keys). Unread +
+              failed-send states.
+            </td>
+            <td>TKT-249c AC2 (DR through FRB bindings)</td>
+          </tr>
+          <tr>
+            <td>1:1 chat + DR status + verification</td>
+            <td>
+              Thread view with a persistent DR-status strip and a verify sheet.
+              Verify shows the peer's pinned per-session
+              <code>sign_pub</code> (TOFU per ADR-033 Revised D1) — fingerprint
+              <i>display format</i> is TBD by TKT-249a, not invented here.
+            </td>
+            <td>ADR-033 Revised D1 (sign_pub pinning); TKT-249c Scope</td>
+          </tr>
+          <tr>
+            <td>Session / room setup</td>
+            <td>
+              Pre-call checks (mic/camera/mode) before joining a live 1:1 room.
+              Distinct from the call itself.
+            </td>
+            <td>
+              <code>room-mobile.html</code> precedent; ADR-033 D5 (room
+              ephemeral, Router-per-room)
+            </td>
+          </tr>
+          <tr>
+            <td>Call screen</td>
+            <td>
+              In-call 1:1 media with DR epoch shown only as status (never keys).
+              Media/signalling stack is <b>out of scope</b> for TKT-249c — this
+              mock frames the surface; the stack lands in a later ticket.
+            </td>
+            <td>TKT-249c Out of scope; ADR-033 D3/D4 (SFU key-blind)</td>
+          </tr>
+          <tr>
+            <td>Error / empty / offline</td>
+            <td>
+              Empty list, offline banner + queued sends, DR failure,
+              verification mismatch, session-ended. Fail-closed copy: never show
+              key material or raw crypto errors.
+            </td>
+            <td>ADR-033 Revised D9 (zeroization); AC2 failure paths</td>
+          </tr>
+        </table>
+        <p class="note">
+          <b>Crypto boundary (do not over-read ADR-033):</b> ADR-033 Amendment 1
+          pins the DR for the <i>live media leg only</i>. Its own scope table
+          lists the chat leg as "CRK → chat KEK → chat keys (separate ADR)" and
+          says the chat leg "may use DR with different parameters (separate
+          ADR)". These mocks therefore show DR
+          <i>status</i> (epoch/verified/failed) generically for chat and never
+          state chat KDF parameters, frame formats, or counter sizes. Any
+          chat-leg parameter claim would be invented; it belongs to that
+          separate ADR / TKT-249a, not to this design slice.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Screen index</h2>
+        <div class="grid">
+          <div class="screen">
+            <b>01 · Splash / sign-in</b><br /><a href="splash-signin.html"
+              >splash-signin.html</a
+            >
+            <p class="note">Cold start → OPAQUE sign-in → home. Traces AC1.</p>
+          </div>
+          <div class="screen">
+            <b>02 · Chat list</b><br /><a href="chat-list.html"
+              >chat-list.html</a
+            >
+            <p class="note">Home surface, DR-status chips. Traces AC2.</p>
+          </div>
+          <div class="screen">
+            <b>03 · 1:1 chat + verification</b><br /><a href="chat-1to1.html"
+              >chat-1to1.html</a
+            >
+            <p class="note">
+              Thread + DR strip + verify sheet. Traces AC2, AC4 (interop).
+            </p>
+          </div>
+          <div class="screen">
+            <b>04 · Session / room setup</b><br /><a href="session-setup.html"
+              >session-setup.html</a
+            >
+            <p class="note">
+              Pre-join checks. Frames ADR-033 D5 room lifecycle.
+            </p>
+          </div>
+          <div class="screen">
+            <b>05 · Call</b><br /><a href="call.html">call.html</a>
+            <p class="note">
+              In-call surface. Media stack out of scope (TKT-249c).
+            </p>
+          </div>
+          <div class="screen">
+            <b>06 · Error / empty / offline</b><br /><a href="states.html"
+              >states.html</a
+            >
+            <p class="note">All failure/empty variants in one file.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card">
+        <h2>Traceability — TKT-249c ACs</h2>
+        <table>
+          <tr>
+            <th>AC</th>
+            <th>Pass bar (from TKT-249c)</th>
+            <th>Where the mock covers it</th>
+          </tr>
+          <tr>
+            <td>AC1 — app builds, DR wired in</td>
+            <td>FRB codegen succeeds; <code>cargo build</code> exits 0</td>
+            <td>
+              01 splash: app boot → native init state → sign-in (no crypto UI
+              before init)
+            </td>
+          </tr>
+          <tr>
+            <td>AC2 — DR through FRB bindings</td>
+            <td>
+              test exits 0: establish, advance epoch, DH rotation, frame
+              seal/open via bindings
+            </td>
+            <td>
+              02/03: DR-status states map to establish / epoch-advance /
+              DH-rotation / seal-open outcomes; 06: binding-failure state
+            </td>
+          </tr>
+          <tr>
+            <td>AC3 — ARM cross-compilation</td>
+            <td>
+              <code>cargo build --target aarch64-linux-android</code> and
+              <code>--target armv7-unknown-linux-gnueabihf</code> exit 0
+            </td>
+            <td>
+              No UI surface — recorded here so the design does not imply a
+              platform claim. Mock is platform-neutral (no runtime APIs
+              assumed).
+            </td>
+          </tr>
+          <tr>
+            <td>AC4 — mobile ↔ web interop</td>
+            <td>
+              vector suite exits 0; mobile DR reproduces
+              <code>apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json</code>
+              byte-exact (verified present)
+            </td>
+            <td>
+              03: "verified with web client" state is the visible outcome of
+              AC4; mock never shows raw vectors/keys
+            </td>
+          </tr>
+        </table>
+        <p class="note">
+          Parent TKT-249 AC4 (cross-client portability proof) also depends on
+          this surface staying vector-faithful — the mock's job is only to not
+          contradict it.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>User journeys (wireframes-in-words)</h2>
+        <h3>J1 — New user, first 1:1 chat</h3>
+        <p>
+          Splash (brand + "Sign in") → OPAQUE sign-in (passkey button +
+          email/password fallback) → CRK unwrap (spinner, no key shown) → empty
+          chat list ("No conversations yet") → open peer from contacts/invite →
+          new 1:1 thread in <i>establishing</i> DR state → first message seals →
+          status flips to <i>verified-pending</i> → user opens Verify, compares
+          pinned <code>sign_pub</code> fingerprint out-of-band →
+          <i>verified</i>.
+        </p>
+        <h3>J2 — Returning user, existing thread</h3>
+        <p>
+          Chat list (unread badge) → tap thread → history renders → DR strip
+          shows current epoch → send message → <i>sealed</i> tick → peer DH
+          rotation arrives → strip briefly shows <i>rekeying…</i> → back to
+          verified. No user action needed for rotation.
+        </p>
+        <h3>J3 — Join a live 1:1 session</h3>
+        <p>
+          Chat thread → audio/video action → session setup (mic/camera test,
+          connection note) → join → call screen (remote full-bleed, local PiP) →
+          epoch indicator ages quietly in header → end call → DR/keys zeroized,
+          return to thread.
+        </p>
+        <h3>J4 — Offline / failure</h3>
+        <p>
+          Any surface → connectivity lost → offline banner, sends queue →
+          reconnect → queued sends seal in order → if DR fails to open a frame,
+          that message shows a retry state (never plaintext fallback, never a
+          raw error).
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Layout &amp; usability notes (shared)</h2>
+        <ul>
+          <li>
+            <b>One column, 390–430px</b>, system font stack, no external assets
+            — matches all four precedents; opens directly from
+            <code>file://</code> or any static server.
+          </li>
+          <li>
+            <b>Touch targets ≥44px</b>, full-width primary actions stacked
+            (provider-join precedent); no hover-only affordances (front-door
+            precedent).
+          </li>
+          <li>
+            <b>DR status is always a strip/chip, never inline in a bubble</b> —
+            status is session-scoped, content is message-scoped; mixing them
+            hides failures.
+          </li>
+          <li>
+            <b>Never display key material.</b> Epoch counters and verification
+            fingerprints are display-safe;
+            <code>root_key</code
+            >/<code>chain_key</code>/<code>media_key</code>/secrets never appear
+            (ADR-033 Revised D9 zeroization posture).
+          </li>
+          <li>
+            <b>Accessibility:</b> skip-link, visible focus ring,
+            <code>prefers-reduced-motion</code> disables pulse/ring animations,
+            status conveyed by text + icon (not colour alone), safe-area padding
+            on bottom controls.
+          </li>
+          <li>
+            <b>Language:</b> plain text, no emoji as sole carrier of meaning
+            (precedent files use emoji decoratively; this set keeps them out of
+            status-critical UI).
+          </li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Decisions recorded (see TKT-249c Decision log, 2026-11-10)</h2>
+        <ul>
+          <li>
+            File layout <code>docs/design/mobile-dr/</code> with overview + one
+            file per screen — follows
+            <code>docs/design/provider-join/</code> (overview + per-screen) over
+            a single monolith, so each screen is reviewable/diffable alone.
+          </li>
+          <li>
+            Chat DR shown as generic status only; media-leg parameters from
+            ADR-033 Amd.1 are <b>not</b> copied onto the chat surface
+            (separate-ADR boundary).
+          </li>
+          <li>
+            Verification = pinned <code>sign_pub</code> (TOFU) per ADR-033
+            Revised D1; fingerprint display format left TBD by TKT-249a instead
+            of inventing an encoding.
+          </li>
+          <li>
+            Call screen included as a framed surface despite TKT-249c's
+            media-stack out-of-scope, because the brief requires call/chat entry
+            points; the mock asserts no media-stack behaviour.
+          </li>
+        </ul>
+      </section>
+
+      <section class="card">
+        <h2>Open questions / follow-ups</h2>
+        <ul>
+          <li>
+            Chat-leg DR parameters (separate ADR) — blocks any concrete chat
+            crypto UI beyond status.
+          </li>
+          <li>
+            Fingerprint display format for <code>sign_pub</code> verification —
+            needs TKT-249a ruling.
+          </li>
+          <li>
+            A dedicated design ticket for this slice (see return summary) —
+            TKT-249c itself carries no UI AC, so these mocks cannot be closed
+            against it.
+          </li>
+          <li>
+            Media/signalling product integration ticket (named in TKT-249c Out
+            of scope) — owns the call screen's real behaviour.
+          </li>
+        </ul>
+      </section>
+
+      <footer>
+        Design-only mockups · TKT-249c (UI slice) · No production code ·
+        Verified sources: TKT-249c, TKT-249, ADR-033 (accepted + Amendment 1
+        accepted),
+        <code>apps/web/src/lib/rtc/fixtures/dr-kdf-vectors.json</code>, four
+        design precedents listed above.
+      </footer>
+    </div>
+  </body>
+</html>

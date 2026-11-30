@@ -40,6 +40,7 @@ Env (localhost defaults, override by exporting before running):
   VALKEY_ADDR=localhost:6379
   OTEL_EXPORTER_OTLP_ENDPOINT=http://localhost:4317
   OTEL_SERVICE_NAME=csprng-gateway
+  SEARCH_GRPC_URL=dns://localhost:50051
 EOF
 }
 
@@ -63,7 +64,13 @@ fi
 : "${VALKEY_ADDR:=localhost:6379}"
 : "${OTEL_EXPORTER_OTLP_ENDPOINT:=http://localhost:4317}"
 : "${OTEL_SERVICE_NAME:=csprng-gateway}"
-export PORT DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
+: "${SEARCH_GRPC_URL:=localhost:50051}"
+# TKT-156g: the dev-only booking-payment simulation route is gated on this
+# token. This script does not source apps/gateway/.env, so default it here;
+# the Gateway refuses the route (404) whenever it is absent or prod-shaped.
+: "${CSPRNG_BOOKING_PAYMENT_NOOP:=1}"
+
+export PORT DATABASE_URL NATS_URL OPENBAO_ADDR VALKEY_ADDR OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME SEARCH_GRPC_URL CSPRNG_BOOKING_PAYMENT_NOOP
 
 # --- Prerequisite checks (hard fail on missing binary; no sudo-install) ---
 need_cmd() {

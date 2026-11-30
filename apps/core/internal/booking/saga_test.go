@@ -85,19 +85,25 @@ func (f *sagaFixture) sink() BookingEventSink {
 }
 
 // checkSlot is the injected advisory availability check.
-func (f *sagaFixture) checkSlot(_ context.Context, ref SlotRef) (bool, error) {
+func (f *sagaFixture) checkSlot(_ context.Context, ref SlotRef) (SlotOutcome, error) {
 	f.slotCalls++
 	if f.slotErr != nil {
-		return false, f.slotErr
+		return SlotOutcomeUnspecified, f.slotErr
 	}
 	if f.slotAvailable != nil {
-		return *f.slotAvailable, nil
+		if *f.slotAvailable {
+			return SlotOutcomeAvailable, nil
+		}
+		return SlotOutcomeOccupied, nil
 	}
 	_, found, err := f.store.FindSlotConflict(context.Background(), ref.TenantScope, ref.ProviderID, ref.Start, ref.End)
 	if err != nil {
-		return false, err
+		return SlotOutcomeUnspecified, err
 	}
-	return !found, nil
+	if found {
+		return SlotOutcomeOccupied, nil
+	}
+	return SlotOutcomeAvailable, nil
 }
 
 // args builds a valid CreationArgs for the fixture's consumer/provider.
@@ -234,6 +240,7 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			"TenantScope": true, "BookingID": true, "ProviderID": true,
 			"ConsumerID": true, "CreatedBy": true, "SlotStart": true,
 			"SlotEnd": true, "IdempotencyToken": true, "MaxSlotDuration": true,
+			"TimerADelay": true, "TimerBDelay": true,
 			"TenantScope2": true, "TimerID": true, "FiredAt": true,
 			"EventID": true, "Exists": true, "Status": true, "BookingID2": true,
 			"Available": true, "ConflictBookingID": true, "Deduplicated": true,
@@ -242,6 +249,7 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			"Expired": true, "AlreadyTerminal": true, "From": true, "To": true,
 			"Skipped": true, "Compensated": true, "Absent": true,
 			"DepositKnown": true,
+			"Outcome":      true,
 		}
 		for _, bound := range temporalBoundTypes() {
 			typ := reflect.TypeOf(bound)
@@ -253,6 +261,37 @@ func TestCreationArgs_CarryOpaqueIDsOnly(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCreationArgsValidate_RejectsNegativeTimerOverride pins R9's negative
+// boundary: the two optional timer overrides may be zero (production
+// constants) or positive (dev), never negative. A zero-valued override is
+// accepted so production args stay unchanged.
+func TestCreationArgsValidate_RejectsNegativeTimerOverride(t *testing.T) {
+	f := newSagaFixture(t)
+	for _, tc := range []struct {
+		name   string
+		mutate func(*CreationArgs)
+	}{
+		{"timer A negative", func(in *CreationArgs) { in.TimerADelay = -time.Second }},
+		{"timer B negative", func(in *CreationArgs) { in.TimerBDelay = -time.Second }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := f.args()
+			tc.mutate(&in)
+			if err := in.Validate(); err == nil {
+				t.Fatalf("Validate accepted a negative timer override: %+v", in)
+			}
+		})
+	}
+	base := f.args()
+	if err := base.Validate(); err != nil {
+		t.Fatalf("Validate rejected zero-valued overrides: %v", err)
+	}
+	base.TimerADelay, base.TimerBDelay = time.Second, time.Second
+	if err := base.Validate(); err != nil {
+		t.Fatalf("Validate rejected positive overrides: %v", err)
+	}
 }
 
 // temporalBoundTypes is the registry of every type that crosses a Temporal
@@ -628,12 +667,12 @@ func TestSagaExpirePendingReleasesSlotWithoutRefund(t *testing.T) {
 	}
 
 	// The slot is bookable again: the advisory read now finds no occupant.
-	available, err := f.checkSlot(t.Context(), SlotRef{
+	outcome, err := f.checkSlot(t.Context(), SlotRef{
 		TenantScope: fixtureKid, ProviderID: fixtureProvider,
 		Start: in.SlotStart, End: in.SlotEnd,
 	})
-	if err != nil || !available {
-		t.Fatalf("slot still occupied after expiry: available=%v err=%v", available, err)
+	if err != nil || outcome != SlotOutcomeAvailable {
+		t.Fatalf("slot still occupied after expiry: outcome=%v err=%v", outcome, err)
 	}
 	// And the state machine says the same thing.
 	rec, ok := f.store.Row(in.BookingID)

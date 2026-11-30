@@ -110,13 +110,44 @@ export interface CrkEnrollmentHandoff {
    * a store call on a salt-less handoff refuses rather than guessing.
    */
   rootKekWrapSalt?: string;
+  /**
+   * TKT-125u: the own-data key wrapped under the own-data KEK (registry
+   * row 8 / S5.2, ADR-026:481) — `wrap_kid` `tenant/{tid}/kek/wrapped-own-data-key/v1`.
+   *
+   * OPTIONAL: `runCrkCeremony` stages it on every birth since TKT-125u, so
+   * a handoff produced by the current ceremony always carries it. It is
+   * optional because a handoff composed by an older call site (or a test
+   * fixture predating this field) legitimately lacks it, and the store
+   * body must then omit the position rather than fabricate a blob.
+   */
+  wrappedOwnDataKey?: WrappedBlobHandoff;
+  /**
+   * TKT-125u: the exact 32 B CSPRNG salt the own-data KEK derivation
+   * consumed (base64, NON-SECRET, ADR-026:480), stored in
+   * `own_data_kek_salt`.
+   *
+   * The derivation is HKDF over the CRK with THIS salt, so the store POST
+   * must carry the SAME value the derivation consumed — a different salt
+   * produces a `wrapped_own_data_key` that can never be opened. Same
+   * discipline as `rootKekWrapSalt` above. OPTIONAL for the same reason.
+   */
+  ownDataKEKSaltB64?: string;
 }
 
-/** Type guard: a produced blob (vs a pending-pin marker). */
+/**
+ * Type guard: a produced blob (vs a pending-pin marker, or an absent
+ * position).
+ *
+ * TKT-125u: the parameter accepts `undefined` because the own-data
+ * positions are OPTIONAL on the handoff — a row sealed before this ticket
+ * legitimately carries none, and the guard must answer `false` for an
+ * absent position rather than force every caller to pre-check. Narrowing
+ * `undefined` away is the point: after the guard, `v` is a real blob.
+ */
 export function isWrappedBlobHandoff(
-  v: WrappedBlobHandoff | PendingPinHandoff,
+  v: WrappedBlobHandoff | PendingPinHandoff | undefined,
 ): v is WrappedBlobHandoff {
-  return (v as WrappedBlobHandoff).ctB64 !== undefined;
+  return (v as WrappedBlobHandoff | undefined)?.ctB64 !== undefined;
 }
 
 /**

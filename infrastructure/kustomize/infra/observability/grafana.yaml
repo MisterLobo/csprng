@@ -70,38 +70,6 @@ data:
       options:
         path: /var/lib/grafana/dashboards/csprng
       type: file
-  download_dashboards.sh: |
-    #!/usr/bin/env sh
-    set -euf
-    mkdir -p /var/lib/grafana/dashboards/csprng
-
-    curl -skf \
-    --connect-timeout 60 \
-    --max-time 60 \
-    -H "Accept: application/json" \
-    -H "Content-Type: application/json;charset=UTF-8" \
-      "https://grafana.com/api/dashboards/15195/revisions/1/download" \
-      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Loki",/g' \
-    > "/var/lib/grafana/dashboards/csprng/logs.json"
-      
-    curl -skf \
-    --connect-timeout 60 \
-    --max-time 60 \
-    -H "Accept: application/json" \
-    -H "Content-Type: application/json;charset=UTF-8" \
-      "https://grafana.com/api/dashboards/15101/revisions/1/download" \
-      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Mimir",/g' \
-    > "/var/lib/grafana/dashboards/csprng/metrics.json"
-      
-    curl -skf \
-    --connect-timeout 60 \
-    --max-time 60 \
-    -H "Accept: application/json" \
-    -H "Content-Type: application/json;charset=UTF-8" \
-      "https://grafana.com/api/dashboards/15545/revisions/1/download" \
-      | sed '/-- .* --/! s/"datasource":.*,/"datasource": "Tempo",/g' \
-    > "/var/lib/grafana/dashboards/csprng/traces.json"
-
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -115,7 +83,154 @@ metadata:
     app.kubernetes.io/version: '11.2.0'
     app.kubernetes.io/managed-by: Helm
     dashboard-provider: csprng
-data: {}
+data:
+  logs.json: |
+    {
+      "uid": "csprng-server-logs",
+      "title": "CSPRNG — Server Logs",
+      "schemaVersion": 39,
+      "version": 1,
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "logs",
+          "title": "Core server log records (Info and above)",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "gridPos": {
+            "h": 16,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{service_name=\"csprng-core\"}"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Log records in the last 5m",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "gridPos": {
+            "h": 5,
+            "w": 24,
+            "x": 0,
+            "y": 16
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "sum(count_over_time({service_name=\"csprng-core\"}[5m]))"
+            }
+          ]
+        }
+      ]
+    }
+  metrics.json: |
+    {
+      "uid": "csprng-server-metrics",
+      "title": "CSPRNG — Metrics",
+      "schemaVersion": 39,
+      "version": 1,
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "timeseries",
+          "title": "Mimir active series",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "mimir"
+          },
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "cortex_ingester_active_series"
+            }
+          ]
+        }
+      ]
+    }
+  traces.json: |
+    {
+      "uid": "csprng-server-spans",
+      "title": "CSPRNG — Spans & Traces",
+      "schemaVersion": 39,
+      "version": 1,
+      "time": {
+        "from": "now-1h",
+        "to": "now"
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "traces",
+          "title": "Core traces",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "gridPos": {
+            "h": 14,
+            "w": 24,
+            "x": 0,
+            "y": 0
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "{ resource.service.name = \"csprng-core\" }",
+              "queryType": "traceql"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "table",
+          "title": "Recent spans",
+          "datasource": {
+            "type": "tempo",
+            "uid": "tempo"
+          },
+          "gridPos": {
+            "h": 12,
+            "w": 24,
+            "x": 0,
+            "y": 14
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "query": "{ resource.service.name = \"csprng-core\" }",
+              "queryType": "traceql",
+              "limit": 20
+            }
+          ]
+        }
+      ]
+    }
 ---
 apiVersion: v1
 kind: Service
@@ -177,30 +292,6 @@ spec:
         runAsGroup: 472
         runAsNonRoot: true
         runAsUser: 472
-      initContainers:
-        - name: download-dashboards
-          image: 'docker.io/curlimages/curl:7.85.0'
-          imagePullPolicy: IfNotPresent
-          command: ['/bin/sh']
-          args:
-            [
-              '-c',
-              'mkdir -p /var/lib/grafana/dashboards/default && /bin/sh -x /etc/grafana/download_dashboards.sh',
-            ]
-          env:
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-            seccompProfile:
-              type: RuntimeDefault
-          volumeMounts:
-            - name: config
-              mountPath: '/etc/grafana/download_dashboards.sh'
-              subPath: download_dashboards.sh
-            - name: storage
-              mountPath: '/var/lib/grafana'
       enableServiceLinks: true
       containers:
         - name: grafana
@@ -225,6 +316,9 @@ spec:
             - name: config
               mountPath: '/etc/grafana/provisioning/dashboards/dashboardproviders.yaml'
               subPath: 'dashboardproviders.yaml'
+            - name: dashboards-csprng
+              mountPath: /var/lib/grafana/dashboards/csprng
+              readOnly: true
           ports:
             - name: grafana
               containerPort: 3000

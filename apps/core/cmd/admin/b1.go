@@ -69,6 +69,8 @@ Examples:
 	grantCmd.Flags().String("user-id", "", "User id for the users insert when the email is new (UUID; rejected if the email already belongs to a different id)")
 	grantCmd.Flags().String("granted-by", "", "Granter user id (UUID of an active b1 admin; omit only for the root bootstrap on an empty table)")
 	b1Cmd.AddCommand(grantCmd)
+	b1Cmd.AddCommand(newMintBootstrapCmd())
+	b1Cmd.AddCommand(newSendInviteCmd())
 	return b1Cmd
 }
 
@@ -191,6 +193,21 @@ func (e *b1TransitEncryptor) EncryptEmail(_ context.Context, email string) (stri
 		return "", fmt.Errorf("b1 grant: email encryptor has no Transit client")
 	}
 	return e.client.EncryptEmail([]byte(email))
+}
+
+// DecryptEmail opens L3 ciphertext back to plaintext via the same
+// pii-email Transit key (the SMTP-boundary direction, TKT-128). It
+// satisfies the send-invite emailDecryptor seam; callers must pass
+// ciphertext only and never log or cache the plaintext.
+func (e *b1TransitEncryptor) DecryptEmail(_ context.Context, ciphertext string) (string, error) {
+	if e == nil || e.client == nil {
+		return "", fmt.Errorf("send-invite: email decryptor has no Transit client")
+	}
+	pt, err := e.client.DecryptEmail(ciphertext)
+	if err != nil {
+		return "", fmt.Errorf("send-invite: decrypt email: %w", err)
+	}
+	return string(pt), nil
 }
 
 // newB1EmailEncryptor builds the production L3 email encryptor from

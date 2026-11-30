@@ -32,6 +32,7 @@ import {
   assertDerivedBookingKey,
   BookingEphemeralKey,
   buildBookingCiphertextAad,
+  buildOwnDataCiphertextAad,
   deriveBookingKeyConsumerSide,
   deriveBookingKeyFromIkm,
   deriveBookingKeyProviderSide,
@@ -1243,6 +1244,29 @@ describe('shape guards are generic and never echo a value', () => {
     expect(() => BookingEphemeralKey.mint(backend, '')).toThrow(
       'booking: invalid bookingId',
     );
+  });
+});
+
+describe('ciphertext_lt vector', () => {
+  it('ciphertext_lt vector', () => {
+    const ownDataKey = seqBytes(0x31, 32);
+    const plaintext = utf8('booking-plaintext-test-v1');
+    const nonce = seqBytes(0xb0, 12);
+    const tenant = 't_9f3k';
+    const sub = 'sub-test-01';
+    const booking = 'book-01';
+    const aad = buildOwnDataCiphertextAad(tenant, sub, booking);
+    expect(aad.length).toBe(67);
+    const expectedAad = hex(
+      '00000015626f6f6b696e672d636970686572746578742d6c7400000002763100000006745f3966336b0000000b7375622d746573742d303100000007626f6f6b2d3031',
+    );
+    expect(Array.from(aad)).toEqual(Array.from(expectedAad));
+    const ct = backend.aeadSeal(ownDataKey, nonce, plaintext, aad);
+    expect(ct.length).toBe(41);
+    const expectedCt = hex(
+      '72f6ed9a1a7083ae4b43c1fab20b79f6596666fb236803b9e0439d725e12063d6da1790ca2718b5e57',
+    );
+    expect(Array.from(ct)).toEqual(Array.from(expectedCt));
   });
 });
 

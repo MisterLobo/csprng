@@ -3,13 +3,17 @@ package authz
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/csprng/core/internal/openbao"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/google/uuid"
 )
@@ -30,16 +34,26 @@ import (
 // an HS256 JWT (kid-dispatched, allowlisted) so the exchange path is
 // signature-checked end to end while staying hermetic.
 
-// InterimAccessTTL is the Phase 1 short access lifetime for
-// Core-minted JWTs (auth.md §1 "Short access lifetime").
-//
-// INTERIM pending ADR-017 measurement rule: the ticket mandates a
-// short lifetime now while ADR-017 owns final lifetimes, audience
-// values, and rotation windows (auth.md §6). The value lives in one
-// named constant — never inline literals — so the measurement rule
-// can replace it without touching call sites; MintConfig.TTL
-// overrides it per call (tests pin short windows through it).
-const InterimAccessTTL = time.Hour
+// DefaultAccessTTL is the ratified Core access-JWT lifetime
+// (ADR-017c D1, 15 minutes). It replaces the interim one-hour value
+// as the fail-closed fallback when a MintConfig leaves TTL
+// non-positive. The value lives in one named constant — never an
+// inline literal at a call site — and MintConfig.TTL still overrides
+// it per call (tests pin short windows through that seam).
+const DefaultAccessTTL = 15 * time.Minute
+
+// DefaultRefreshTTL is the ratified refresh-credential lifetime
+// (ADR-017c D2, 24 hours). It is deliberately a separate constant:
+// the refresh leg is the remembered session only and never lengthens
+// the access bearer window, which remains the propagation bound.
+const DefaultRefreshTTL = 24 * time.Hour
+
+// InterimAccessTTL is retained as a compatibility alias for callers
+// outside this ticket's scope (cmd/sync, sudo, the refresh-exchange
+// fallback and their tests) so the ADR-017c default lands without
+// rewriting those files. New code uses DefaultAccessTTL or
+// DefaultRefreshTTL by name; this alias is not a second lifetime.
+const InterimAccessTTL = DefaultAccessTTL
 
 // Profile v1 mint defaults (auth.md §2 claim names). The constants
 // are fallbacks only: production wiring reads every value from the
@@ -63,13 +77,23 @@ const (
 
 // MintConfig configures Core JWT minting. Issuer/Audience/Kid fall
 // back to the DefaultCore* constants when empty; TTL falls back to
-// InterimAccessTTL when non-positive; Now falls back to time.Now
+// DefaultAccessTTL when non-positive; Now falls back to time.Now
 // when nil.
 //
 // Secret and Keys are mutually exclusive key sources: when Keys is
 // non-empty the signing key is Keys[Kid] (fail-closed on unknown
 // kid); otherwise Secret is used. Keys is the rotation-ready path —
 // adding a kid needs configuration only.
+//
+// Transit is the OpenBao client for asymmetric JWT signing (TKT-289a).
+// When non-nil, MintClaims signs via the Transit sign endpoint rather
+// than HS256; the caller must ensure the Transit key exists at the
+// configured key path before calling (boot wiring does: see
+// server.bootMintTransitClient). An armed config needs NO Secret/Keys —
+// the key lives in Transit and is never consulted on this path — and
+// the kid must be one of the two credential kids (phase1-hs256,
+// bootstrap-phase1-hs256) because the kid selects the Transit key
+// (authz.mintTransitKeyForKid); any other kid fails the mint.
 type MintConfig struct {
 	Issuer   string
 	Audience string
@@ -78,6 +102,23 @@ type MintConfig struct {
 	Keys     map[string][]byte
 	TTL      time.Duration
 	Now      func() time.Time
+	Transit  *openbao.TransitClient
+
+	// SID pins the session id on a minted token. Empty lets the
+	// claims envelope mint a fresh opaque sid; rotation pins the
+	// incoming sid so the denylist key survives the new access JWT.
+	// This is NOT a lifetime override — TTL remains the only one.
+	SID string
+	// JTI pins the single-use rotation nonce; set only for refresh
+	// credentials, never for access tokens.
+	JTI string
+	// RefreshFamilyID pins the rotation family; set only for refresh
+	// credentials, never for access tokens.
+	RefreshFamilyID string
+	// VerificationKeyFunc is used by MintForAssertion to verify the
+	// minted token when the Transit asymmetric path is armed (TKT-289b).
+	// It defaults to the production SPKI/Valkey KeyFunc when set.
+	VerificationKeyFunc func(kid string) (any, error)
 }
 
 // MintCoreJWT mints a Core JWT profile v1 token for sub with the
@@ -123,22 +164,29 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 	if kid == "" {
 		kid = DefaultCoreKid
 	}
+	// The signing key is resolved ONLY for the HS256 path: when a Transit
+	// client is wired (TKT-289a) the secret is never consulted — Transit
+	// holds the key — so an armed mint config needs no symmetric material
+	// at all. Requiring one here would force the armed path to keep holding
+	// the HS256 secret the migration exists to remove.
 	var secret []byte
-	if len(cfg.Keys) > 0 {
-		s, ok := cfg.Keys[kid]
-		if !ok || len(s) == 0 {
-			return "", fmt.Errorf("authz: cannot mint: no signing key for kid %q", kid)
+	if cfg.Transit == nil {
+		if len(cfg.Keys) > 0 {
+			s, ok := cfg.Keys[kid]
+			if !ok || len(s) == 0 {
+				return "", fmt.Errorf("authz: cannot mint: no signing key for kid %q", kid)
+			}
+			secret = s
+		} else {
+			if len(cfg.Secret) == 0 {
+				return "", errors.New("authz: cannot mint: no signing key configured")
+			}
+			secret = cfg.Secret
 		}
-		secret = s
-	} else {
-		if len(cfg.Secret) == 0 {
-			return "", errors.New("authz: cannot mint: no signing key configured")
-		}
-		secret = cfg.Secret
 	}
 	ttl := cfg.TTL
 	if ttl <= 0 {
-		ttl = InterimAccessTTL
+		ttl = DefaultAccessTTL
 	}
 	now := cfg.Now
 	if now == nil {
@@ -146,16 +194,227 @@ func MintCoreJWT(sub, tenantID string, roles []string, cfg MintConfig) (string, 
 	}
 	n := now()
 	c := Claims{
-		Subject:  sub,
-		TenantID: tenantID,
-		Roles:    append([]string(nil), roles...),
-		Audience: []string{audience},
-		Issuer:   issuer,
-		Expiry:   n.Add(ttl).Unix(),
-		IssuedAt: n.Unix(),
-		Kid:      kid,
+		Subject:         sub,
+		TenantID:        tenantID,
+		Roles:           append([]string(nil), roles...),
+		Audience:        []string{audience},
+		Issuer:          issuer,
+		Expiry:          n.Add(ttl).Unix(),
+		IssuedAt:        n.Unix(),
+		Kid:             kid,
+		SessionID:       cfg.SID,
+		JTI:             cfg.JTI,
+		RefreshFamilyID: cfg.RefreshFamilyID,
 	}
-	return MintClaims(c, secret)
+	return MintClaims(c, secret, cfg.Transit)
+}
+
+// MintServiceIdentity mints a service-identity JWT for a mesh caller
+// (TKT-293j §1, the gateway's SubmitEvidence identity). It is a thin
+// wrapper over MintCoreJWT: the only difference is that cfg.Issuer is
+// FORCED to the caller-supplied `issuer` — the CONFIGURED service
+// identity name (Core's CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS
+// allowlist value, mirrored on the gateway as
+// PROVIDER_JOURNEY_SERVICE_IDENTITY) — never a literal in this
+// package and never the Core user-JWT issuer. The issuer is REQUIRED:
+// an empty issuer fails closed rather than falling back to
+// DefaultCoreIssuer, because a service token that silently carried
+// the user-JWT issuer would pass the user allowlist and mask the
+// misconfiguration. Everything else (signing key, TTL, Transit
+// asymmetric path, role shape) is inherited from MintCoreJWT
+// unchanged.
+//
+// The tenancy contract is 293g ruling (a): the minted JWT carries
+// tenant_id + roles, and the interceptor reuses the JWT-claims
+// attach. The caller (the AuthService MintServiceIdentity RPC)
+// supplies sub/tenantID/roles from gateway configuration — mesh-
+// internal only, never from a browser caller.
+func MintServiceIdentity(sub, tenantID string, roles []string, issuer string, cfg MintConfig) (string, error) {
+	if strings.TrimSpace(issuer) == "" {
+		return "", errors.New("authz: cannot mint service identity: missing issuer")
+	}
+	cfg.Issuer = issuer
+	return MintCoreJWT(sub, tenantID, roles, cfg)
+}
+
+// ---------------------------------------------------------------------------
+// TKT-289a: OpenBao Transit asymmetric mint path (ADR-037)
+// ---------------------------------------------------------------------------
+//
+// The mint side of ADR-037. When a Transit client is wired, claims are handed
+// to OpenBao Transit, which signs them with a NON-EXPORTABLE platform key and
+// returns the signature — so no holder of a symmetric secret can mint a Core
+// assertion (the TKT-106z F21 residual).
+//
+// THE PATH. OpenBao documents the sign operation as
+// POST /transit/sign/:name (openbao/openbao,
+// website/content/docs/api/secret/transit.mdx, "Sign data"; fetched
+// 2026-10-23), and the platform-mount precedent in this repo builds the same
+// logical form (openbao/audit_signing.go: transit/sign/platform-audit-signing).
+// The key itself is DECLARED in openbao/mint_signing.go at
+// transit/keys/<key-name> — one name per credential class (ADR-037).
+//
+// THE THREE SHAPES THE WIRE AGREES ON, all pinned below rather than left to a
+// server default:
+//
+//  1. the logical path is transit/sign/<key-name> (NOT <mount>/<key>/sign, and
+//     never a path derived from the kid string);
+//  2. the request carries the signing input BASE64-encoded under `input`, with
+//     hash_algorithm pinned to sha2-256 (RS256 is RSASSA-PKCS1-v1_5 over
+//     SHA-256, RFC 7518 §3.3);
+//  3. the response signature is wrapped as "vault:v<N>:<standard-base64>" and
+//     must be unwrapped and re-encoded URL-safe base64 before it can be the
+//     third segment of a JWS.
+//
+// `signature_algorithm` is pinned to pkcs1v15 for the same reason it matters:
+// Transit's documented default for RSA keys is "pss", and a PSS signature
+// under an RS256 header is rejected by every RS256 verifier.
+
+const (
+	// mintTransitJWSAlg is the JOSE `alg` of the minted token. RS256 is
+	// RSASSA-PKCS1-v1_5 + SHA-256, the one asymmetric method the landed
+	// validators accept (authz.ValidateClaims' jwt.WithValidMethods,
+	// claims.go) and signal's verifier accepts.
+	mintTransitJWSAlg = "RS256"
+
+	// mintTransitSignPathPrefix is the logical Transit sign endpoint
+	// prefix: <mount>/sign/<key-name>. It is pinned as a literal so the
+	// AC3 bar (`grep -rn "transit/sign" .../authz/mint.go`) is non-vacuous,
+	// and TestMintTransitSignPathPrefixMatchesMount asserts it equals
+	// openbao.SignalAssertionMount + "/sign/" so the literal and the mount
+	// constant cannot drift apart.
+	mintTransitSignPathPrefix = "transit/sign/"
+
+	// mintTransitHashAlgorithm is the hash Transit applies before signing.
+	// sha2-256 is Transit's documented default for RSA keys; pinned
+	// explicitly so a server-default change cannot silently produce a
+	// token no RS256 verifier accepts.
+	mintTransitHashAlgorithm = "sha2-256"
+
+	// mintTransitSignatureAlgorithm pins RSASSA-PKCS1-v1_5. Transit's
+	// documented default for RSA keys is PSS ("signature_algorithm
+	// (string: \"pss\")"), and PSS is NOT RS256 — an unpinned request
+	// yields a PSS signature under an RS256 header, which every RS256
+	// verifier rejects.
+	mintTransitSignatureAlgorithm = "pkcs1v15"
+)
+
+// mintTransitKeyForKid maps a minted `kid` to the platform Transit key that
+// signs it, per ADR-037 ("Each credential type gets its own asymmetric
+// keypair (distinct kid per type)").
+//
+// The mapping is EXPLICIT and FAIL-CLOSED: a kid that is not in the table is
+// an error, never a path derived from the kid string. The earlier shape
+// (strings.TrimPrefix(kid, "transit/") + "/sign") turned an unknown kid into
+// an unmapped logical path — the bootstrap kid became
+// "bootstrap-phase1-hs256/sign", which is not a Transit endpoint at all — and
+// this table is what makes a "kid that maps to nothing" impossible: every kid
+// the table admits resolves to a key openbao/mint_signing.go DECLARES.
+//
+// A kid configured through CSPRNG_JWT_KID that is not one of the two
+// credential kids therefore fails the mint loudly rather than signing under an
+// undeclared key. That is the intended direction: the kid is part of the
+// credential contract (ADR-037), not a free-form key selector.
+func mintTransitKeyForKid(kid string) (string, error) {
+	switch kid {
+	case DefaultCoreKid:
+		return openbao.MintSigningKeyName, nil
+	case DefaultBootstrapKid:
+		return openbao.MintBootstrapSigningKeyName, nil
+	default:
+		return "", fmt.Errorf("authz: no Transit mint key for kid %q", kid)
+	}
+}
+
+// mintTransitSignPath returns the logical Transit sign path for kid:
+// transit/sign/<key-name>. An empty or unmapped kid is refused.
+func mintTransitSignPath(kid string) (string, error) {
+	keyName, err := mintTransitKeyForKid(kid)
+	if err != nil {
+		return "", err
+	}
+	return mintTransitSignPathPrefix + keyName, nil
+}
+
+// mintClaimsTransit signs c via OpenBao Transit's sign endpoint and returns a
+// compact JWS. The signing input (base64url header + "." + base64url payload)
+// is built here, exactly as a JWS defines it, and handed to Transit to sign —
+// Transit returns a signature, never key material.
+//
+// Fail-closed on every step: an unmapped kid, a marshal failure, a transport
+// error, an empty response, a missing signature, or a signature whose envelope
+// is not Transit's documented shape all return an error. There is no fallback
+// to HS256 — a Transit-configured mint that cannot reach Transit must fail
+// rather than silently downgrade.
+func mintClaimsTransit(c Claims, transit *openbao.TransitClient) (string, error) {
+	signPath, err := mintTransitSignPath(c.Kid)
+	if err != nil {
+		return "", err
+	}
+
+	headerJSON, err := json.Marshal(map[string]interface{}{
+		"alg": mintTransitJWSAlg,
+		"kid": c.Kid,
+	})
+	if err != nil {
+		return "", fmt.Errorf("authz: marshal jwt header: %w", err)
+	}
+	payloadJSON, err := json.Marshal(toJWT(c))
+	if err != nil {
+		return "", fmt.Errorf("authz: marshal claims: %w", err)
+	}
+	signingInput := base64.RawURLEncoding.EncodeToString(headerJSON) + "." +
+		base64.RawURLEncoding.EncodeToString(payloadJSON)
+
+	// Transit's documented sign contract: `input` is base64-encoded
+	// (raw bytes are rejected as malformed base64), `hash_algorithm`
+	// defaults to sha2-256 for RSA keys and `signature_algorithm`
+	// defaults to "pss". Both are pinned (see the constants above).
+	input := map[string]interface{}{
+		"input":               base64.StdEncoding.EncodeToString([]byte(signingInput)),
+		"hash_algorithm":      mintTransitHashAlgorithm,
+		"signature_algorithm": mintTransitSignatureAlgorithm,
+	}
+	resp, err := transit.Logical().Write(signPath, input)
+	if err != nil {
+		return "", fmt.Errorf("authz: transit sign %s: %w", signPath, err)
+	}
+	if resp == nil || resp.Data == nil {
+		return "", fmt.Errorf("authz: transit sign %s: empty response", signPath)
+	}
+	sig, ok := resp.Data["signature"].(string)
+	if !ok || strings.TrimSpace(sig) == "" {
+		return "", fmt.Errorf("authz: transit sign %s: no signature in response", signPath)
+	}
+	rawSig, err := decodeTransitSignature(sig)
+	if err != nil {
+		return "", fmt.Errorf("authz: transit sign %s: %w", signPath, err)
+	}
+	return signingInput + "." + base64.RawURLEncoding.EncodeToString(rawSig), nil
+}
+
+// decodeTransitSignature unwraps Transit's signature envelope into the raw
+// signature bytes a JWS carries. Transit returns
+// "vault:v<N>:<standard-base64>" (documented sample response for the sign
+// endpoint: "vault:v1:MEUCIQCyb869..."), so the JWS third segment is the
+// DECODED signature re-encoded URL-safe — splicing the envelope in verbatim
+// produces a token no verifier can parse.
+//
+// Fail-closed on any other shape: a signature that is not
+// vault:v<N>:<base64>, or that decodes to zero bytes, is an error.
+func decodeTransitSignature(signature string) ([]byte, error) {
+	parts := strings.SplitN(signature, ":", 3)
+	if len(parts) != 3 || parts[0] != "vault" || !strings.HasPrefix(parts[1], "v") || parts[2] == "" {
+		return nil, fmt.Errorf("unexpected signature envelope shape (want vault:vN:<base64>)")
+	}
+	raw, err := base64.StdEncoding.DecodeString(parts[2])
+	if err != nil {
+		return nil, fmt.Errorf("signature is not standard base64: %w", err)
+	}
+	if len(raw) == 0 {
+		return nil, errors.New("signature envelope carries no signature bytes")
+	}
+	return raw, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +487,14 @@ type ExchangeConfig struct {
 
 	// Leeway absorbs clock skew between Signal and Core.
 	Leeway time.Duration
+
+	// RefreshExchange, when non-nil, selects the refresh-exchange MODE
+	// of this same AuthService.ExchangeAssertion seam: the credential
+	// in the request is a Core refresh token and the rotated pair is
+	// minted through this function's one mint contract. Nil keeps the
+	// Signal-assertion path unchanged (fail-closed). See
+	// refresh_exchange.go; ADR-017b D8.
+	RefreshExchange *RefreshExchangeConfig
 }
 
 // assertionClaims is the jwt/v5 mirror for the Signal assertion
@@ -724,6 +991,11 @@ func IsB1TenancyReason(roles []string) bool {
 // the MintForAssertion tail with ExchangeAssertionBytes (either
 // envelope form, one mint discipline — see signal_envelope.go).
 func ExchangeAssertion(ctx context.Context, rawAssertion string, ex ExchangeConfig, mint MintConfig, repo MembershipRepository) (string, *Claims, error) {
+	// The refresh-exchange mode is a branch of THIS exchange, not a
+	// second mint entry point or a new RPC (ADR-017b D8).
+	if ex.RefreshExchange != nil {
+		return exchangeAssertionRefresh(ctx, rawAssertion, *ex.RefreshExchange, mint, repo)
+	}
 	a, err := ValidateAssertion(rawAssertion, ex)
 	if err != nil {
 		return "", nil, err
@@ -735,9 +1007,12 @@ func ExchangeAssertion(ctx context.Context, rawAssertion string, ex ExchangeConf
 // TTL-bound in-memory denylist + assertion jti single-use tracker
 // ---------------------------------------------------------------------------
 
-// TokenFingerprint returns the hex SHA-256 of the raw token. It is
-// the log-safe token identifier: fingerprints appear in logs while
-// raw tokens never do.
+// TokenFingerprint returns the hex SHA-256 of an opaque string. On a
+// log path it is the log-safe token identifier: the digest appears in
+// logs while the raw token never does. In the denylist it derives the
+// map key from the validated `sid` claim, so no session id or token
+// is stored at rest. A device fingerprint is never an authorization
+// input (ADR-017b D2/D5) — the digest here comes only from sid.
 func TokenFingerprint(raw string) string {
 	sum := sha256.Sum256([]byte(raw))
 	return hex.EncodeToString(sum[:])
@@ -745,9 +1020,12 @@ func TokenFingerprint(raw string) string {
 
 // Denylist is the TTL-bound in-memory revocation set (auth.md §1:
 // entries live at most as long as the access lifetime they cancel).
-// Keys are token fingerprints (raw tokens are never stored); values
-// are the token's own expiry so entries die with the lifetime they
-// cancel — the bound is structural, notTimer-based. All methods are
+// Keys are digests of session ids (the `sid` claim, ADR-017b D2): one
+// revoke covers every access token minted in that session, including
+// the unbounded set produced by refresh rotation. No raw token,
+// device hint, IP or user-agent is stored or consulted. Values are
+// the token's own expiry so entries die with the lifetime they
+// cancel — the bound is structural, not timer-based. All methods are
 // safe for concurrent use.
 type Denylist struct {
 	mu      sync.Mutex
@@ -760,11 +1038,12 @@ func NewDenylist() *Denylist {
 	return &Denylist{entries: make(map[string]int64), now: time.Now}
 }
 
-// Revoke records the raw token as revoked until expiryUnix. Tokens
-// already past expiry are not stored (they are already dead);
-// entries whose lifetime passed are purged lazily on read.
-func (d *Denylist) Revoke(raw string, expiryUnix int64) {
-	if d == nil || raw == "" {
+// Revoke records the session id as revoked until expiryUnix. Sessions
+// already past expiry are not stored (they are already dead); entries
+// whose lifetime passed are purged lazily on read. The caller MUST
+// supply the validated `sid` claim — no token fingerprint fallback.
+func (d *Denylist) Revoke(sid string, expiryUnix int64) {
+	if d == nil || !validSessionSID(sid) {
 		return
 	}
 	now := d.now
@@ -776,30 +1055,35 @@ func (d *Denylist) Revoke(raw string, expiryUnix int64) {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.entries[TokenFingerprint(raw)] = expiryUnix
+	d.entries[TokenFingerprint(sid)] = expiryUnix
 }
 
-// IsRevoked reports whether the raw token is currently denied. It
-// purges the entry when its lifetime has passed (TTL bound), so a
-// revoked-then-expired token reads as not-revoked — correct, because
+// IsRevoked reports whether the session id is currently denied. An
+// unusable sid fails closed (denied) so a caller that skipped claim
+// validation cannot turn a missing sid into a bypass. It purges the
+// entry when its lifetime has passed (TTL bound), so a
+// revoked-then-expired session reads as not-revoked — correct, because
 // expiry already denies it.
-func (d *Denylist) IsRevoked(raw string) bool {
-	if d == nil || raw == "" {
-		return false
+func (d *Denylist) IsRevoked(sid string) bool {
+	if d == nil {
+		return true
+	}
+	if !validSessionSID(sid) {
+		return true
 	}
 	now := d.now
 	if now == nil {
 		now = time.Now
 	}
-	fp := TokenFingerprint(raw)
+	key := TokenFingerprint(sid)
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	exp, ok := d.entries[fp]
+	exp, ok := d.entries[key]
 	if !ok {
 		return false
 	}
 	if now().Unix() >= exp {
-		delete(d.entries, fp)
+		delete(d.entries, key)
 		return false
 	}
 	return true
@@ -817,9 +1101,9 @@ func (d *Denylist) Size() int {
 	cur := now().Unix()
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	for fp, exp := range d.entries {
+	for sid, exp := range d.entries {
 		if cur >= exp {
-			delete(d.entries, fp)
+			delete(d.entries, sid)
 		}
 	}
 	return len(d.entries)

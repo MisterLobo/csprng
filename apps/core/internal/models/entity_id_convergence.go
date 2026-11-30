@@ -47,6 +47,14 @@ var tenantEntityReferences = []tenantEntityReference{
 	{Table: "availability_overrides", Column: "provider_id", TargetTable: "providers", TargetColumn: "id"},
 	{Table: "provider_settings", Column: "provider_id", TargetTable: "providers", TargetColumn: "id"},
 	{Table: "providers", Column: "default_schedule_id", TargetTable: "provider_schedules", TargetColumn: "id"},
+	// TKT-208b: the ruled tenant-local party linkage (TKT-208a Q1) —
+	// consumers.user_id / providers.user_id → users.id, logical-only
+	// (no SQL FK; the parity gate fails any REFERENCES clause). The
+	// orphan preflight below enforces referential integrity at
+	// EnsureTenantSchema time; NULLs are skipped by its
+	// `IS NOT NULL` predicate, so unlinked party rows stay legal.
+	{Table: "consumers", Column: "user_id", TargetTable: "users", TargetColumn: "id"},
+	{Table: "providers", Column: "user_id", TargetTable: "users", TargetColumn: "id"},
 }
 
 // ensureTenantEntityIDTypes converts one tenant's legacy textual entity

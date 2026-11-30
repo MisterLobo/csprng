@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Join — States · CSPRNG Design</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-500: #6b7280;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 760px;
+        margin: 0 auto;
+      }
+      h1 {
+        font-size: 24px;
+        color: var(--color-gray-900);
+        margin-bottom: 4px;
+      }
+      .sub {
+        color: var(--color-gray-500);
+        font-size: 13.5px;
+        margin-bottom: 20px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+        gap: 16px;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 20px;
+      }
+      .card h2 {
+        font-size: 14px;
+        color: var(--color-gray-900);
+        margin-bottom: 8px;
+      }
+      .card p {
+        font-size: 13px;
+        color: var(--color-gray-700);
+      }
+      .tag {
+        display: inline-block;
+        font-size: 11px;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        padding: 2px 8px;
+        border-radius: 999px;
+        margin-bottom: 8px;
+      }
+      .tag-status {
+        background: #ecfdf5;
+        color: #047857;
+      }
+      .tag-alert {
+        background: #fef2f2;
+        color: #b91c1c;
+      }
+      .tag-info {
+        background: #eef2ff;
+        color: var(--color-primary-700);
+      }
+      footer {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 16px;
+      }
+      a {
+        color: var(--color-primary-600);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <h1>Provider Join — States</h1>
+      <p class="sub">
+        Terminal, abandon, resume, and error states for the wizard. Design-only
+        mockup · TKT-050c ·
+        <a href="provider-join-overview.html">Journey map</a>
+      </p>
+      <div class="grid">
+        <section class="card">
+          <span class="tag tag-status">TERMINAL · role=status</span>
+          <h2>Submitted — pending review</h2>
+          <p>
+            “Submitted. Your submission is pending review.” + what happens next:
+            if approved, an emailed link arrives; resubmitting with the same key
+            returns this same outcome. No token, no next stage — the wizard
+            stops here by design.
+          </p>
+        </section>
+        <section class="card">
+          <span class="tag tag-info">RESUME · cached JWT</span>
+          <h2>“You're signed in”</h2>
+          <p>
+            Banner on return: “You're signed in. Continuing where you left off.”
+            → profile stage. Dismissible without losing the session. Never shown
+            pre-auth.
+          </p>
+        </section>
+        <section class="card">
+          <span class="tag tag-info">ABANDON · refresh</span>
+          <h2>Intake answers weren't saved</h2>
+          <p>
+            Neutral note on the re-rendered intake: “Your previous answers
+            weren't saved.” Honest — intake values are not persisted across
+            abandonment (open question Q2). No token → intake;
+            <code>?token=</code> → password; JWT → profile.
+          </p>
+        </section>
+        <section class="card">
+          <span class="tag tag-alert">ERROR · role=alert</span>
+          <h2>Requirements failed to load</h2>
+          <p>
+            “We couldn't load the requirements for this marketplace. Try again.”
+            + Retry button. Never a blank form, never a bare spinner.
+          </p>
+        </section>
+        <section class="card">
+          <span class="tag tag-alert">ERROR · generic, one shape</span>
+          <h2>Link no longer valid</h2>
+          <p>
+            “This link is no longer valid. Ask for a new link if you still need
+            one.” Expired, consumed, and unknown tokens render the identical
+            message — no oracle, no distinction in copy or timing.
+          </p>
+        </section>
+        <section class="card">
+          <span class="tag tag-alert">ERROR · 409, distinct by ruling</span>
+          <h2>Email already taken</h2>
+          <p>
+            “That email is already registered on this marketplace. Use a
+            different email or sign in.” The link token is
+            <em>not</em> consumed. Same-bytes repeat stays an idempotent resume;
+            same email in another tenant is an ordinary success.
+          </p>
+        </section>
+      </div>
+      <footer>
+        Design-only artifact (TKT-050c). No production code. Generic-refusal and
+        idempotency rules per ADR-040 D6–D7; 409 ruling per TKT-331 parent
+        decision log (2026-11-09).
+      </footer>
+    </div>
+  </body>
+</html>

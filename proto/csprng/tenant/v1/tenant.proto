@@ -61,6 +61,78 @@ service TenantJourneyService {
 
   // GET /v1/tenants/{slug}/invitations. Token-free views.
   rpc ListInvitations(ListInvitationsRequest) returns (ListInvitationsResponse);
+
+  // TKT-277j: resolve one pending admin invite by its raw token.
+  // Core decrypts the bound email server-side via Transit `pii-email`
+  // and returns the record fields; the plaintext token is never logged
+  // and is not present in this response. Unknown/expired tokens are
+  // NOT_FOUND (consumed rows are destroyed at accept, so absence is
+  // consumed). Mesh-internal ops→core hop only.
+  rpc ResolvePendingInvite(ResolvePendingInviteRequest) returns (ResolvePendingInviteResponse);
+
+  // TKT-277j: enumerate all unconsumed, unexpired pending admin invites
+  // so the Ops adapter can poll and register them at startup + every
+  // 5 minutes. Each item carries the raw Token for Ops-side HashToken
+  // keying only (never persisted or logged); Email is decrypted
+  // server-side per row. No Consumed field: absence IS consumed.
+  rpc GetPendingAdminInvites(GetPendingAdminInvitesRequest) returns (GetPendingAdminInvitesResponse);
+
+  // TKT-277k: forward the client-produced OPAQUE envelope to Core accept.
+  rpc AcceptInvitation(AcceptInvitationRequest) returns (AcceptInvitationResponse);
+
+  // TKT-331j: record an invite decline for the org-member path.
+  // Thin carrier over authz.DeclineInvite (existing semantics,
+  // unchanged): the channel is resolved from the pending row's tenant
+  // slug server-side, never supplied by the caller. No bootstrap
+  // session: mesh-internal, token-authorized (same posture as
+  // ResolvePendingInvite / AcceptInvitation). The token is never
+  // logged. Denial collapses to InvalidArgument.
+  rpc DeclineInvitation(DeclineInvitationRequest) returns (DeclineInvitationResponse);
+
+  // TKT-316g: first-admin payment step — create a SetupIntent for the
+  // tenant-bound platform customer. Tenant-origin `b2.org_admin` of the
+  // addressed tenant AND tenant stage ∈ {wizard_in_progress,
+  // provisioning} — otherwise the RPC refuses fail-closed. The caller
+  // (the page) mints one stable idempotency_key per save intent and
+  // reuses it on every retry; core passes it verbatim to the Stripe
+  // edge as the request-level Idempotency-Key. The returned
+  // client_secret is never logged. Mesh-internal ops→core hop.
+  rpc CreatePaymentSetupIntent(CreatePaymentSetupIntentRequest) returns (CreatePaymentSetupIntentResponse);
+
+  // TKT-316g: first-admin payment step — record the confirmed payment
+  // method on the tenant row (stores payment_method_id, patches nothing
+  // else) and fire the ordinary SaaS subscription against the
+  // operator-pinned plan read back from the tenant record: create when
+  // the tenant carries no subscription, attach/swap (UpdateSubscriptionPlan)
+  // when it does — never a second subscription on re-entry. Same window
+  // binding as CreatePaymentSetupIntent. The idempotency_key rides
+  // payload-carried end to end, never into Stripe metadata, never a log
+  // line. The pm id is never echoed, logged or audited anywhere. Mesh-internal
+  // ops→core hop.
+  rpc SavePaymentMethod(SavePaymentMethodRequest) returns (SavePaymentMethodResponse);
+
+  // TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+  // retrieve the LIVE single-use ConfirmationToken, read the billing
+  // name/email the user entered on the Stripe Payment Element from its
+  // payment_method_preview, and update the SAME founder-minted platform
+  // Customer (D8). Called by the page BEFORE confirmSetup consumes the
+  // token so 3DS stays client-side. Only the OPAQUE ctoken_…-class ref
+  // crosses our wire — never the name/email (PII, Stripe only).
+  // Mesh-internal ops→core hop.
+  rpc UpdateCustomerDetails(UpdateCustomerDetailsRequest) returns (UpdateCustomerDetailsResponse);
+
+  // TKT-316z (ADR-027a D3 / F-SUB-RPC): read-only verify of the
+  // bootstrap credential riding `authorization: Bearer …` gRPC metadata —
+  // NEVER a proto message field, never a claims payload, never a
+  // signature field. Empty request; response carries exactly the five
+  // fields {subject, jti, bound_tenant_id, expiry_unix, issued_at_unix}.
+  // Max 5s caller-side deadline, no retries, registry-wired fail-closed.
+  // Every non-parse outcome denies with Unauthenticated (the one
+  // envelope; no discrimination between malformed, expired, revoked,
+  // wrong-audience, or B2-shaped material). Mesh-internal ops→core hop;
+  // the B1 bootstrap class only — a B2-pattern credential never
+  // validates on this path and is refused wholesale (R15).
+  rpc ValidateBootstrap(ValidateBootstrapRequest) returns (ValidateBootstrapResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -79,6 +151,13 @@ enum TenantStatus {
   TENANT_STATUS_SUSPENDED = 5;
   TENANT_STATUS_DELETED = 6;
   TENANT_STATUS_ABANDONED = 7;
+  // Widened lifecycle values added by TKT-368b and made live by TKT-380.
+  // Append-only: never renumber 0–7 (wire compatibility).
+  TENANT_STATUS_PENDING = 8;
+  TENANT_STATUS_PENDING_ACCEPT = 9;
+  TENANT_STATUS_WAITING_FOR_PAYMENT = 10;
+  TENANT_STATUS_PAST_DUE = 11;
+  TENANT_STATUS_PAYMENT_FAILED = 12;
 }
 
 // TenantDetail mirrors journey.TenantDetail (GET/PATCH response shape).
@@ -95,6 +174,30 @@ message TenantDetail {
   string schema_name = 10; // tenant_{slug}
   google.protobuf.Timestamp created_at = 11;
   google.protobuf.Timestamp updated_at = 12;
+  // Additive (TKT-316h, 000048): mask-only presence of the tenant's
+  // platform SaaS Subscription (sub_…-class id, anchor column only).
+  // Never carries the raw id, the status, or any card material —
+  // subscription_status stays server-side. Absent ⇐ older core
+  // (proto3 explicit presence; Go *bool; serialized only when set).
+  optional bool subscription_present = 13;
+  // Additive (TKT-316g, 000049): mask-only presence of the tenant's
+  // platform SaaS payment method (pm_…-class id, anchor column only).
+  // Never carries the raw id or any card material. Absent ⇐ older core
+  // (proto3 explicit presence; Go *bool; serialized only when set).
+  optional bool payment_method_present = 14;
+  // Booking-fee policy (TKT-316f, revised under accepted ADR-012f):
+  // fee_value is a NON-OPTIONAL int64 INTEGER-MINOR-UNIT value for BOTH
+  // modes — currency minor units for fixed (3000 = $30.00), hundredths of
+  // a percent for percent (1250 = 12.50%). Never a string or float; the
+  // response always carries the value, so presence is not needed here.
+  // Named closed const sets (ADR-012f D4):
+  //   FEE_APPLICATION = {commission, surcharge}
+  //   FEE_KIND        = {fixed, percent}
+  // They stay TEXT on the wire and are validated at core only; 12/13/14
+  // are occupied, so 15/16/17 remain the pinned field numbers.
+  string fee_application = 15;
+  string fee_kind = 16;
+  int64 fee_value = 17;
 }
 
 // ProvisioningStep mirrors journey.ProvisioningStep (one infra-artifact line).
@@ -150,6 +253,10 @@ message CreateTenantRequest {
   string website = 7;
   string idempotency_key = 8; // from gateway Idempotency-Key header
   string actor_user_id = 9;   // JWT-derived creator (gateway-validated)
+  // TKT-316z R11: tenant class, bound lane-scoped at the SaaS own-row
+  // admit — 1 = tenant-as-org, 2 = tenant-market-operator (closed {1,2});
+  // missing/out-of-range is refused byte-identically at create.
+  int32 class = 10;
 }
 
 message CreateTenantResponse {
@@ -169,6 +276,10 @@ message GetTenantRequest {
 
 message GetTenantResponse {
   TenantDetail tenant = 1;
+  // TKT-316z R11: the tenant-class discriminant rides GetTenant so no
+  // own-row read needs a join — 1 = tenant-as-org, 2 = tenant-market-operator;
+  // 0 = unset (legacy/out-of-lane row). Persisted on public.tenants.class.
+  int32 class = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -185,6 +296,17 @@ message PatchTenantRequest {
   optional string currency = 5;
   optional string website = 6;
   optional string plan = 7; // Free|Pro|Enterprise selection
+  // Booking-fee policy (TKT-316f, revised under accepted ADR-012f).
+  // fee_value is OPTIONAL int64: absent ⇒ leave the persisted value
+  // untouched, present 0 ⇒ set to zero. A bare proto3 scalar has no
+  // presence and would silently zero money on a partial PATCH (F1), so
+  // the oneof carrier is load-bearing. fee_application/kind keep the
+  // named closed const sets FEE_APPLICATION={commission,surcharge} and
+  // FEE_KIND={fixed,percent}; a present-but-empty value is refused at
+  // core (400). 8 is unused; 9/10/11 remain the pinned field numbers.
+  optional string fee_application = 9;
+  optional string fee_kind = 10;
+  optional int64 fee_value = 11;
 }
 
 message PatchTenantResponse {
@@ -204,6 +326,9 @@ message GetStatusResponse {
   string slug = 2;
   TenantStatus status = 3;
   repeated ProvisioningStep steps = 4;
+  // TKT-316z R11: the same discriminant rides GetStatus — 1 = tenant-as-org,
+  // 2 = tenant-market-operator; 0 = unset (legacy/out-of-lane row).
+  int32 class = 5;
 }
 
 // ---------------------------------------------------------------------------
@@ -265,4 +390,158 @@ message ListInvitationsRequest {
 
 message ListInvitationsResponse {
   repeated InvitationView invitations = 1;
+}
+
+// ---------------------------------------------------------------------------
+// TKT-277j — ResolvePendingInvite / GetPendingAdminInvites
+// (public.pending_admin_invites, models.PendingAdminInvite; email decrypted
+// server-side via Transit `pii-email` from encrypted_email — the row's
+// plaintext `email` column is always '' from the CLI, so it is never used).
+// ---------------------------------------------------------------------------
+
+// ResolvePendingInviteRequest carries the RAW token over the mesh-internal
+// ops→core channel. Core looks it up by plaintext token equality
+// (tenant_identity_bun lookup shape); the token is never logged.
+message ResolvePendingInviteRequest {
+  string token = 1;
+}
+
+message ResolvePendingInviteResponse {
+  string tenant_id = 1; // tenants.id resolved from the row's tenant_slug
+  string role = 2;      // e.g. b2.org_admin
+  string email = 3;     // bound email, decrypted server-side
+  google.protobuf.Timestamp expires_at = 4;
+  // TKT-331j: the addressed tenant's display name, resolved
+  // server-side from the row's tenant_slug (never the tenant_id,
+  // never the slug itself). Lets the gateway serve the client
+  // InviteContext without a second lookup.
+  string tenant_name = 5;
+}
+
+// GetPendingAdminInvitesRequest takes no input: the adapter polls the whole
+// unconsumed, unexpired list at startup + every 5 minutes.
+message GetPendingAdminInvitesRequest {
+}
+
+// PendingAdminInvite is one enumerated item. Token is returned for
+// Ops-side HashToken keying only and is never persisted or logged there.
+message PendingAdminInvite {
+  string token = 1;
+  string tenant_id = 2;
+  string role = 3;
+  string email = 4; // decrypted server-side per row
+  google.protobuf.Timestamp expires_at = 5;
+}
+
+message GetPendingAdminInvitesResponse {
+  repeated PendingAdminInvite invites = 1;
+}
+
+// ---------------------------------------------------------------------------
+// TKT-277k — AcceptInvitation: Ops→Core forward of the client-produced
+// OPAQUE envelope. The admin accept page produces the tenant-local Record
+// client-side (OPAQUE registration); Ops accepts {email, record}
+// (record base64 on the REST edge) and forwards {token, email, record}
+// here. Core delegates to authz.AcceptInvite, which requires a non-empty
+// Record and resolves the channel from the pending row (B1 branch —
+// Ops' token store is populated from the pending enumeration only).
+// No bootstrap session: mesh-internal ops→core hop, token is the
+// capability (same posture as the pending-invite RPCs above).
+// ---------------------------------------------------------------------------
+
+// AcceptInvitationRequest carries the raw token over the mesh-internal
+// ops→core channel plus the presented email and the client-produced
+// OPAQUE envelope. The token and record are never logged.
+message AcceptInvitationRequest {
+  string token = 1;
+  string email = 2;
+  bytes record = 3;
+}
+
+message AcceptInvitationResponse {
+  string tenant_id = 1;   // channel tenant id the identity materialized into
+  string tenant_slug = 2; // channel slug (redirect target)
+  string status = 3;      // "accepted"
+}
+
+// TKT-331j — DeclineInvitationRequest carries the raw token plus the
+// bound email (resolved server-side upstream by the gateway via
+// ResolvePendingInvite, never client-asserted). Token never logged.
+message DeclineInvitationRequest {
+  string token = 1;
+  string email = 2;
+}
+
+message DeclineInvitationResponse {
+  bool declined = 1;
+}
+
+// TKT-316g — CreatePaymentSetupIntentRequest carries the tenant slug
+// plus the caller-minted idempotency key for this save intent. The
+// key is never logged, never placed in Stripe metadata, never inspected
+// by the ops edge — forwarded verbatim only.
+message CreatePaymentSetupIntentRequest {
+  string slug = 1;
+  optional string idempotency_key = 2;
+}
+
+message CreatePaymentSetupIntentResponse {
+  // The SetupIntent client_secret for the Stripe Payment Element.
+  // Never logged anywhere — this is the one secret-class value on the
+  // wire for this flow.
+  string client_secret = 1;
+}
+
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
+//
+// TKT-316g — SavePaymentMethodRequest carries the tenant slug, the
+// pm_…-class payment method id confirmed client-side, and the caller's
+// idempotency key (same key minted at save-intent creation).
+message SavePaymentMethodRequest {
+  string slug = 1;
+  string payment_method_id = 2;
+  optional string idempotency_key = 3;
+}
+
+message SavePaymentMethodResponse {
+  bool saved = 1;
+}
+
+// TKT-316g / ADR-027b D15/D16 Deferred row 7 (successor ruling 2026-11-21):
+// the OPAQUE ctoken_…-class token ref (NOT PII) is the only billing-detail
+// input on the wire. Core retrieves the LIVE token before confirmSetup
+// consumes it, reads payment_method_preview.billing_details.name/email,
+// and updates the SAME founder-minted platform Customer (D8). No PII
+// crosses our boundary from the client.
+message UpdateCustomerDetailsRequest {
+  string slug = 1;
+  string confirmation_token_id = 2;
+  optional string idempotency_key = 3;
+}
+
+message UpdateCustomerDetailsResponse {
+  bool updated = 1;
+}
+
+// ---------------------------------------------------------------------------
+// ValidateBootstrap (TKT-316z / ADR-027a D3, F-SUB-RPC) — the ops→core
+// bound-row admit carrier. Empty request. The bootstrap bearer rides
+// `authorization: Bearer …` gRPC metadata exactly like every other RPC on
+// this service; the response carries the validated credential's five
+// pinned fields and nothing else — never the raw credential, never the
+// claims payload, never a signature field, never a purpose.
+// ---------------------------------------------------------------------------
+
+message ValidateBootstrapRequest {}
+
+message ValidateBootstrapResponse {
+  string subject = 1;
+  string jti = 2;
+  // The tenant the credential is bound to, or empty for an unbound
+  // (pre-create) credential.
+  string bound_tenant_id = 3;
+  int64 expiry_unix = 4;
+  int64 issued_at_unix = 5;
 }

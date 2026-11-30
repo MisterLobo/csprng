@@ -5,6 +5,7 @@
 - **Tags:** process, docs
 - **Status:** done — all 7 ACs ticked with pasted command output; `1f7bb280` carries the rule docs, the 15-file 200+ sweep, this ticket, and the index (band table + `Priority` column + 16 cells). Close verified by the team lead on the committed tree; this close is a follow-up commit recorded after the fact.
 - **Responsible agent:** general (backfill sweep runner — mechanical cross-lane header insert, no lane judgement required; cross-lane sweep precedent: TKT-203)
+- **Agents (lifecycle):** supervisor (author/cutter, 2026-10-03); general (implementer); closer (team lead)
 - **Created:** 2026-10-03
 - **Linked sessions:** `docs/sessions/2026-10-03.md`
 - **Authority:** user directive 2026-10-03 — "new rule: tickets must have indication of priority level with P0 being highest to P10 lowest. backfill down to 200 and up only". This is a process/docs change, so ticket-first applies: no "user said just do it" exception is claimed (AGENTS.md ticket-first workflow) — a ticket exists (this file). Read as: (a) every ticket carries a priority on a P0..P10 scale, P0 highest / P10 lowest; (b) backfill into 200 and above only; 001–199 are grandfathered and MUST NOT gain the field.

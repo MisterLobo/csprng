@@ -18,46 +18,12 @@ import (
 
 	"github.com/csprng/core/internal/authz"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
-	"github.com/csprng/core/internal/journey"
 	"github.com/csprng/core/internal/models"
-	"github.com/csprng/core/internal/provision"
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/uptrace/bun"
 	"google.golang.org/grpc/codes"
 )
-
-// identityStubIndexer is the hermetic BlindIndexer: one fixed tag,
-// no key material, no network.
-type identityStubIndexer struct {
-	tag string
-	err error
-}
-
-func (s identityStubIndexer) BlindIndexEmailLookup(_ context.Context, _ string) (string, error) {
-	if s.err != nil {
-		return "", s.err
-	}
-	return s.tag, nil
-}
-
-// identityStubAnchors is the hermetic BlindIndexUserResolver: tag →
-// anchor id from a fixed map.
-type identityStubAnchors struct {
-	byTag map[string]uuid.UUID
-	err   error
-}
-
-func (s *identityStubAnchors) LookupUserIDByBlindIndex(_ context.Context, tag string) (uuid.UUID, error) {
-	if s.err != nil {
-		return uuid.Nil, s.err
-	}
-	id, ok := s.byTag[tag]
-	if !ok {
-		return uuid.Nil, authz.ErrUserNotFound
-	}
-	return id, nil
-}
 
 // identityOpener returns a TenantDBOpener pinned to one venue schema:
 // the opener must receive the directory row's schema, then serve a
@@ -109,11 +75,30 @@ func identityDenial(t *testing.T, err error) string {
 	return msg
 }
 
+// identityWriteLink performs the TKT-125n subject→userID linkage write
+// directly. The provisioning-time grant step that used to produce it
+// (provision.CompleteSeed → FounderSeeder) was retired by TKT-377; this
+// fixture writes the same users row + linkage the seeder produced,
+// deriving the user id server-side over the resolved tenant channel.
+func identityWriteLink(t *testing.T, ctx context.Context, schema, slug string, tenant uuid.UUID, sub string, anchorID uuid.UUID) {
+	t.Helper()
+	ch, err := authz.ResolveTenantChannelByID(ctx, seedFetchDirectory(slug, tenant), tenant)
+	require.NoError(t, err)
+	userID, err := authz.DeriveTenantUserID(anchorID, ch)
+	require.NoError(t, err)
+	tdb, err := identityOpener(t, schema)(ch.Schema)
+	require.NoError(t, err)
+	defer func() { _ = tdb.Close() }()
+	user := &models.TenantUser{ID: userID}
+	_, err = tdb.NewInsert().Model(user).On("CONFLICT (id) DO NOTHING").Exec(ctx)
+	require.NoError(t, err)
+	require.NoError(t, authz.WriteBootstrapSubjectLink(ctx, tdb, sub, userID))
+}
+
 // TestReadCallerIdentityLiveVenue is the end-to-end proof on the
-// sanctioned venue: the production linkage write (provision.CompleteSeed
-// → unblocked FounderSeeder.SeedOrgAdmin) links the minted subject to
-// the derived tenant user id, and a bound bootstrap credential for that
-// subject receives the linked users-row UUID byte-equal — the seeded
+// sanctioned venue: the TKT-125n linkage write links the minted subject
+// to the derived tenant user id, and a bound bootstrap credential for
+// that subject receives the linked users-row UUID byte-equal — the
 // row's own UserID, derived server-side (never client-supplied).
 func TestReadCallerIdentityLiveVenue(t *testing.T) {
 	ctx := context.Background()
@@ -123,25 +108,10 @@ func TestReadCallerIdentityLiveVenue(t *testing.T) {
 
 	tenant := uuid.New()
 	sub := uuid.NewString()
-	email := "founder-" + sub[:8] + "@example.test"
 	anchorID := uuid.New()
-	const tag = "identity-linkage-tag"
 
 	svc, _ := testAuthService()
-	seeder := &journey.FounderSeeder{
-		Directory:    seedFetchDirectory(slug, tenant),
-		OpenTenantDB: identityOpener(t, schema),
-		Indexer:      identityStubIndexer{tag: tag},
-		Anchors:      &identityStubAnchors{byTag: map[string]uuid.UUID{tag: anchorID}},
-	}
-	// The production linkage write: grant-then-revoke via CompleteSeed.
-	// The revoker stays nil so the test credential below stays live
-	// (production revocation wiring is the composition lane's).
-	require.NoError(t, provision.CompleteSeed(ctx, seeder, provision.SeedRequest{
-		TenantID:   tenant.String(),
-		UserID:     sub,
-		AdminEmail: email,
-	}))
+	identityWriteLink(t, ctx, schema, slug, tenant, sub, anchorID)
 
 	// The expected id is the server-side derivation over the same
 	// anchor and channel the seed resolved — recomputed here, never
@@ -264,24 +234,11 @@ func TestReadCallerIdentityDenied(t *testing.T) {
 
 		tenantA, tenantB := uuid.New(), uuid.New()
 		sub := uuid.NewString()
-		email := "founder-" + sub[:8] + "@example.test"
 		anchorID := uuid.New()
-		const tag = "identity-cross-tenant-tag"
-		anchors := &identityStubAnchors{byTag: map[string]uuid.UUID{tag: anchorID}}
 
 		svc, _ := testAuthService()
-		// The seed writer links the subject in tenant B only.
-		seedB := &journey.FounderSeeder{
-			Directory:    seedFetchDirectory(slugB, tenantB),
-			OpenTenantDB: identityOpener(t, schemaB),
-			Indexer:      identityStubIndexer{tag: tag},
-			Anchors:      anchors,
-		}
-		require.NoError(t, provision.CompleteSeed(ctx, seedB, provision.SeedRequest{
-			TenantID:   tenantB.String(),
-			UserID:     sub,
-			AdminEmail: email,
-		}))
+		// The linkage writer links the subject in tenant B only.
+		identityWriteLink(t, ctx, schemaB, slugB, tenantB, sub, anchorID)
 
 		// The credential binds to tenant A, whose linkage table holds
 		// no row for this subject.
@@ -384,23 +341,13 @@ func TestReadCallerIdentityShapeAndInfra(t *testing.T) {
 
 		tenant := uuid.New()
 		sub := uuid.NewString()
-		email := "founder-" + sub[:8] + "@example.test"
 		anchorID := uuid.New()
-		const tag = "identity-reseed-tag"
 
 		svc, _ := testAuthService()
-		seeder := &journey.FounderSeeder{
-			Directory:    seedFetchDirectory(slug, tenant),
-			OpenTenantDB: identityOpener(t, schema),
-			Indexer:      identityStubIndexer{tag: tag},
-			Anchors:      &identityStubAnchors{byTag: map[string]uuid.UUID{tag: anchorID}},
-		}
-		seedReq := provision.SeedRequest{TenantID: tenant.String(), UserID: sub, AdminEmail: email}
-		require.NoError(t, provision.CompleteSeed(ctx, seeder, seedReq))
-		// A revocation between runs must not strand the re-seed: the
-		// registry is the seeder's business, not the test's, so the
-		// second CompleteSeed takes the same request verbatim.
-		require.NoError(t, provision.CompleteSeed(ctx, seeder, seedReq))
+		identityWriteLink(t, ctx, schema, slug, tenant, sub, anchorID)
+		// The linkage write is idempotent: a second pass converges to
+		// the same users-row id byte-equal.
+		identityWriteLink(t, ctx, schema, slug, tenant, sub, anchorID)
 
 		raw, jti := mintStoreBootstrap(t, svc, sub)
 		require.NoError(t, svc.BootstrapSessions.BindTenant(jti, sub, tenant.String()))

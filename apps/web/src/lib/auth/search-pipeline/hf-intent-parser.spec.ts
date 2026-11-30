@@ -34,14 +34,9 @@ import {
 import {
   runClientPipeline,
   formatEnvelopeWithConfidence,
-  WASM_PARSER_MODEL_VERSION,
   LEXICAL_FALLBACK_MODEL_VERSION,
 } from './client-pipeline';
-import {
-  __setWasmParserImporterForTests,
-  __resetWasmParserCacheForTests,
-  WASM_PARSER_SAFETY_ERROR,
-} from './wasm-parser';
+import { WASM_PARSER_SAFETY_ERROR } from './wasm-parser';
 
 /** Keywords the stub extractor encodes as one-hot dims (L2-normalized). */
 const STUB_KEYWORDS = [
@@ -96,38 +91,14 @@ function stubModule(extractor: HfExtractorFn): HfTransformersModule {
   };
 }
 
-function stubWasmVector(): Float32Array {
-  const v = new Float32Array(384);
-  for (let i = 0; i < v.length; i++) v[i] = ((i % 5) - 2) / 4;
-  return v;
-}
-
-function stubWasmPkg(): {
-  default: () => Promise<unknown>;
-  Model: { load_from_url: () => Promise<{ parse: () => Float32Array }> };
-} {
-  return {
-    default: async () => undefined,
-    Model: {
-      load_from_url: async () => ({
-        parse: () => stubWasmVector(),
-      }),
-    },
-  };
-}
-
 beforeEach(() => {
   __resetHfIntentParserCacheForTests();
   __setHfIntentParserImporterForTests(null);
-  __resetWasmParserCacheForTests();
-  __setWasmParserImporterForTests(null);
 });
 
 afterAll(() => {
   __resetHfIntentParserCacheForTests();
   __setHfIntentParserImporterForTests(null);
-  __resetWasmParserCacheForTests();
-  __setWasmParserImporterForTests(null);
 });
 
 describe('hf-intent-parser constants', () => {
@@ -347,39 +318,34 @@ describe('runClientPipeline HF opt-in wiring', () => {
   it('default-off: never touches the HF importer (zero network, zero change)', async () => {
     const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
     __setHfIntentParserImporterForTests(hfImporter);
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find math tutoring tomorrow');
     expect(hfImporter).not.toHaveBeenCalled();
-    expect(payload.modelVersion).toBe(WASM_PARSER_MODEL_VERSION);
-    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
+    expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
+    // ADR-035 Option G: no text, no vector
+    expect(payload).not.toHaveProperty('PIIFilteredText');
+    expect(payload).not.toHaveProperty('int8Vector');
   });
 
   it('explicit false: never touches the HF importer', async () => {
     const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
     __setHfIntentParserImporterForTests(hfImporter);
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find math tutoring tomorrow', {
       useHfParser: false,
     });
     expect(hfImporter).not.toHaveBeenCalled();
-    expect(payload.modelVersion).toBe(WASM_PARSER_MODEL_VERSION);
+    expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
   });
 
-  it('opt-in success: HF envelope+vector with HF version stamp', async () => {
+  it('opt-in success: HF envelope with HF version stamp (no vector, no text)', async () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
-    // WASM must be skipped on the HF path — fail the test if it is reached.
-    __setWasmParserImporterForTests(async () => {
-      throw new Error('wasm must not load on the HF path');
-    });
     const raw = 'Contact alice@example.com for math tutoring tomorrow';
     const payload = await runClientPipeline(raw, { useHfParser: true });
     expect(payload.modelVersion).toBe(HF_INTENT_PARSER_MODEL_VERSION);
-    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
-    expect(payload.int8Vector).toHaveLength(384);
-    // PII-first holds: only TS-sanitized text leaves the device.
-    expect(payload.PIIFilteredText).not.toContain('alice@example.com');
+    // ADR-035 Option G: no text, no vector
+    expect(payload).not.toHaveProperty('PIIFilteredText');
+    expect(payload).not.toHaveProperty('int8Vector');
     expect(payload.structuredEnvelope.abuseDetected).toBe(false);
     expect(payload.structuredEnvelope.serviceType).toBe('tutoring');
     expect(payload.structuredEnvelope.subject).toBe('math');
@@ -389,7 +355,6 @@ describe('runClientPipeline HF opt-in wiring', () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find tutor for math', {
       useHfParser: true,
       hfThreshold: 0.99,
@@ -402,12 +367,9 @@ describe('runClientPipeline HF opt-in wiring', () => {
     __setHfIntentParserImporterForTests(async () => {
       throw new Error('model CDN unreachable');
     });
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find math tutoring tomorrow', {
       useHfParser: true,
     });
-    expect(payload.int8Vector).toBeInstanceOf(Int8Array);
-    expect(payload.int8Vector).toHaveLength(384);
     expect(payload.modelVersion).toBe(LEXICAL_FALLBACK_MODEL_VERSION);
     expect(payload.modelVersion).not.toBe(HF_INTENT_PARSER_MODEL_VERSION);
     expect(payload.structuredEnvelope.abuseDetected).toBe(false);
@@ -416,7 +378,6 @@ describe('runClientPipeline HF opt-in wiring', () => {
   it('opt-in safety: TS detection blocks with the exact message (no fallback)', async () => {
     const hfImporter = jest.fn(async () => stubModule(stubExtractor()));
     __setHfIntentParserImporterForTests(hfImporter);
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     await expect(
       runClientPipeline('threat math tutoring tomorrow', {
         useHfParser: true,
@@ -432,9 +393,6 @@ describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
-    __setWasmParserImporterForTests(async () => {
-      throw new Error('wasm must not load on the HF path');
-    });
     const payload = await runClientPipeline('find tutor for math', {
       useHfParser: true,
     });
@@ -476,7 +434,6 @@ describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find tutor for math', {
       useHfParser: true,
       hfThreshold: 0.99,
@@ -502,7 +459,6 @@ describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
     __setHfIntentParserImporterForTests(async () => {
       throw new Error('model CDN unreachable');
     });
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find math tutoring tomorrow', {
       useHfParser: true,
     });
@@ -531,7 +487,7 @@ describe('confidence passthrough (TKT-106a confidence slice, offline)', () => {
     expect(summary).toContain('(0.00)');
   });
 
-  it('formatEnvelopeWithConfidence falls back to legacy form when confidence is absent (WASM-path compat)', () => {
+  it('formatEnvelopeWithConfidence falls back to legacy form when confidence is absent', () => {
     expect(
       formatEnvelopeWithConfidence(
         { serviceType: 'tutoring', subject: 'math' },
@@ -668,7 +624,6 @@ describe('full JSON coverage (offline, stubbed)', () => {
     __setHfIntentParserImporterForTests(async () => {
       throw new Error('model CDN unreachable');
     });
-    __setWasmParserImporterForTests(async () => stubWasmPkg());
     const payload = await runClientPipeline('find math tutoring tomorrow', {
       useHfParser: true,
     });
@@ -766,9 +721,6 @@ describe('full JSON coverage (offline, stubbed)', () => {
     __setHfIntentParserImporterForTests(async () =>
       stubModule(stubExtractor()),
     );
-    __setWasmParserImporterForTests(async () => {
-      throw new Error('wasm must not load on the HF path');
-    });
     const payload = await runClientPipeline(
       'Math tutor for Friday exams, Latin, 6PM EST/CET',
       { useHfParser: true },
@@ -780,9 +732,9 @@ describe('full JSON coverage (offline, stubbed)', () => {
     expect(payload.structuredEnvelope.dateTime).toBe('Friday 18:00');
     expect(payload.structuredEnvelope.currency).toBe('USD');
     expect(payload.structuredEnvelope.language).toBe('en');
-    // Filtered text ships (no PII in this query, so content is preserved);
-    // abuse stays caller-owned (never set inside the HF parser).
-    expect(payload.PIIFilteredText).toContain('tutor');
+    // ADR-035 Option G: no text, no vector
+    expect(payload).not.toHaveProperty('PIIFilteredText');
+    expect(payload).not.toHaveProperty('int8Vector');
     expect(payload.structuredEnvelope.abuseDetected).toBe(false);
     expect('abuseDetected' in (payload.intentConfidence ?? {})).toBe(false);
     const summary = formatEnvelopeWithConfidence(

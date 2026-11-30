@@ -1,0 +1,31 @@
+VERBATIM UI MESSAGES — TKT-416g / s5-remember-me-continuity / run3 (90s TTL)
+Copied byte-for-byte from the rendered DOM text, accessibility snapshot and navigation result.
+Each line below is an observed string, not a paraphrase.
+
+[dashboard after sign-in with Remember me checked — reqid=67, snapshot 96_0..96_21]
+Protected workspace — authenticated via OPAQUE PAKE
+
+Protected Route Active
+JWT validated via Gateway `/api/v1/auth/validate`. Signed in as d3fde752-3a80-4c63-46ce-5d517d7289eb.
+
+[post-expiry protected reload — reqid=114 GET /api/auth/session 401]
+{"authenticated":false,"code":"access_token_expired","message":"Session expired or invalid. Please sign in again."}
+
+[post-expiry single refresh POST — reqid=115 POST /api/auth/refresh 401]
+{"code":"unauthenticated","message":"Session expired or invalid. Please sign in again."}
+
+[post-expiry session teardown — reqid=116 DELETE /api/auth/session 200]
+{"cleared":true}
+
+[post-expiry UI landing — navigation result and final snapshot 98_0..98_33]
+http://localhost:3000/auth/login?reason=unauthorized
+Welcome Back
+Sign in to your workspace with OPAQUE authentication
+Email
+Password
+Remember me
+Forgot password?
+Sign In
+
+[evaluate_script after expiry, verbatim JSON return]
+{"href":"http://localhost:3000/auth/login?reason=unauthorized","hasProtectedMarker":false,"hasSignInForm":true,"bodyText":"csprng.\nHome\nSign in\nGet started\nLight\nAcme Corp\n(acme-corp)\n▼\nWelcome Back\n\nSign in to your workspace with OPAQUE authentication\n\nEmail\nPassword\nRemember me\nForgot password?\nSign In\nYour password never leaves your device — pure OPAQUE PAKE authentication\nDon't have an account? Create one"}

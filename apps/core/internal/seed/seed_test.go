@@ -7,7 +7,10 @@ package seed
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -356,43 +359,22 @@ func TestGeneratedPIIIsSynthetic(t *testing.T) {
 		}
 	}
 	for _, p := range plan.Providers {
-		if len(p.Pubkey) != 32 || len(p.WrappedPrivkey) != 32 {
-			t.Fatalf("provider key material has wrong shape: %d/%d bytes", len(p.Pubkey), len(p.WrappedPrivkey))
-		}
-		var zero [32]byte
-		if string(p.Pubkey) == string(zero[:]) {
-			t.Fatal("provider pubkey is zero bytes")
+		// TKT-051o: the seed writes no derived key material — each
+		// column carries only the two-byte '[]' NOT NULL default
+		// until the provisioning path writes a real keypair.
+		if string(p.Pubkey) != "[]" || string(p.WrappedPrivkey) != "[]" {
+			t.Fatalf("seeded provider carries derived key bytes: pubkey=%q (%d B), wrapped=%q (%d B)",
+				p.Pubkey, len(p.Pubkey), p.WrappedPrivkey, len(p.WrappedPrivkey))
 		}
 	}
 }
 
 func TestCustomLookupsDeterministic(t *testing.T) {
 	ensureSeedLookups()
-	if gofakeit.GetFuncLookup(LookupKeyBytes) == nil {
-		t.Fatalf("lookup %q not registered", LookupKeyBytes)
-	}
 	if gofakeit.GetFuncLookup(LookupUUID) == nil {
 		t.Fatalf("lookup %q not registered", LookupUUID)
 	}
 	f := gofakeit.New(99)
-	a, err := lookupKeyBytes(f, 99, "pubkey", 3)
-	if err != nil {
-		t.Fatalf("lookupKeyBytes: %v", err)
-	}
-	b, err := lookupKeyBytes(gofakeit.New(99), 99, "pubkey", 3)
-	if err != nil {
-		t.Fatalf("lookupKeyBytes: %v", err)
-	}
-	if !reflect.DeepEqual(a, b) {
-		t.Fatal("key-bytes lookup is not deterministic")
-	}
-	other, err := lookupKeyBytes(f, 99, "wrapped-privkey", 3)
-	if err != nil {
-		t.Fatalf("lookupKeyBytes: %v", err)
-	}
-	if reflect.DeepEqual(a, other) {
-		t.Fatal("key-bytes lookup does not separate kinds")
-	}
 	u1, err := lookupUUID(f, 99, "user", 0)
 	if err != nil {
 		t.Fatalf("lookupUUID: %v", err)
@@ -409,6 +391,43 @@ func TestCustomLookupsDeterministic(t *testing.T) {
 	}
 	if v := u1.Version(); v != 4 {
 		t.Fatalf("uuid version = %d, want 4", v)
+	}
+}
+
+// TestSeedProvidersCarryNoDerivedKeyBytes pins the TKT-051o seed
+// cleanup: seeded providers carry only the two-byte '[]' NOT NULL
+// default in pubkey/wrapped_privkey — no derived key bytes of any
+// length (a 32 B "wrapped privkey" cannot be a valid AES-256-GCM
+// wrap, so the seeded value must not exist at all).
+func TestSeedProvidersCarryNoDerivedKeyBytes(t *testing.T) {
+	tenantID := uuid.MustParse("44444444-4444-4444-8444-444444444444")
+	plan, err := GeneratePlan("acme", tenantID, 10, 11)
+	if err != nil {
+		t.Fatalf("GeneratePlan: %v", err)
+	}
+	if len(plan.Providers) == 0 {
+		t.Fatal("plan has no providers")
+	}
+	for _, p := range plan.Providers {
+		if len(p.Pubkey) != 2 || string(p.Pubkey) != "[]" {
+			t.Fatalf("seeded pubkey = %q, want the two-byte '[]' default", p.Pubkey)
+		}
+		if len(p.WrappedPrivkey) != 2 || string(p.WrappedPrivkey) != "[]" {
+			t.Fatalf("seeded wrapped privkey = %q, want the two-byte '[]' default", p.WrappedPrivkey)
+		}
+	}
+}
+
+// TestSeedLookupKeyBytesRegistrationAbsent pins that the rewritten
+// registration carries no key-bytes entry (TKT-051o): the seed
+// derives UUIDs only and never key material.
+func TestSeedLookupKeyBytesRegistrationAbsent(t *testing.T) {
+	ensureSeedLookups()
+	if gofakeit.GetFuncLookup("seedkeybytes") != nil {
+		t.Fatal("key-bytes lookup is still registered")
+	}
+	if gofakeit.GetFuncLookup(LookupUUID) == nil {
+		t.Fatalf("lookup %q not registered", LookupUUID)
 	}
 }
 
@@ -763,6 +782,64 @@ func TestSummaryStringStable(t *testing.T) {
 	for _, want := range []string{"slug=acme", "seed=42", tenantID.String(), "writes=18"} {
 		if !strings.Contains(a.String(), want) {
 			t.Fatalf("summary missing %q: %s", want, a.String())
+		}
+	}
+}
+
+// TestOverriddenSeedProvidersCarryNoTenantScopedVerificationRow is
+// the TKT-103d AC9 seed-exemption bar: a run past the guards (the
+// explicit override --allow-non-dev / CSPRNG_ALLOW_SEED=1) writes
+// provider rows that carry NO tenant-scoped verification row, so
+// they are fixture rows out of the sweep's reach and are never
+// released. The guards' own refusal is already enforced by
+// TestGuardDeployEnv / TestGuardDatabaseURL; this bar covers only
+// the overridden run's rows.
+func TestOverriddenSeedProvidersCarryNoTenantScopedVerificationRow(t *testing.T) {
+	// The overridden run passes the guards and writes the full graph.
+	if err := GuardDeployEnv("production", true); err != nil {
+		t.Fatalf("overridden deploy-env guard must pass: %v", err)
+	}
+	if err := GuardDatabaseURL("postgres://u:p@db.example.com:5432/x", true); err != nil {
+		t.Fatalf("overridden DSN guard must pass: %v", err)
+	}
+	f := newFakeStore()
+	if _, err := Run(context.Background(), f, Options{Slug: "acme", Count: 4, Seed: 1234}); err != nil {
+		t.Fatalf("overridden Run: %v", err)
+	}
+	if len(f.providers) == 0 {
+		t.Fatal("overridden run must write provider rows")
+	}
+	// The rows the seed writes are the LEGACY public.memberships
+	// model, which structurally carries no verification column: a
+	// tenant-scoped verification row can never be written by the
+	// seed, so the sweep never reaches these fixtures.
+	typ := reflect.TypeOf(models.Membership{})
+	for i := 0; i < typ.NumField(); i++ {
+		name := strings.ToLower(typ.Field(i).Name)
+		if strings.Contains(name, "verification") || strings.Contains(name, "verified") {
+			t.Fatalf("legacy membership model must carry no verification column, found %s", typ.Field(i).Name)
+		}
+	}
+	// And the seed package never references the tenant-scoped
+	// membership model at all.
+	_, thisFile, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	entries, err := os.ReadDir(filepath.Dir(thisFile))
+	if err != nil {
+		t.Fatalf("read seed dir: %v", err)
+	}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") || strings.HasSuffix(e.Name(), "_test.go") {
+			continue
+		}
+		content, err := os.ReadFile(filepath.Join(filepath.Dir(thisFile), e.Name()))
+		if err != nil {
+			t.Fatalf("read %s: %v", e.Name(), err)
+		}
+		if strings.Contains(string(content), "models.TenantMembership") {
+			t.Errorf("seed package must never write tenant-scoped memberships, found in %s", e.Name())
 		}
 	}
 }

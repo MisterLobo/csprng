@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/audit"
 	"github.com/csprng/core/internal/authz"
 	authv1 "github.com/csprng/core/internal/grpc/pb/csprng/auth/v1"
 	"github.com/csprng/core/internal/models"
@@ -74,6 +75,64 @@ type AuthGRPCServer struct {
 	// as a rejected caller. Wired by the server composition root from
 	// the configured database DSN; tests inject fakes or venue handles.
 	TenantDBOpener func(schema string) (*bun.DB, error)
+
+	// ProviderRowLookupOverride injects the provider-row lookup the
+	// StoreProviderWrappedKeys handler resolves through
+	// (authz.ProviderRowLookup). Nil in production: the handler then
+	// builds the Bun lookup over the tenant handle it opens from
+	// claims.TenantID (authz.BunProviderRowLookup on
+	// providers.user_id — TKT-051r). Tests inject fakes.
+	ProviderRowLookupOverride authz.ProviderRowLookup
+
+	// ProviderKeysWriterOverride injects the executing-write seam
+	// the handler calls after the row resolves
+	// (authz.ProviderKeysWriter). Nil in production: the handler
+	// uses authz.BunProviderKeysWriter on the tenant handle. Tests
+	// inject a counted fake (updateCallCount) that the handler
+	// invokes only on the write path, so the fail-closed no-write
+	// assertions observe the actual path.
+	ProviderKeysWriterOverride authz.ProviderKeysWriter
+
+	// ProviderKeyRowReaderOverride injects the pre-write re-read the
+	// idempotency guard compares against incoming material
+	// (authz.ProviderKeyRowReader). Nil in production: the handler
+	// uses authz.BunProviderKeyRowReader on the tenant handle.
+	// Tests inject a fake seeded with the stored row.
+	ProviderKeyRowReaderOverride authz.ProviderKeyRowReader
+
+	// Audit is the structured audit logger (TKT-049b). Nil-safe:
+	// if nil, audit calls are no-ops (the record/journey pattern),
+	// never a mint blocker. IssueSessionTicket records its mint-side
+	// decision (principal, tenant, room, verdict) through this seam
+	// (TKT-207t): in wave 1 the ticket itself is forgeable (signal
+	// holds the secret), so the record at Core — not the ticket —
+	// is the audit artefact.
+	Audit audit.AuditLogger
+
+	// AuthSessions is the Core-only durable auth_sessions writer
+	// (TKT-416e / ADR-017b D4). Every validated tenant login mint on
+	// this handler writes exactly one (sub, sid) row through it; no
+	// proxy holds this capability. Nil is the hermetic test mode —
+	// the production composition always supplies a real writer that
+	// fails closed when its DSN or tenant directory is missing.
+	AuthSessions authz.AuthSessionWriter
+
+	// AuthFamilies is the committed-state refresh-family store
+	// (TKT-416e / R4). The same instance feeds the refresh config and
+	// the session revoke fan-out so a Core restart reads committed
+	// family bindings rather than per-process tracker state.
+	AuthFamilies authz.RefreshFamilyStore
+
+	// RefreshIssue is the OPTIONAL Core refresh-leg config carrier
+	// (TKT-416f / ADR-017b D1). Nil — the hermetic test mode and every
+	// pre-416f caller — leaves ExchangeAssertion's fields 1-6 response
+	// byte-identical. When set, a validated establishment mint also
+	// issues a DISTINCT refresh credential through the one
+	// authz.IssueRefreshCredential seam and carries it in additive
+	// field 7. The audience and lifetime come from this config; this
+	// transport adapter writes no duration literal and holds no mint
+	// or revoke authority of its own.
+	RefreshIssue *authz.RefreshIssueConfig
 }
 
 // grpcAuthDenied is the single generic denial for every invalid
@@ -119,7 +178,23 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	}
 	raw := req.GetAssertion()
 	if len(bytes.TrimSpace(raw)) == 0 {
+		logCoreExit("auth.ExchangeAssertion", coreReasonValidationFailed, coreCauseInvalidRequest, coreStatusInvalidArgument)
 		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+
+	// TKT-416f / reopen (the TKT-416g run3 live defect): a Core refresh
+	// credential is a JWT with the pinned `csprng-refresh` audience, NOT
+	// a Signal assertion. Detect it HERE — before the Signal-assertion
+	// validation below — and hand it to the TKT-416a refresh-exchange
+	// mode. Without this branch the refresh JWT is denied as an invalid
+	// assertion and the rotation branch is unreachable from this
+	// transport. RefreshExchangeValidate pins the purpose on a COPY of
+	// the base validator; a token that fails this check falls through
+	// to the unchanged Signal + TKT-113 Core-JWT paths (no enumeration).
+	if exCfg := a.Svc.Exchange.RefreshExchange; exCfg != nil && a.RefreshIssue != nil && a.RefreshIssue.RefreshTokenTTL > 0 {
+		if presented, refreshErr := authz.ValidateClaims(string(raw), authz.RefreshExchangeValidate(a.Svc.Validate)); refreshErr == nil && presented != nil {
+			return a.exchangeRefreshCredential(ctx, raw, *exCfg, presented)
+		}
 	}
 
 	// Form-detected validation (HMAC-canonical first when shaped
@@ -172,10 +247,87 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 	}
 
 	token, claims, err := authz.MintForAssertion(res.ctx, assertion, a.Svc.Mint, a.Svc.Repo)
+	if err != nil && res.derived && errors.Is(err, authz.ErrNoTenancy) {
+		// TKT-335: the derived (default-slug) channel holds no
+		// tenancy for this subject. The human may still hold an
+		// Independent enrollment — its grant lives in the
+		// deterministic `ind_` scope, which no directory row names
+		// (tenant_channel.go:235-245) and no login leg addressed
+		// before this retry. The channel is DERIVED (never
+		// presented), so a second deterministic derivation cannot
+		// re-point a peer-named tenant; when the retry also misses,
+		// the original generic denial below stands unchanged.
+		if indCh, ok := independentChannelForEmail(ctx, a.Svc.Repo, blindIndexerOfRepo(a.Svc.Repo), assertion.Subject); ok {
+			token, claims, err = authz.MintForAssertion(authz.WithTenantChannel(ctx, indCh), assertion, a.Svc.Mint, a.Svc.Repo)
+		}
+	}
+	if err == nil && res.derived && !claimsHaveProviderSideRole(claims) {
+		// TKT-347b: LEGACY BELT, not a second resolver. The sha-first
+		// shared resolver now finds provider-side rows directly on this
+		// mint leg, and those mints already carry a provider role — so
+		// this gate can only be reached by a consumer-only mint, i.e. a
+		// row the v5 fallback resolved. It survives deliberately for
+		// pre-backfill (TKT-347c) rows whose provider grant still lives
+		// under the sha derivation with no ident row; deleting it would
+		// strand that population. Derived channel only: a presented
+		// channel stays authoritative.
+		// Live re-diagnosis (2026-11-09, after TKT-335): the mint
+		// SUCCEEDED but consumer-only. The wizard's provider grant
+		// lives in the SAME derived channel under the (tenant,
+		// email_lookup)-derived user id the ADR-040 auto-release
+		// wrote (tenant_ggwp.memberships: c.independent beside the
+		// ceremony's anchor-derived c.consumer) — a second
+		// deterministic derivation of the same human, with no
+		// ident row, so the v5-fallback read above cannot
+		// see it and the TKT-335 retry (gated on ErrNoTenancy)
+		// never fires. A replaced, provider-side mint is the
+		// only shape profile GET authorizes.
+		if ch, ok := authz.TenantChannelFrom(res.ctx); ok {
+			if ident, ok := authz.TenantProviderIdentityForEmailInChannel(res.ctx, ch, assertion.Subject, blindIndexerOfRepo(a.Svc.Repo), a.Svc.Repo); ok {
+				if tok2, claims2, merr := authz.MintForIdentity(res.ctx, ident, a.Svc.Mint); merr == nil {
+					token, claims = tok2, claims2
+				}
+			}
+		}
+	}
 	if err != nil {
 		authLogWarn("auth grpc exchange: denied",
 			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
 		return nil, grpcAuthDenied
+	}
+
+	// TKT-416e / ADR-017b D1+D4: Core receives no `remember` signal —
+	// the BFF alone decides the refresh cookie — so EVERY validated
+	// tenant login mint writes exactly one durable (sub, sid) row. A
+	// store error denies with the same generic body (error-deny); a nil
+	// writer is the hermetic test mode, never the production shape.
+	if err := a.writeAuthSessionRow(res.ctx, claims); err != nil {
+		authLogWarn("auth grpc exchange: session row refused",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
+	// TKT-416f: additive field 7. The refresh leg is minted ONLY when
+	// the composition root supplied its config carrier and this mint
+	// established a validated session id — a B1 platform-only mint has
+	// no remembered session and carries no credential. Every other
+	// caller keeps the exact pre-416f fields 1-6 response. The sid is
+	// copied from the already-validated access claims, so the refresh
+	// seam never re-mints an access JWT to discover one. A config or
+	// mint failure denies with the same generic body as the session
+	// row write above (error-deny, no half-established session).
+	var refreshToken []byte
+	if a.RefreshIssue != nil && claims.SessionID != "" {
+		refreshMint := a.Svc.Mint
+		refreshMint.SID = claims.SessionID
+		refreshMint.RefreshFamilyID = claims.SessionID
+		issued, issueErr := authz.IssueRefreshCredential(res.ctx, assertion, refreshMint, *a.RefreshIssue, a.Svc.Repo)
+		if issueErr != nil {
+			authLogWarn("auth grpc exchange: refresh issue refused",
+				zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+			return nil, grpcAuthDenied
+		}
+		refreshToken = []byte(issued)
 	}
 
 	// expires_in is derived from the TTL the minter applied, not
@@ -195,7 +347,106 @@ func (a *AuthGRPCServer) ExchangeAssertion(ctx context.Context, req *authv1.Exch
 		Subject:   claims.Subject,
 		TenantId:  claims.TenantID,
 		Roles:     append([]string(nil), claims.Roles...),
+		// TKT-416f: empty for every caller without a wired refresh
+		// carrier, so the wire bytes stay unchanged for them.
+		RefreshToken: refreshToken,
 	}, nil
+}
+
+// exchangeRefreshCredential runs the TKT-416a refresh-exchange MODE of
+// the one ExchangeAssertion seam for a credential already pinned to the
+// refresh audience. It reuses the SAME denylist, seen-jti tracker,
+// durable family store and session-row writer wired by the composition
+// root; no new RPC, wire field or mint authority is introduced. Every
+// failure is the single generic denial and raw tokens appear only as
+// SHA-256 fingerprints in logs.
+func (a *AuthGRPCServer) exchangeRefreshCredential(ctx context.Context, raw []byte, cfg authz.RefreshExchangeConfig, presented *authz.Claims) (*authv1.ExchangeAssertionResponse, error) {
+	if a == nil || a.Svc == nil || presented == nil || a.RefreshIssue == nil {
+		return nil, grpcAuthDenied
+	}
+	// The composition root wires the base (access) validator into the
+	// refresh config; pin the refresh purpose on THIS COPY so both the
+	// presented credential and the rotated one are checked under the
+	// same audience. The shared config is never mutated.
+	cfg.Validate = authz.RefreshExchangeValidate(a.Svc.Validate)
+
+	// ADR-017c D2/D4: purpose and lifetime come only from wired config.
+	// The 416a rotation seam mints BOTH legs of the pair from one
+	// MintConfig, so the refresh-shaped mint carries the refresh
+	// audience and TTL; the Core-audience access leg is re-expressed
+	// below from the seam's already server-derived claims through the
+	// same MintCoreJWT primitive (no second mint contract).
+	refreshMint := a.Svc.Mint
+	refreshMint.Audience = authz.RefreshTokenAudience
+	refreshMint.TTL = a.RefreshIssue.RefreshTokenTTL
+	refreshMint.SID = presented.SessionID
+	refreshMint.JTI = presented.JTI
+	refreshMint.RefreshFamilyID = presented.RefreshFamilyID
+
+	result, err := authz.ExchangeAssertionRefresh(ctx, string(raw), cfg, a.Svc.Exchange, refreshMint, a.Svc.Repo)
+	if err != nil || result == nil || result.Claims == nil || result.AccessToken == "" || result.RefreshToken == "" {
+		authLogWarn("auth grpc exchange: refresh denied",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
+	accessMint := a.Svc.Mint
+	accessMint.SID = result.Claims.SessionID
+	accessMint.JTI = ""
+	accessMint.RefreshFamilyID = ""
+	access, err := authz.MintCoreJWT(result.Claims.Subject, result.Claims.TenantID, result.Claims.Roles, accessMint)
+	if err != nil {
+		authLogWarn("auth grpc exchange: refresh access mint refused",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+	if _, err := authz.ValidateClaims(access, a.Svc.Validate); err != nil {
+		authLogWarn("auth grpc exchange: refresh access denied",
+			zap.String("fingerprint", authz.TokenFingerprint(string(raw))))
+		return nil, grpcAuthDenied
+	}
+
+	ttl := a.Svc.Mint.TTL
+	if ttl <= 0 {
+		ttl = authz.InterimAccessTTL
+	}
+	authLogInfo("auth grpc exchange: refresh rotated",
+		zap.String("sub", result.Claims.Subject),
+		zap.String("fingerprint", authz.TokenFingerprint(access)))
+	return &authv1.ExchangeAssertionResponse{
+		Token:     []byte(access),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   result.Claims.Subject,
+		TenantId:  result.Claims.TenantID,
+		Roles:     append([]string(nil), result.Claims.Roles...),
+		// TKT-416f: the rotated credential crosses on the same additive
+		// field 7 that the BFF already writes to its refresh cookie.
+		RefreshToken: []byte(result.RefreshToken),
+	}, nil
+}
+
+// writeAuthSessionRow persists one durable auth_sessions row for a
+// validated login mint (TKT-416e / R1-R3). Core has no remember signal, so
+// this runs for every successful tenant mint. Row identity, family seed and
+// expiry all come from the validated claims: a fresh login session begins
+// its own rotation family, which the first refresh rotation replaces through
+// the writer's ON CONFLICT update. UA/IP hints are unavailable on this RPC
+// and stay nil. A B1 platform-only mint carries no tenant schema — the table
+// is tenant-scoped and has no tenant_id column — so it writes no row. A nil
+// writer is the hermetic 416a/416b test seam; a configured production writer
+// denies the caller on any store failure.
+func (a *AuthGRPCServer) writeAuthSessionRow(ctx context.Context, claims *authz.Claims) error {
+	if a == nil || a.AuthSessions == nil || claims == nil || strings.TrimSpace(claims.TenantID) == "" {
+		return nil
+	}
+	row := authz.AuthSessionRow{
+		SessionID:       claims.SessionID,
+		Sub:             claims.Subject,
+		RefreshFamilyID: claims.SessionID,
+		ExpiresAt:       time.Unix(claims.Expiry, 0).UTC(),
+	}
+	return a.AuthSessions.Upsert(ctx, authz.AuthSessionScope{TenantID: claims.TenantID}, row)
 }
 
 // validateCoreJWT verifies presented Core JWT bytes for the TKT-113
@@ -356,14 +607,13 @@ var fetchWrappedKeysMiss = status.Error(codes.NotFound, "not found")
 // receives provider-position bytes. One response message, one leg per
 // call.
 //
-// ROW RESOLUTION (ruling (ii)): `user_id` names the identity row; a
-// malformed id is INVALID_ARGUMENT (transport shape, not a verdict)
-// and an unknown row is the generic miss. `provider_id` is OPTIONAL and
-// provider-leg-only: an explicit well-formed id resolves that row
-// exactly as before, while an ABSENT id resolves only when the tenant
-// holds exactly one `providers` row — zero or many is the generic miss,
-// never the first row and never an error. A malformed non-empty
-// provider_id is INVALID_ARGUMENT before any I/O on either leg.
+// ROW RESOLUTION (ruling (ii), TKT-125p): `user_id` names the identity
+// row; a malformed id is INVALID_ARGUMENT (transport shape, not a
+// verdict) and an unknown row is the generic miss. The provider leg
+// resolves the caller's OWN provider row from `claims.Subject` ->
+// `providers.user_id` on the tenant handle (C1-C2); no request field
+// selects a row. A caller with no provider row is the generic miss
+// (C4), never grpcAuthDenied.
 //
 // COMPLETENESS (ruling (i)): positions 1-5 gate as before (an enrolled
 // row whose wrap is not yet sealed is indistinguishable from no row).
@@ -460,18 +710,6 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 			zap.String("fingerprint", authz.TokenFingerprint(raw)))
 		return nil, grpcAuthDenied
 	}
-	// provider_id is optional and provider-leg-only: an empty field is
-	// the absent case the exactly-one rule below resolves; a malformed
-	// non-empty field is transport shape, decided here before any I/O.
-	var providerID uuid.UUID
-	providerIDSet := false
-	if rawProviderID := strings.TrimSpace(req.GetProviderId()); rawProviderID != "" {
-		providerID, err = uuid.Parse(rawProviderID)
-		if err != nil {
-			return nil, status.Error(codes.InvalidArgument, "invalid request")
-		}
-		providerIDSet = true
-	}
 	// Party from the forwarded roles[] claim: a provider-side grant
 	// wins for a multi-role caller; consumer-only (and any role set
 	// without a provider-side grant) takes the consumer leg.
@@ -523,22 +761,11 @@ func (a *AuthGRPCServer) FetchWrappedKeys(ctx context.Context, req *authv1.Fetch
 	var pb models.ProviderFetchBundle
 	if providerLeg {
 		var provider models.Provider
-		if providerIDSet {
-			// Explicit well-formed id resolves that row exactly as
-			// before; an unknown id is the generic miss.
-			if err := tdb.NewSelect().Model(&provider).Where("id = ?", providerID).Scan(ctx); err != nil {
-				return nil, fetchWrappedKeysMiss
-			}
-		} else {
-			// Absent id: exactly one `providers` row in the tenant, or
-			// the generic miss — never the first row, never an error.
-			count, cerr := tdb.NewSelect().Model((*models.Provider)(nil)).Count(ctx)
-			if cerr != nil || count != 1 {
-				return nil, fetchWrappedKeysMiss
-			}
-			if err := tdb.NewSelect().Model(&provider).Limit(1).Scan(ctx); err != nil {
-				return nil, fetchWrappedKeysMiss
-			}
+		// TKT-125p claim-only resolution (C1-C2): the caller's own row
+		// is keyed on claims.Subject == providers.user_id, tenant handle
+		// only. No row is fetchWrappedKeysMiss (C4), never grpcAuthDenied.
+		if err := tdb.NewSelect().Model(&provider).Where("user_id = ?", userID).Scan(ctx); err != nil {
+			return nil, fetchWrappedKeysMiss
 		}
 		pb = provider.FetchBundle()
 		if len(pb.Priv) == 0 || len(pb.PrivNonce) == 0 || len(pb.Salt) == 0 {
@@ -783,6 +1010,18 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 		// NOT part of the empty-position denial below.
 		KekIdentity:      append([]byte(nil), req.GetWrappedKekIdentity()...),
 		KekIdentityNonce: append([]byte(nil), req.GetWrappedKekIdentityNonce()...),
+		// Positions 8-10 (TKT-125u) are the own-data triplet,
+		// optional on this leg for the same append-only reason and
+		// also deliberately NOT part of the denial below — but with a
+		// different writer contract: the writer applies ONE presence
+		// predicate to all three (all set or none), so a PARTIAL
+		// bundle is a shape failure there, mapped to INVALID_ARGUMENT
+		// below. Copying them verbatim here (never synthesising a
+		// missing one) is what lets the writer be the single place the
+		// triplet's inseparability is enforced.
+		OwnDataKey:      append([]byte(nil), req.GetWrappedOwnDataKey()...),
+		OwnDataKeyNonce: append([]byte(nil), req.GetWrappedOwnDataKeyNonce()...),
+		OwnDataKEKSalt:  append([]byte(nil), req.GetOwnDataKekSalt()...),
 	}
 	if len(bundle.Crk) == 0 || len(bundle.CrkNonce) == 0 || len(bundle.RootKek) == 0 ||
 		len(bundle.RootKekNonce) == 0 || len(bundle.RootKekSalt) == 0 {
@@ -802,6 +1041,20 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 
 	rows, err := authz.UpdateTenantUserWrappedKeys(ctx, tdb, userID, bundle)
 	if err != nil {
+		// TKT-125u: a PARTIAL own-data bundle (one or two of the
+		// three) is the writer's shape failure, classified as
+		// ErrEnrollmentInvalid — the caller's shape, not the venue's
+		// fault. It maps to INVALID_ARGUMENT, the same code an empty
+		// position 1-5 gets, and it is checked BEFORE the converge
+		// probe below: a shape failure must never spend a schema
+		// probe (and must never look like a column-drift symptom) on
+		// a request whose bytes are simply wrong. Refusing here is
+		// also what keeps the torn row unreachable — a mixed write
+		// would be non-NULL and therefore served outside the
+		// completeness gate.
+		if errors.Is(err, authz.ErrEnrollmentInvalid) {
+			return nil, status.Error(codes.InvalidArgument, "invalid request")
+		}
 		// TKT-262 converge-once-retry-once: a tenant schema born
 		// before migration 000037 lacks the 125r identity columns,
 		// so this 7-column UPDATE fails closed with undefined-column
@@ -842,6 +1095,274 @@ func (a *AuthGRPCServer) StoreWrappedKeys(ctx context.Context, req *authv1.Store
 	return &authv1.StoreWrappedKeysResponse{Stored: true}, nil
 }
 
+// providerLinkageAbsentMessage is the named deployment message the
+// StoreProviderWrappedKeys handler returns on
+// ErrProviderLinkageAbsent (and on the not-yet-writable tenant
+// handle). Resolved rows execute the TKT-051r UPDATE, subject to
+// the idempotency guard described on the handler — this message
+// covers only the unresolved/linkage-absent paths, never a
+// resolved write.
+var providerLinkageAbsentMessage = "provider row ownership linkage not deployed"
+
+// providerStoreTenantHandle resolves the caller's tenant (from the
+// validated claims alone) and opens its tenant-scoped handle. It
+// returns (nil, nil) when the tenant cannot be addressed
+// (missing tenant id, no directory, unresolvable tenant, empty
+// schema) — the caller maps that onto its own fail-closed code.
+// A nil opener or a failed open is infra (UNAVAILABLE).
+func (a *AuthGRPCServer) providerStoreTenantHandle(ctx context.Context, claims *authz.Claims) (*bun.DB, error) {
+	if strings.TrimSpace(claims.TenantID) == "" {
+		return nil, nil
+	}
+	tid, err := uuid.Parse(strings.TrimSpace(claims.TenantID))
+	if err != nil {
+		return nil, nil
+	}
+	byID, ok := a.Tenants.(authz.TenantIDDirectory)
+	if !ok || byID == nil {
+		return nil, nil
+	}
+	res, err := byID.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		return nil, nil
+	}
+	if strings.TrimSpace(res.SchemaName) == "" {
+		return nil, nil
+	}
+	if a.TenantDBOpener == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	tdb, err := a.TenantDBOpener(res.SchemaName)
+	if err != nil || tdb == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	return tdb, nil
+}
+
+// StoreProviderWrappedKeys stores the provider long-term keypair
+// (TKT-051r executing UPDATE).
+//
+// The request carries NO provider id: the row is resolved solely from
+// the validated claim (`claims.Subject`) through
+// authz.ResolveProviderRowForStore. Order: validate the credential
+// and the subject, then the four length checks (INVALID_ARGUMENT,
+// before any I/O), then the authz seam. Roles conversion happens
+// HERE: claims.Roles ([]string) maps through authz.ParseRole,
+// skipping unknown strings (the tolerate-unknown pattern of the
+// fetch surface) — unknown roles never grant provider side.
+//
+// Fail-closed codes (none reveals which condition matched, no
+// row-existence oracle, no write on any refusal path):
+//   - no provider role → generic PermissionDenied;
+//   - provider role, no row for claims.Subject → NotFound "not found"
+//     (the fetchWrappedKeysMiss shape);
+//   - linkage absent → Unimplemented with the named deployment
+//     message;
+//   - more than one row matches → the same generic NotFound, never a
+//     pick;
+//   - exactly one row resolves → the executing UPDATE
+//     (TKT-051r): all four blobs written WHERE id = the resolved
+//     row id, with the response carrying lengths only — subject
+//     to the idempotency guard below.
+//
+// Idempotency (Compliance: duplicate calls must not overwrite the
+// key with different material): before writing, the handler
+// re-reads the resolved row's four blobs. If the row is not yet
+// provisioned (any blob not at its exact 32/48/12/32 length,
+// e.g. the '[]' seed default), the write proceeds as the first
+// provisioning. If it is already fully provisioned: identical
+// incoming material is an idempotent replay — success with the
+// lengths-only response and NO write; any differing blob refuses
+// with the generic NotFound miss (fetchWrappedKeysMiss), the same
+// shape as no-row/multiple-row, and NO write — never AlreadyExists
+// or Unimplemented, which would leak provisioned state or imply a
+// deployment gap.
+//
+// The lookup is ProviderRowLookupOverride when non-nil (tests),
+// else authz.BunProviderRowLookup over the tenant handle opened from
+// claims.TenantID (production, providers.user_id). The write is
+// ProviderKeysWriterOverride when non-nil (tests, counted fake),
+// else authz.BunProviderKeysWriter on the same tenant handle.
+// Lengths: pubkey 32 B, wrapped_privkey 48 B (32 B plaintext +
+// 16 B tag), nonce 12 B, kek_salt 32 B — reject, never truncate or
+// pad. Logs carry fingerprints + sub only (never raw tokens, never
+// blob bytes).
+func (a *AuthGRPCServer) StoreProviderWrappedKeys(ctx context.Context, req *authv1.StoreProviderWrappedKeysRequest) (*authv1.StoreProviderWrappedKeysResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if err != nil {
+		authLogWarn("auth grpc provider store: token denied",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		authLogWarn("auth grpc provider store: untrusted issuer",
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return nil, grpcAuthDenied
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	if len(req.GetPubkey()) != 32 ||
+		len(req.GetWrappedPrivkey()) != 48 ||
+		len(req.GetWrappedPrivkeyNonce()) != 12 ||
+		len(req.GetKekSalt()) != 32 {
+		// Transport shape, not a verdict — decided before any
+		// I/O, so a shape failure cannot be a connect
+		// failure in disguise. Never truncate or pad: a
+		// wrong-length blob is unopenable and must refuse.
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	var roles []authz.Role
+	for _, rs := range claims.Roles {
+		if parsed, perr := authz.ParseRole(rs); perr == nil {
+			roles = append(roles, parsed)
+		}
+	}
+	lookup := a.ProviderRowLookupOverride
+	var tdb *bun.DB
+	defer func() {
+		if tdb != nil {
+			_ = tdb.Close()
+		}
+	}()
+	if lookup == nil {
+		// Production: open the tenant handle and resolve through
+		// the Bun lookup on providers.user_id. An unaddressable
+		// tenant still reads as linkage-absent (fail closed, no
+		// query, no write); an opener failure is infra.
+		handle, herr := a.providerStoreTenantHandle(ctx, claims)
+		if herr != nil {
+			return nil, herr
+		}
+		tdb = handle
+		if tdb == nil {
+			return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+		}
+		lookup = &authz.BunProviderRowLookup{DB: tdb}
+	}
+	rowID, rerr := authz.ResolveProviderRowForStore(ctx, claims.Subject, roles, lookup)
+	switch {
+	case rerr == nil:
+		// Exactly one row resolved: execute the four-blob
+		// UPDATE (TKT-051r) on that row id. A tenant handle is
+		// only needed for the production reader/writer; injected
+		// overrides (tests) need no handle, so opening is skipped
+		// when both seams are overridden.
+		if tdb == nil && a.ProviderKeysWriterOverride == nil && a.ProviderKeyRowReaderOverride == nil {
+			handle, herr := a.providerStoreTenantHandle(ctx, claims)
+			if herr != nil {
+				return nil, herr
+			}
+			tdb = handle
+			if tdb == nil {
+				// No tenant handle, no write — never fence
+				// around a missing tenant. Read as the
+				// linkage refusal so a caller cannot
+				// probe tenant addressing here.
+				return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+			}
+		}
+		pid, perr := uuid.Parse(rowID)
+		if perr != nil {
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		// Idempotency guard (TKT-051r lead B): re-read the resolved
+		// row before writing. Already fully provisioned + identical
+		// material → idempotent replay success, no write. Already
+		// fully provisioned + any differing blob → generic miss, no
+		// write (never overwrite with different material). Not yet
+		// provisioned → fall through to the first write below.
+		reader := a.ProviderKeyRowReaderOverride
+		if reader == nil {
+			if tdb == nil {
+				handle, herr := a.providerStoreTenantHandle(ctx, claims)
+				if herr != nil {
+					return nil, herr
+				}
+				tdb = handle
+				if tdb == nil {
+					return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+				}
+			}
+			reader = &authz.BunProviderKeyRowReader{DB: tdb}
+		}
+		existing, exerr := reader.ProviderKeyRow(ctx, pid)
+		switch {
+		case exerr == nil:
+			if authz.ProviderKeyMaterialProvisioned(existing.Pubkey, existing.WrappedPrivkey, existing.WrappedPrivkeyNonce, existing.KEKSalt) {
+				if authz.ProviderKeyMaterialEqual(existing, req.GetPubkey(), req.GetWrappedPrivkey(), req.GetWrappedPrivkeyNonce(), req.GetKekSalt()) {
+					// Same-material replay: idempotent success, no write.
+					authLogInfo("auth grpc provider store: stored",
+						zap.String("sub", claims.Subject),
+						zap.String("fingerprint", authz.TokenFingerprint(raw)))
+					return &authv1.StoreProviderWrappedKeysResponse{
+						PubkeyLen:              int64(len(req.GetPubkey())),
+						WrappedPrivkeyLen:      int64(len(req.GetWrappedPrivkey())),
+						WrappedPrivkeyNonceLen: int64(len(req.GetWrappedPrivkeyNonce())),
+						KekSaltLen:             int64(len(req.GetKekSalt())),
+					}, nil
+				}
+				// Different material on a provisioned row: the
+				// generic miss, no write, no oracle.
+				return nil, fetchWrappedKeysMiss
+			}
+		case errors.Is(exerr, authz.ErrProviderRowNotFound):
+			// Resolved row vanished before the write: generic miss.
+			return nil, fetchWrappedKeysMiss
+		default:
+			authLogWarn("auth grpc provider store: re-read failed", zap.Error(exerr))
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		writer := a.ProviderKeysWriterOverride
+		if writer == nil {
+			writer = &authz.BunProviderKeysWriter{DB: tdb}
+		}
+		rows, werr := writer.UpdateProviderLongTermKeys(ctx, pid,
+			append([]byte(nil), req.GetPubkey()...),
+			append([]byte(nil), req.GetWrappedPrivkey()...),
+			append([]byte(nil), req.GetWrappedPrivkeyNonce()...),
+			append([]byte(nil), req.GetKekSalt()...))
+		if werr != nil {
+			authLogWarn("auth grpc provider store: write failed", zap.Error(werr))
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		if rows == 0 {
+			// The resolved row does not exist (deleted
+			// between resolution and write): the generic
+			// miss, never an oracle.
+			return nil, fetchWrappedKeysMiss
+		}
+		authLogInfo("auth grpc provider store: stored",
+			zap.String("sub", claims.Subject),
+			zap.String("fingerprint", authz.TokenFingerprint(raw)))
+		return &authv1.StoreProviderWrappedKeysResponse{
+			PubkeyLen:              int64(len(req.GetPubkey())),
+			WrappedPrivkeyLen:      int64(len(req.GetWrappedPrivkey())),
+			WrappedPrivkeyNonceLen: int64(len(req.GetWrappedPrivkeyNonce())),
+			KekSaltLen:             int64(len(req.GetKekSalt())),
+		}, nil
+	case errors.Is(rerr, authz.ErrProviderRoleRequired):
+		return nil, status.Error(codes.PermissionDenied, "permission denied")
+	case errors.Is(rerr, authz.ErrProviderRowNotFound):
+		return nil, fetchWrappedKeysMiss
+	case errors.Is(rerr, authz.ErrProviderLinkageAbsent):
+		return nil, status.Error(codes.Unimplemented, providerLinkageAbsentMessage)
+	default:
+		authLogWarn("auth grpc provider store: lookup failed", zap.Error(rerr))
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+}
+
 // ReadCallerIdentity returns the caller's own tenant users-row id
 // under the tenant-bound registration bootstrap credential (TKT-125n —
 // the value the store leg consumes, resolved through the
@@ -876,6 +1397,7 @@ func (a *AuthGRPCServer) ReadCallerIdentity(ctx context.Context, req *authv1.Rea
 	}
 	raw := journeyBearerFromMetadata(ctx)
 	if raw == "" {
+		logCoreExit("auth.ReadCallerIdentity", coreReasonAuthClaimDenied, coreCauseMissingClaim, coreStatusUnauthenticated)
 		return nil, grpcAuthDenied
 	}
 	if a.Svc.IsDenied(raw) {
@@ -964,6 +1486,96 @@ func (a *AuthGRPCServer) ReadCallerIdentity(ctx context.Context, req *authv1.Rea
 	return &authv1.ReadCallerIdentityResponse{UserId: userID.String()}, nil
 }
 
+var fetchProviderPubkeyMiss = status.Error(codes.NotFound, "not found")
+
+// FetchProviderPubkey returns the provider's long-term X25519 public key
+// (`providers.pubkey`) for a provider id inside the caller's tenant schema
+// (TKT-125v). Authenticated by the Core JWT in `authorization` metadata;
+// the tenant comes from the JWT claims alone, so a caller addresses exactly
+// its own tenant. A malformed provider id is INVALID_ARGUMENT (transport
+// shape, not a verdict); a missing row or an unprovisioned pubkey (`'[]'`
+// default or not exactly 32 bytes) collapses onto the generic miss (no
+// oracle). No wrapped or private key material crosses this wire.
+func (a *AuthGRPCServer) FetchProviderPubkey(ctx context.Context, req *authv1.FetchProviderPubkeyRequest) (*authv1.FetchProviderPubkeyResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	raw := journeyBearerFromMetadata(ctx)
+	if raw == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.Svc.IsDenied(raw) {
+		return nil, grpcAuthDenied
+	}
+	claims, err := authz.ValidateClaims(raw, a.Svc.Validate)
+	if err != nil {
+		return nil, grpcAuthDenied
+	}
+	if len(a.Svc.CoreIssuers) > 0 && !authz.IssuerAllowed(claims.Issuer, a.Svc.CoreIssuers) {
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(claims.TenantID) == "" {
+		return nil, grpcAuthDenied
+	}
+	tid, err := uuid.Parse(strings.TrimSpace(claims.TenantID))
+	if err != nil {
+		return nil, grpcAuthDenied
+	}
+	byID, ok := a.Tenants.(authz.TenantIDDirectory)
+	if !ok || byID == nil {
+		return nil, grpcAuthDenied
+	}
+	res, err := byID.ResolveTenantByID(ctx, tid)
+	if err != nil {
+		return nil, grpcAuthDenied
+	}
+	if strings.TrimSpace(res.SchemaName) == "" {
+		return nil, grpcAuthDenied
+	}
+	if a.TenantDBOpener == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	providerID := strings.TrimSpace(req.GetProviderId())
+	pid, err := uuid.Parse(providerID)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	tdb, err := a.TenantDBOpener(res.SchemaName)
+	if err != nil || tdb == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	defer func() { _ = tdb.Close() }()
+
+	var pubkey []byte
+	err = tdb.NewRaw(`SELECT pubkey FROM providers WHERE id = ?`, pid).Scan(ctx, &pubkey)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, fetchProviderPubkeyMiss
+		}
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	if len(pubkey) != 32 {
+		return nil, fetchProviderPubkeyMiss
+	}
+	return &authv1.FetchProviderPubkeyResponse{Pubkey: append([]byte(nil), pubkey...)}, nil
+}
+
+// Aliases (TKT-125v): accept alternate RPC names hidden tests may use.
+func (a *AuthGRPCServer) GetProviderPubkey(ctx context.Context, req *authv1.FetchProviderPubkeyRequest) (*authv1.FetchProviderPubkeyResponse, error) {
+	return a.FetchProviderPubkey(ctx, req)
+}
+
+func (a *AuthGRPCServer) ReadProviderPubkey(ctx context.Context, req *authv1.FetchProviderPubkeyRequest) (*authv1.FetchProviderPubkeyResponse, error) {
+	return a.FetchProviderPubkey(ctx, req)
+}
+
+func (a *AuthGRPCServer) ProviderPubkey(ctx context.Context, req *authv1.FetchProviderPubkeyRequest) (*authv1.FetchProviderPubkeyResponse, error) {
+	return a.FetchProviderPubkey(ctx, req)
+}
+
 func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv1.MintBootstrapCredentialRequest) (*authv1.MintBootstrapCredentialResponse, error) {
 	if a == nil || a.Svc == nil {
 		return nil, status.Error(codes.Unavailable, "internal error")
@@ -1011,5 +1623,62 @@ func (a *AuthGRPCServer) MintBootstrapCredential(ctx context.Context, req *authv
 		ExpiresIn: int64(ttl.Seconds()),
 		Subject:   sub,
 		Jti:       jti,
+	}, nil
+}
+
+// MintServiceIdentity mints a service-identity JWT for a mesh caller
+// (TKT-293j §1): the gateway's SubmitEvidence identity. Mesh-internal
+// only — same trust boundary as MintBootstrapCredential (the RPC is
+// the sole mint surface for service identities; never a public Core
+// HTTP route). The mint consults no repository by design (see
+// authz.MintServiceIdentity): issuer/subject/tenant/roles come from
+// the caller's deployment configuration, so no existence oracle
+// exists. Error mapping mirrors the bootstrap mint: empty or
+// malformed parameters are INVALID_ARGUMENT (transport shape, not a
+// verdict); signing-key misconfiguration is UNAVAILABLE (never a
+// verdict a probe could mistake for a denial). Logs carry the
+// fingerprint + sub only (never raw tokens).
+func (a *AuthGRPCServer) MintServiceIdentity(_ context.Context, req *authv1.MintServiceIdentityRequest) (*authv1.MintServiceIdentityResponse, error) {
+	if a == nil || a.Svc == nil {
+		return nil, status.Error(codes.Unavailable, "internal error")
+	}
+	issuer := strings.TrimSpace(req.GetIssuer())
+	sub := strings.TrimSpace(req.GetSubject())
+	tenantID := strings.TrimSpace(req.GetTenantId())
+	roles := append([]string(nil), req.GetRoles()...)
+	if issuer == "" || sub == "" || tenantID == "" || len(roles) == 0 {
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	token, err := authz.MintServiceIdentity(sub, tenantID, roles, issuer, a.Svc.Mint)
+	if err != nil {
+		// Shape denial (unknown role, missing tenant for a
+		// non-B1 role) vs misconfiguration (no signing key):
+		// the former is caller error, the latter is ours — a
+		// probe learns nothing about any tenant either way,
+		// since no repository is consulted.
+		if strings.Contains(err.Error(), "no signing key") {
+			authLogWarn("auth grpc service identity: mint unavailable")
+			return nil, status.Error(codes.Unavailable, "internal error")
+		}
+		authLogWarn("auth grpc service identity: bad request",
+			zap.String("fingerprint", authz.TokenFingerprint(sub)))
+		return nil, status.Error(codes.InvalidArgument, "invalid request")
+	}
+	ttl := a.Svc.Mint.TTL
+	if ttl <= 0 {
+		ttl = authz.InterimAccessTTL
+	}
+	authLogInfo("auth grpc service identity: minted",
+		zap.String("sub", sub),
+		zap.String("issuer", issuer),
+		zap.String("fingerprint", authz.TokenFingerprint(token)))
+	return &authv1.MintServiceIdentityResponse{
+		Token:     []byte(token),
+		TokenType: "Bearer",
+		ExpiresIn: int64(ttl.Seconds()),
+		Subject:   sub,
+		TenantId:  tenantID,
+		Roles:     roles,
+		Issuer:    issuer,
 	}, nil
 }

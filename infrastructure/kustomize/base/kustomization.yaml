@@ -10,6 +10,7 @@ resources:
   - gateway.yaml
   - core.yaml
   - signal.yaml
+  - turn.yaml
   - ai.yaml
   - ops.yaml
 
@@ -24,16 +25,67 @@ configMapGenerator:
       - PORT=3000
   - name: core-config
     literals:
-      - PORT=8080
+      - 'AI_GRPC_URL=localhost:50053'
+      - 'BOOKING_READ_AUDIT=1'
+      - 'CONSUMER_PAYMENT_BACKEND=stripe'
+      - 'CSPRNG_APP_BASE_URL=csprng.io:3002'
+      - 'CSPRNG_AUTO_MIGRATE=1'
+      - 'CSPRNG_AVAILABILITY_CURSOR_EPHEMERAL=1'
+      - 'CSPRNG_BOOKING_PAYMENT_NOOP=1'
+      - 'CSPRNG_DEFAULT_APP_SLUG=ggwp'
+      - 'CSPRNG_EMBEDDING_SERVICE_ADDR=localhost:50053'
+      - 'CSPRNG_LIVE_VALKEY=$VALKEY_URL'
+      - 'CSPRNG_MARKET_MINT_CONSUMER=1'
+      - 'CSPRNG_MINT_TRANSIT=1'
+      - 'CSPRNG_PII_READ_SWITCH=1'
+      - 'CSPRNG_RECORD_ALLOW_PLAINTEXT=0'
+      - 'CSPRNG_RECORD_PEER_IDS="signal,gateway"'
+      - 'CSPRNG_RLS_ALLOW_CUSTOM_DATABASE_URL=1'
+      - 'CSPRNG_STRIPE_DEV_WIRE=1'
+      - 'CSPRNG_SUBMIT_EVIDENCE_SERVICE_ISSUERS=spiffe://mesh/gateway'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
+      - 'DEBUG=0'
+      - 'ENV=staging'
+      - 'GRACE_PERIOD_DURATION_SECONDS=3600'
+      - 'GRPC_PORT=50051'
+      - 'LOG_LEVEL=debug'
+      - 'NATS_TLS_CA=/app/certs/dev-ca.crt'
+      - 'OPAQUE_GRPC_HOST='
+      - 'OTEL_SERVICE_NAME=csprng-core'
+      - 'PAYMENTS_BACKEND=stripe'
+      - 'PORT=8080'
+      - 'STRIPE_PUBLISHABLE_KEY=pk_test_51UbVdIHMAa8GfovObdQ7xa2agXDFzWI9BglBV8VqDCaT7I6Ow6gF3L6i6tB2kCHz78WKXZdAFml4jztNyhK7JmqX00vbVhTBWX'
   - name: signal-config
     literals:
-      - PORT=8080
+      - 'CSPRNG_CORE_RECORD_ENDPOINT=http://core:50051'
+      - 'CSPRNG_DEV_ISSUER=1'
+      - 'CSPRNG_SIGNAL_OPAQUE_SETUP_FILE=./opaque-setup.bin'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops'
+      - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
+      - 'DEBUG=1'
+      - 'GRACE_PERIOD_DURATION_SECONDS=3600'
+      - 'GRPC_PORT=61666'
+      - 'NATS_TLS_CA=/app/certs/dev-ca.crt'
+      - 'PORT=58088'
+      - 'SIGNAL_JETSTREAM_URL=nats://nats:4222'
+      - 'USE_JETSTREAM_STORE_DEFAULT=true'
   - name: ai-config
     literals:
-      - PORT=8080
+      # Deployment config moved out of ai.Dockerfile (TKT-428); PATH is
+      # replaced by the absolute venv interpreter in the ENTRYPOINT.
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+      - UV_SYSTEM_PYTHON=1
+      # Production backend: the local .env's fastembed is dev-only
+      # (apps/ai/env.example:33-40, src/embedding_service.py:22-28).
+      - EMBEDDING_BACKEND=vllm
+      - CSPRNG_MINT_TRANSIT=1
+      - PORT=8082
+      - GRPC_PORT=50053
   - name: ops-config
     literals:
-      - PORT=8080
-  - name: otel-collector-config
-    files:
-      - otel-collector-config.yaml
+      - PORT=8083
+      - GRPC_PORT=50054

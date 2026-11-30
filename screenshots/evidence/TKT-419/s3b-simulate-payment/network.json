@@ -1,0 +1,34 @@
+[
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:45:10Z",
+    "endpoint_or_event": "GET http://localhost:3000/bookings?_rsc=lznjo (nav menu Bookings)",
+    "payload_or_excerpt": "200; booking b3de32da-668d-419b-9256-48ae46b6fc30 still Pending before the decisive action (before.png / before.snapshot.txt)",
+    "source": "reqid=520; chrome-devtools-nomedia list_network_requests"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:45:18Z",
+    "endpoint_or_event": "POST http://localhost:3000/api/booking/bookings/b3de32da-668d-419b-9256-48ae46b6fc30/payment/simulate",
+    "payload_or_excerpt": "201; response {\"booking\":{\"id\":\"b3de32da-668d-419b-9256-48ae46b6fc30\",\"providerId\":\"02a24a0c-d656-4f8b-bec9-4f49e3c52dfc\",\"slotStartUtc\":\"2026-11-29T11:00:00Z\",\"slotEndUtc\":\"2026-11-29T12:00:00Z\",\"status\":3,\"createdAt\":\"2026-11-29T10:39:58Z\",\"slotOccupied\":true,\"confirmedAt\":\"2026-11-29T10:45:18Z\",\"_confirmedAt\":\"confirmedAt\"}}; UI renders Confirmed",
+    "source": "reqid=525; simulate.response.network-response; after.snapshot.txt"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-29T10:45:18Z",
+    "endpoint_or_event": "GET http://localhost:3000/api/bookings?page_size=100 (refetch after simulate)",
+    "payload_or_excerpt": "200; list state updated to Confirmed",
+    "source": "reqid=526"
+  },
+  {
+    "protocol": "RPC",
+    "direction": "server-log-source-excerpt",
+    "timestamp": "2026-11-29T10:45:18Z",
+    "endpoint_or_event": "Booking confirmed outbox / workflow",
+    "payload_or_excerpt": "apps/core/migrations/000065_booking_confirmed_outbox.up.sql defines the transactional outbox for booking confirmation; apps/core/internal/server/server.go:2027 log.Info(\"server: booking journey service registered with Temporal workflow client\")",
+    "source": "read-only grep of the named source/migration files (source excerpt, not a captured runtime log line)"
+  }
+]

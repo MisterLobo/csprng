@@ -12,14 +12,16 @@
 // Isolation posture (ADR-018a P4): the per-tenant named graph is
 // resolved from the authenticated TenantContext ONLY (a caller-supplied
 // graph name is never honored — Options.GraphNameOverride exists only
-// to reject override attempts loudly), and the resolved tenant id is
+// to reject override attempts loudly), and the resolved tenant SLUG is
 // passed to every helper call, so every vertex read and every edge read
-// carries its tenant_id predicate. There is no PG RLS on AGE objects;
-// this module is the single enforcement point for graph isolation, and
-// a missing context is a fail-closed error, never a fallback. The
-// per-read predicate text itself is asserted by the AC3 capture tests
-// over the real helper SQL (see validateTraversalQuery), and by the
-// non-skippable AC4 negative on the pinned venue.
+// carries its tenant_id predicate. The slug comes from the tenant ROW,
+// through the injected ScopeResolver (TKT-291) — the authenticated
+// tenant id is a UUID and never names a resource. There is no PG RLS on
+// AGE objects; this module is the single enforcement point for graph
+// isolation, and a missing context is a fail-closed error, never a
+// fallback. The per-read predicate text itself is asserted by the AC3
+// capture tests over the real helper SQL (see validateTraversalQuery),
+// and by the non-skippable AC4 negative on the pinned venue.
 //
 // Fallback contract (ADR-018a product verdict 2026-10-09): graph absent
 // or traversal budget exceeded → rubric-only ranking with the
@@ -98,6 +100,32 @@ var ErrNoTenantContext = errors.New("enrich: no authenticated tenant context")
 // The named graph is resolved from the authenticated TenantContext ONLY.
 var ErrGraphNameOverrideRejected = errors.New("enrich: caller-supplied graph name rejected")
 
+// ScopeResolver resolves an authenticated tenant id into the tenant
+// ROW's own scope: the schema name and the slug the row carries.
+//
+// The seam exists because the per-tenant AGE graph and every Cypher
+// tenant_id predicate are named by the tenant's SLUG, while the
+// authenticated identity is the tenant's UUID (TKT-291). The resolver is
+// the ONE place that knows how the two meet, and the row is the
+// authority: the returned Slug is the row's own value, never a name
+// re-derived from the id.
+//
+// A nil resolver, a resolver error, or an EMPTY slug is a fail-closed
+// condition for this module: the call degrades to the rubric-only
+// fallback, never to a graph_tenant_<uuid> name.
+type ScopeResolver func(ctx context.Context, tenantID string) (authz.TenantResolution, error)
+
+// ErrTenantScopeUnresolved is returned when the tenant's scope cannot be
+// resolved to a slug: no resolver was injected, the resolver failed, or
+// the resolved row carries no slug.
+//
+// It is a DEGRADATION, not an error: the module answers with its
+// rubric-only fallback (the machine-layer DegradedFlag set) and never
+// addresses a graph named after the tenant's UUID. A missing AUTHZ
+// context stays ErrNoTenantContext — that is a caller bug, and it is
+// loud.
+var ErrTenantScopeUnresolved = errors.New("enrich: tenant scope unresolved")
+
 // Candidate is one availability-filtered provider to enrich.
 type Candidate struct {
 	// ProviderID is the provider's graph id (Provider vertex provider_id).
@@ -158,37 +186,42 @@ type Result struct {
 // the graph package directly; tests substitute fakes. The interface
 // exists so every test below runs hermetically — no AGE venue needed
 // except the AC4 negative, which pins the real venue explicitly.
+//
+// The first tenant argument is the tenant ROW's SLUG (TKT-291), never
+// its UUID: it is the value the helper stamps into every tenant_id
+// predicate and the value the projection writes. The interface's TYPE is
+// unchanged — only the parameter's MEANING changed.
 type Querier interface {
-	QueryPriorBookings(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error)
-	QuerySessionStats(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (*graph.SessionStats, error)
-	QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) ([]string, error)
-	QueryOrgOverlap(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error)
-	QueryFlagCount(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error)
+	QueryPriorBookings(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error)
+	QuerySessionStats(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (*graph.SessionStats, error)
+	QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) ([]string, error)
+	QueryOrgOverlap(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error)
+	QueryFlagCount(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error)
 }
 
 // productionQuerier routes every traversal call to the internal/graph
-// helpers. It is the only production Querier; the tenant id it forwards
-// always comes from resolveScope, never from a caller argument.
+// helpers. It is the only production Querier; the tenant slug it
+// forwards always comes from resolveScope, never from a caller argument.
 type productionQuerier struct{}
 
-func (productionQuerier) QueryPriorBookings(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error) {
-	return graph.QueryPriorBookings(ctx, db, tenantID, consumerID, providerID)
+func (productionQuerier) QueryPriorBookings(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error) {
+	return graph.QueryPriorBookings(ctx, db, tenantSlug, consumerID, providerID)
 }
 
-func (productionQuerier) QuerySessionStats(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (*graph.SessionStats, error) {
-	return graph.QuerySessionStats(ctx, db, tenantID, consumerID, providerID)
+func (productionQuerier) QuerySessionStats(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (*graph.SessionStats, error) {
+	return graph.QuerySessionStats(ctx, db, tenantSlug, consumerID, providerID)
 }
 
-func (productionQuerier) QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) ([]string, error) {
-	return graph.QueryPreferenceMatches(ctx, db, tenantID, consumerID, providerID)
+func (productionQuerier) QueryPreferenceMatches(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) ([]string, error) {
+	return graph.QueryPreferenceMatches(ctx, db, tenantSlug, consumerID, providerID)
 }
 
-func (productionQuerier) QueryOrgOverlap(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error) {
-	return graph.QueryOrgOverlap(ctx, db, tenantID, consumerID, providerID)
+func (productionQuerier) QueryOrgOverlap(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error) {
+	return graph.QueryOrgOverlap(ctx, db, tenantSlug, consumerID, providerID)
 }
 
-func (productionQuerier) QueryFlagCount(ctx context.Context, db *bun.DB, tenantID, consumerID, providerID string) (int, error) {
-	return graph.QueryFlagCount(ctx, db, tenantID, consumerID, providerID)
+func (productionQuerier) QueryFlagCount(ctx context.Context, db *bun.DB, tenantSlug, consumerID, providerID string) (int, error) {
+	return graph.QueryFlagCount(ctx, db, tenantSlug, consumerID, providerID)
 }
 
 // Options tunes one Enrich call. Zero value is the pinned contract:
@@ -208,6 +241,12 @@ type Options struct {
 	GraphNameOverride string
 	// Querier substitutes the traversal backend (tests only).
 	Querier Querier
+	// Resolver resolves the authenticated tenant id into the tenant
+	// row's slug (TKT-291). It is REQUIRED in production: without it
+	// the module cannot name the tenant's graph, and the call degrades
+	// to the rubric-only fallback instead of addressing a
+	// graph_tenant_<uuid> that does not exist.
+	Resolver ScopeResolver
 }
 
 func (o Options) traversalTimeout() time.Duration {
@@ -232,28 +271,54 @@ func (o Options) querier() Querier {
 }
 
 // resolveScope derives the traversal scope from the authenticated
-// TenantContext ONLY. It returns the tenant id forwarded to every
-// helper call and the expected named graph (for observability and the
-// AC2 regression tests — the helpers address the graph internally via
-// graph.GraphName, so callers never spell it).
-func resolveScope(ctx context.Context, graphNameOverride string) (tenantID, graphName string, err error) {
+// TenantContext and the injected ScopeResolver.
+//
+// The ctx carries the authenticated tenant id — the id the resolver is
+// asked to resolve — and the resolver answers with the tenant ROW. The
+// row's SLUG is what names the per-tenant graph and what every
+// tenant_id predicate carries (TKT-291); the row's UUID never names a
+// resource.
+//
+// Outcomes:
+//   - the missing-context case is ErrNoTenantContext: a caller bug, and
+//     it is loud;
+//   - an unresolvable scope (no resolver, a resolver error, an empty
+//     slug) is ErrTenantScopeUnresolved: a degradation, and the caller
+//     answers with the rubric-only fallback;
+//   - an override attempt is ErrGraphNameOverrideRejected: a caller bug,
+//     and it is loud.
+func resolveScope(ctx context.Context, resolver ScopeResolver, graphNameOverride string) (tenantSlug, graphName string, err error) {
 	tc, ok := authz.TenantContextFrom(ctx)
 	if !ok || tc == nil || tc.TenantID == "" {
 		return "", "", ErrNoTenantContext
 	}
-	want := graph.GraphName(tc.TenantID)
+	if resolver == nil {
+		return "", "", fmt.Errorf("%w: no scope resolver configured", ErrTenantScopeUnresolved)
+	}
+	scope, err := resolver(ctx, tc.TenantID)
+	if err != nil {
+		return "", "", fmt.Errorf("%w: %v", ErrTenantScopeUnresolved, err)
+	}
+	if scope.Slug == "" {
+		return "", "", fmt.Errorf("%w: resolved tenant row carries no slug", ErrTenantScopeUnresolved)
+	}
+	want := graph.GraphName(scope.Slug)
 	if graphNameOverride != "" && graphNameOverride != want {
 		return "", "", fmt.Errorf("%w: got %q", ErrGraphNameOverrideRejected, graphNameOverride)
 	}
-	return tc.TenantID, want, nil
+	return scope.Slug, want, nil
 }
 
 // ResolveGraphName is the exported scope probe: the named graph for the
 // authenticated tenant, or a fail-closed error. The traversal path uses
-// resolveScope; this export exists for the AC2 regression tests and for
+// resolveScope; this export exists for the regression tests and for
 // operators asserting the binding without running a traversal.
-func ResolveGraphName(ctx context.Context) (string, error) {
-	_, name, err := resolveScope(ctx, "")
+//
+// The resolver is an argument because a package-level function cannot
+// receive an injected seam (TKT-291): the graph name is derived from the
+// tenant ROW's slug, and the row is only reachable through the seam.
+func ResolveGraphName(ctx context.Context, resolver ScopeResolver) (string, error) {
+	_, name, err := resolveScope(ctx, resolver, "")
 	return name, err
 }
 
@@ -372,13 +437,22 @@ func fallbackResult(candidates []Candidate, rubricVersion string) *Result {
 // record by the caller).
 //
 // Outcomes: full signal → Fallback=false with per-candidate features;
-// graph absent (nil db), any helper error, or traversal-budget expiry →
-// rubric-only fallback result with DegradedFlag set; missing tenant
-// context or a graph-name override attempt → fail-closed error (never a
-// fallback — those are caller bugs, not degradation).
+// graph absent (nil db), any helper error, an unresolvable tenant scope,
+// or traversal-budget expiry → rubric-only fallback result with
+// DegradedFlag set; missing tenant context or a graph-name override
+// attempt → fail-closed error (never a fallback — those are caller bugs,
+// not degradation).
 func Enrich(ctx context.Context, db *bun.DB, consumerID string, candidates []Candidate, rubricVersion string, opts Options) (*Result, error) {
-	tenantID, _, err := resolveScope(ctx, opts.GraphNameOverride)
+	tenantSlug, _, err := resolveScope(ctx, opts.Resolver, opts.GraphNameOverride)
 	if err != nil {
+		// An unresolvable scope is a DEGRADATION: the module cannot
+		// name the tenant's graph, so it answers with the rubric-only
+		// fallback and never with a graph_tenant_<uuid> name
+		// (TKT-291). Every other failure here is a caller bug and stays
+		// loud.
+		if errors.Is(err, ErrTenantScopeUnresolved) {
+			return fallbackResult(candidates, rubricVersion), nil
+		}
 		return nil, err
 	}
 	if db == nil {
@@ -410,7 +484,7 @@ func Enrich(ctx context.Context, db *bun.DB, consumerID string, candidates []Can
 		go func(i int, providerID string) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			f, ok := enrichOne(traversalCtx, q, db, tenantID, consumerID, providerID, perQuery)
+			f, ok := enrichOne(traversalCtx, q, db, tenantSlug, consumerID, providerID, perQuery)
 			if !ok {
 				select {
 				case failed <- struct{}{}:
@@ -442,15 +516,15 @@ func Enrich(ctx context.Context, db *bun.DB, consumerID string, candidates []Can
 }
 
 // enrichOne runs the five helper reads for one candidate. Each read
-// carries the TenantContext tenant id (vertex AND edge predicates live
-// in the helper SQL — asserted by the AC3 capture tests) under its own
-// per-query bound. ok=false means the candidate's signal is incomplete:
-// graph unavailable, per-query bound exceeded, or traversal cancelled.
-func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantID, consumerID, providerID string, perQuery time.Duration) (RelationFeatures, bool) {
+// carries the tenant ROW's slug (vertex AND edge predicates live in the
+// helper SQL — asserted by the AC3 capture tests) under its own per-query
+// bound. ok=false means the candidate's signal is incomplete: graph
+// unavailable, per-query bound exceeded, or traversal cancelled.
+func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantSlug, consumerID, providerID string, perQuery time.Duration) (RelationFeatures, bool) {
 	f := RelationFeatures{ProviderID: providerID}
 
 	callCtx, cancel := context.WithTimeout(ctx, perQuery)
-	prior, err := q.QueryPriorBookings(callCtx, db, tenantID, consumerID, providerID)
+	prior, err := q.QueryPriorBookings(callCtx, db, tenantSlug, consumerID, providerID)
 	cancel()
 	if err != nil {
 		return RelationFeatures{ProviderID: providerID}, false
@@ -458,7 +532,7 @@ func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantID, consumerID,
 	f.PriorBookings = prior
 
 	callCtx, cancel = context.WithTimeout(ctx, perQuery)
-	stats, err := q.QuerySessionStats(callCtx, db, tenantID, consumerID, providerID)
+	stats, err := q.QuerySessionStats(callCtx, db, tenantSlug, consumerID, providerID)
 	cancel()
 	if err != nil {
 		return RelationFeatures{ProviderID: providerID}, false
@@ -469,7 +543,7 @@ func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantID, consumerID,
 	}
 
 	callCtx, cancel = context.WithTimeout(ctx, perQuery)
-	prefs, err := q.QueryPreferenceMatches(callCtx, db, tenantID, consumerID, providerID)
+	prefs, err := q.QueryPreferenceMatches(callCtx, db, tenantSlug, consumerID, providerID)
 	cancel()
 	if err != nil {
 		return RelationFeatures{ProviderID: providerID}, false
@@ -477,7 +551,7 @@ func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantID, consumerID,
 	f.PreferenceMatches = prefs
 
 	callCtx, cancel = context.WithTimeout(ctx, perQuery)
-	overlap, err := q.QueryOrgOverlap(callCtx, db, tenantID, consumerID, providerID)
+	overlap, err := q.QueryOrgOverlap(callCtx, db, tenantSlug, consumerID, providerID)
 	cancel()
 	if err != nil {
 		return RelationFeatures{ProviderID: providerID}, false
@@ -485,7 +559,7 @@ func enrichOne(ctx context.Context, q Querier, db *bun.DB, tenantID, consumerID,
 	f.OrgOverlap = overlap
 
 	callCtx, cancel = context.WithTimeout(ctx, perQuery)
-	flags, err := q.QueryFlagCount(callCtx, db, tenantID, consumerID, providerID)
+	flags, err := q.QueryFlagCount(callCtx, db, tenantSlug, consumerID, providerID)
 	cancel()
 	if err != nil {
 		return RelationFeatures{ProviderID: providerID}, false

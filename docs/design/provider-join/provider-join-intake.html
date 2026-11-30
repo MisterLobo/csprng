@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Provider Join — Stage 1 Intake · CSPRNG Design</title>
+    <style>
+      :root {
+        --color-primary-600: #667eea;
+        --color-primary-700: #764ba2;
+        --color-gray-50: #f9fafb;
+        --color-gray-100: #f3f4f6;
+        --color-gray-200: #e5e7eb;
+        --color-gray-300: #d1d5db;
+        --color-gray-500: #6b7280;
+        --color-gray-700: #374151;
+        --color-gray-800: #1f2937;
+        --color-gray-900: #111827;
+        --color-success: #10b981;
+        --color-error: #ef4444;
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+        background: var(--color-gray-100);
+        color: var(--color-gray-800);
+        line-height: 1.5;
+        padding: 32px 16px;
+      }
+      .shell {
+        max-width: 560px;
+        margin: 0 auto;
+      }
+      .steps {
+        display: flex;
+        gap: 6px;
+        margin: 16px 0;
+        flex-wrap: wrap;
+      }
+      .steps span {
+        padding: 5px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        color: var(--color-gray-500);
+      }
+      .steps span.now {
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        border: none;
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--color-gray-200);
+        border-radius: 14px;
+        padding: 24px;
+      }
+      h1 {
+        font-size: 22px;
+        color: var(--color-gray-900);
+      }
+      p.lede {
+        font-size: 13.5px;
+        color: var(--color-gray-500);
+        margin: 8px 0 16px;
+      }
+      label {
+        display: block;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 12px;
+      }
+      input {
+        width: 100%;
+        margin-top: 4px;
+        padding: 10px 12px;
+        border: 1px solid var(--color-gray-300);
+        border-radius: 8px;
+        font-size: 14px;
+      }
+      fieldset {
+        border: none;
+        margin-bottom: 12px;
+      }
+      legend {
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--color-gray-700);
+        margin-bottom: 8px;
+      }
+      .btn {
+        display: inline-block;
+        width: 100%;
+        padding: 12px;
+        border: none;
+        border-radius: 8px;
+        background: linear-gradient(
+          135deg,
+          var(--color-primary-600),
+          var(--color-primary-700)
+        );
+        color: #fff;
+        font-weight: 700;
+        font-size: 14px;
+        text-align: center;
+        margin-top: 4px;
+      }
+      .note {
+        font-size: 12.5px;
+        color: var(--color-gray-500);
+        background: var(--color-gray-50);
+        border-radius: 8px;
+        padding: 10px;
+        margin-top: 14px;
+      }
+      .alert {
+        background: #fef2f2;
+        color: #b91c1c;
+        border: 1px solid #fecaca;
+        border-radius: 8px;
+        padding: 10px;
+        font-size: 13px;
+        margin-top: 12px;
+      }
+      footer {
+        font-size: 12px;
+        color: var(--color-gray-500);
+        margin-top: 16px;
+      }
+      a {
+        color: var(--color-primary-600);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="shell">
+      <nav class="steps" aria-label="Progress">
+        <span class="now" aria-current="step">1 · Intake</span
+        ><span>2 · Password</span><span>3 · Profile</span
+        ><span>4 · Availability</span>
+      </nav>
+      <main class="card">
+        <h1>Self-join intake</h1>
+        <p class="lede">
+          No invite token is required. Provide the evidence requested by the
+          platform. No identity exists yet — tenancy comes from this
+          marketplace's address, never from a field you fill in.
+        </p>
+        <form onsubmit="return false">
+          <label for="email"
+            >Email
+            <input
+              id="email"
+              type="email"
+              name="email"
+              required
+              value=""
+              placeholder="you@example.com"
+            />
+          </label>
+          <fieldset>
+            <legend>Evidence requested</legend>
+            <label for="ev-lic"
+              >Professional licence number
+              <input id="ev-lic" type="text" placeholder="Licence number" />
+            </label>
+            <label for="ev-exp"
+              >Licence expiry
+              <input id="ev-exp" type="date" />
+            </label>
+          </fieldset>
+          <button class="btn" type="submit">Submit</button>
+        </form>
+        <div class="alert" role="alert">
+          Missing required evidence: Professional licence number.
+        </div>
+        <p class="note">
+          On submit: loading text “Submitting evidence”
+          (<code>aria-live="polite"</code>, button disabled). Outcomes —
+          <code>missing[]</code> → inline alert, stay here ·
+          <code>redemption_token</code> → advance in-page to Stage 2 · neither →
+          terminal “Submitted. Your submission is pending review.” Duplicate
+          submit returns the same outcome idempotently; never “already exists”
+          copy.
+        </p>
+      </main>
+      <footer>
+        Design-only mockup · TKT-050c ·
+        <a href="provider-join-overview.html">Back to journey map</a> · No
+        production code.
+      </footer>
+    </div>
+  </body>
+</html>

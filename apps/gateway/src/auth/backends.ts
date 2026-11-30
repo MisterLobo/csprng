@@ -8,6 +8,8 @@ import {
 import { Metadata, status } from '@grpc/grpc-js';
 import { firstValueFrom, TimeoutError, timeout } from 'rxjs';
 import type { ClientGrpc } from '@nestjs/microservices';
+import type { Request } from 'express';
+import { tenantMetadataFor } from '../tenant-context.middleware';
 import {
   AUTH_SERVICE_NAME,
   type AuthServiceClient,
@@ -85,12 +87,15 @@ export class BackendError extends Error {
 }
 
 export interface SignalAuthBackend {
+  /** `inviteToken` is the signed auto-release capability (TKT-396): an
+   *  opaque pass-through forwarded as gRPC metadata `x-invite-token` —
+   *  never interpreted, verified, logged, or echoed by the Gateway. */
   startRegistration(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<{ registrationResponse: Buffer }>;
   finishRegistration(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<void>;
   startLogin(
@@ -178,6 +183,41 @@ export interface CoreAuthBackend {
     input: unknown,
     ctx: BackendCallContext,
   ): Promise<{ userId: string }>;
+  /** TKT-125v: fetch a provider's long-term X25519 public key from Core
+   *  (`FetchProviderPubkey`). Identity rides the bearer metadata (Core
+   *  resolves the tenant from its binding); the provider id names the row
+   *  inside that tenant. Returns the 32 raw bytes. A missing row or an
+   *  unprovisioned pubkey collapses onto the generic miss (NotFound → 404);
+   *  a malformed id is INVALID_ARGUMENT; infra is UNAVAILABLE. */
+  fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ pubkey: Buffer }>;
+  /** TKT-051o: store the provider long-term keypair wrap via Core
+   *  (`StoreProviderWrappedKeys`). Identity rides the bearer metadata
+   *  (Core resolves the row from the claim — the request carries NO
+   *  provider id); the four blobs cross as raw proto `bytes`,
+   *  opaque (never unwrapped/derived/logged). The response carries
+   *  stored lengths only (no key bytes echoed). */
+  storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }>;
+  /** TKT-207x: mint a wave-1 join ticket via Core `IssueSessionTicket`.
+   *  The bearer rides `authorization: Bearer *** `tenantMetadataFor`
+   *  carries the resolved `x-tenant-id` (Core ignores the proto
+   *  `tenant_id` body field and fails closed when metadata is absent).
+   *  The ticket is forwarded verbatim, never verified/parsed/logged. */
+  issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: BackendCallContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }>;
 }
 
 /**
@@ -236,14 +276,41 @@ export interface WrappedKeysBlobs {
  * (never unwrapped, never logged, base64 only at the HTTP edge).
  *
  * TKT-125r: positions 7-8 (`wrappedKekIdentity`,
- * `wrappedKekIdentityNonce`) are the identity row's ADR-026 row-5
+ * `wrappedKekIdentityNonce`) are the identity row's ADR-026 registry-row-5
  * `KEK_identity` wrap, sent on the SAME store call and OPTIONAL at this
  * seam — a client built before TKT-125r posts only the five above, and
  * Core's COALESCE writer treats an absent identity position as
  * "do not write this column", so an old client's store never clobbers a
  * sealed identity wrap. Never fabricated: an absent position is simply
  * omitted from the request, never sent as an empty byte string.
+ *
+ * TKT-125u: positions 9-11 (`wrappedOwnDataKey`,
+ * `wrappedOwnDataKeyNonce`, `ownDataKekSalt`) are the identity row's
+ * own-data wrap, nonce and KEK salt, OPTIONAL at this seam for the same
+ * append-only-evolution reason — with ONE difference from 7-8: Core
+ * writes the three under a SINGLE presence predicate, not a per-column
+ * COALESCE. The three are cryptographically inseparable (the KEK is
+ * HKDF over the CRK with that salt, so the wrap alone is unopenable), so
+ * a per-column treatment could mint a torn row that is served outside
+ * the completeness gate and reads as an unopenable sealed wrap. Hence
+ * the gateway's job is to forward what it was given, whole or not at
+ * all, and leave the shape judgement to the Core writer — it never
+ * substitutes a value for an absent position.
  */
+/**
+ * TKT-051o: the four opaque provider keypair blobs the client
+ * ceremony posts (pubkey, wrapped privkey, wrap nonce, KEK salt).
+ * Every field is ciphertext or non-secret salt/nonce bytes; the
+ * Gateway treats all four as opaque (never unwrapped, never logged,
+ * raw proto `bytes` on the Core leg, base64 only at the HTTP edge).
+ */
+export interface ProviderWrappedKeysBlobs {
+  pubkey: Buffer;
+  wrappedPrivkey: Buffer;
+  wrappedPrivkeyNonce: Buffer;
+  kekSalt: Buffer;
+}
+
 export interface StoreWrappedKeysBlobs {
   wrappedCrk: Buffer;
   wrappedCrkNonce: Buffer;
@@ -252,6 +319,9 @@ export interface StoreWrappedKeysBlobs {
   rootkekWrapSalt: Buffer;
   wrappedKekIdentity?: Buffer;
   wrappedKekIdentityNonce?: Buffer;
+  wrappedOwnDataKey?: Buffer;
+  wrappedOwnDataKeyNonce?: Buffer;
+  ownDataKekSalt?: Buffer;
 }
 
 /** Core `ExchangeAssertion` result, forwarded to the client unchanged. */
@@ -262,13 +332,28 @@ export interface CoreToken {
   subject: string;
   tenantId: string;
   roles: string[];
+  /**
+   * TKT-416f / ADR-017b D1: the DISTINCT refresh credential from the
+   * additive proto field 7. Optional: absent when Core issued none,
+   * so every pre-416f caller keeps its exact token shape. The Gateway
+   * forwards the bytes opaquely — it never mints, validates or revokes.
+   */
+  refreshToken?: Buffer;
 }
 
-function metadataFor(ctx: BackendCallContext): Metadata {
+function metadataFor(ctx: BackendCallContext, inviteToken?: string): Metadata {
   const metadata = new Metadata();
   metadata.set('x-request-id', ctx.requestId);
   if (ctx.bearerToken) {
     metadata.set('authorization', `Bearer ${ctx.bearerToken}`);
+  }
+  // TKT-396: the signed auto-release capability is an OPAQUE pass-through.
+  // Core reads this exact key (`x-invite-token`, enrollment_wiring.go:62)
+  // and binds it to `EnrollmentRequest.InviteToken` (:441/:465). The Gateway
+  // never interprets, verifies, logs, or echoes the value — absent stays
+  // absent on the wire. The token itself is verified fail-closed by Core.
+  if (inviteToken) {
+    metadata.set('x-invite-token', inviteToken);
   }
   return metadata;
 }
@@ -399,7 +484,7 @@ export class SignalOpaqueGrpcBackend
 
   /** Signal StartRegistration: enrollment step 1 (salt-serve). */
   async startRegistration(
-    input: { sub: string; registrationRequest: Buffer },
+    input: { sub: string; registrationRequest: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<{ registrationResponse: Buffer }> {
     try {
@@ -410,7 +495,7 @@ export class SignalOpaqueGrpcBackend
               sub: input.sub,
               registrationRequest: toProtoBytes(input.registrationRequest),
             },
-            metadataFor(ctx),
+            metadataFor(ctx, input.inviteToken),
           )
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
@@ -424,7 +509,7 @@ export class SignalOpaqueGrpcBackend
 
   /** Signal FinishRegistration: enrollment step 2 (store record). */
   async finishRegistration(
-    input: { sub: string; registrationUpload: Buffer },
+    input: { sub: string; registrationUpload: Buffer; inviteToken?: string },
     ctx: BackendCallContext,
   ): Promise<void> {
     try {
@@ -435,7 +520,7 @@ export class SignalOpaqueGrpcBackend
               sub: input.sub,
               registrationUpload: toProtoBytes(input.registrationUpload),
             },
-            metadataFor(ctx),
+            metadataFor(ctx, input.inviteToken),
           )
           .pipe(timeout({ each: ctx.deadlineMs })),
       );
@@ -522,6 +607,12 @@ export class CoreAuthGrpcBackend
         subject: response.subject,
         tenantId: response.tenantId,
         roles: [...response.roles],
+        // TKT-416f: field 7 is additive. An absent/empty carrier leaves
+        // the CoreToken shape unchanged — no empty credential may reach
+        // the edge, where it would be planted by the BFF.
+        ...(response.refreshToken && response.refreshToken.length > 0
+          ? { refreshToken: Buffer.from(response.refreshToken) }
+          : {}),
       };
     } catch (err) {
       throw toBackendError('ExchangeAssertion', ctx, err);
@@ -683,6 +774,37 @@ export class CoreAuthGrpcBackend
                     ),
                   }
                 : {}),
+              // TKT-125u positions 9-11: OMITTED when absent, for the
+              // same reason as 7-8 — a zero-length Uint8Array would
+              // serialize as an explicitly-set empty field and Core
+              // would bind an empty (non-NULL) bytea. The difference
+              // from 7-8 is that Core writes these three under ONE
+              // presence predicate, so what crosses here must be
+              // exactly what the client posted: each of the three is
+              // forwarded iff it is present, never fabricated and
+              // never substituted. A PARTIAL bundle (one or two of
+              // the three) crosses as a partial bundle and is judged
+              // as a shape failure by the Core writer, which must
+              // never write a mixed row — the gateway does not
+              // normalise it in either direction, because only Core
+              // can see the stored row the write would tear.
+              ...(input.blobs.wrappedOwnDataKey
+                ? {
+                    wrappedOwnDataKey: toProtoBytes(
+                      input.blobs.wrappedOwnDataKey,
+                    ),
+                  }
+                : {}),
+              ...(input.blobs.wrappedOwnDataKeyNonce
+                ? {
+                    wrappedOwnDataKeyNonce: toProtoBytes(
+                      input.blobs.wrappedOwnDataKeyNonce,
+                    ),
+                  }
+                : {}),
+              ...(input.blobs.ownDataKekSalt
+                ? { ownDataKekSalt: toProtoBytes(input.blobs.ownDataKekSalt) }
+                : {}),
             } as StoreWrappedKeysRequest,
             metadataFor(ctx),
           )
@@ -741,6 +863,116 @@ export class CoreAuthGrpcBackend
       return { userId: response.userId };
     } catch (err) {
       throw toBackendError('ReadCallerIdentity', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-125v: Core `FetchProviderPubkey` thin client (opaque-bytes proxy).
+   * The provider id rides the request; identity rides the bearer metadata
+   * (Core resolves the tenant from its binding). The returned pubkey is
+   * forwarded verbatim, never logged.
+   */
+  async fetchProviderPubkey(
+    input: { providerId: string },
+    ctx: BackendCallContext,
+  ): Promise<{ pubkey: Buffer }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .fetchProviderPubkey(
+            { providerId: input.providerId },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { pubkey: Buffer.from(response.pubkey) };
+    } catch (err) {
+      throw toBackendError('FetchProviderPubkey', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-051o: Core `StoreProviderWrappedKeys` thin client
+   * (opaque-bytes proxy). The four blobs cross as raw proto `bytes`
+   * and are NEVER unwrapped, derived from, or interpreted here
+   * (ADR-001 non-unwrap rule) — forwarded verbatim, never logged.
+   * Identity rides the bearer metadata (Core resolves the row from
+   * the claim — the request carries NO provider id). The response
+   * carries stored lengths only (no key bytes echoed).
+   */
+  async storeProviderWrappedKeys(
+    input: { blobs: ProviderWrappedKeysBlobs },
+    ctx: BackendCallContext,
+  ): Promise<{
+    pubkeyLen: number;
+    wrappedPrivkeyLen: number;
+    wrappedPrivkeyNonceLen: number;
+    kekSaltLen: number;
+  }> {
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .storeProviderWrappedKeys(
+            {
+              pubkey: toProtoBytes(input.blobs.pubkey),
+              wrappedPrivkey: toProtoBytes(input.blobs.wrappedPrivkey),
+              wrappedPrivkeyNonce: toProtoBytes(
+                input.blobs.wrappedPrivkeyNonce,
+              ),
+              kekSalt: toProtoBytes(input.blobs.kekSalt),
+            },
+            metadataFor(ctx),
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return {
+        pubkeyLen: response.pubkeyLen,
+        wrappedPrivkeyLen: response.wrappedPrivkeyLen,
+        wrappedPrivkeyNonceLen: response.wrappedPrivkeyNonceLen,
+        kekSaltLen: response.kekSaltLen,
+      };
+    } catch (err) {
+      throw toBackendError('StoreProviderWrappedKeys', ctx, err);
+    }
+  }
+
+  /**
+   * TKT-207x: Core `IssueSessionTicket` thin client (opaque-ticket proxy).
+   * Metadata is `metadataFor(ctx)` (x-request-id + authorization opaque
+   * bearer forward) merged with `tenantMetadataFor(req)` via `metadata.set`
+   * — the only metadata assembly on the mint call, and the first auth-backend
+   * call site for `tenantMetadataFor`. The proto `tenant_id` body field is
+   * the resolved tenant or empty when unresolved; Core ignores it and reads
+   * the tenant from `x-tenant-id` metadata, refusing the mint fail-closed
+   * when that metadata is absent. The ticket is forwarded verbatim, never
+   * verified, parsed, or logged by the Gateway.
+   */
+  async issueSessionTicket(
+    input: { roomId: string; peerId: string },
+    ctx: BackendCallContext,
+    req?: Request,
+  ): Promise<{ ticket: string; expiresAt: number }> {
+    const tenantEntries = req ? tenantMetadataFor(req) : {};
+    const metadata = metadataFor(ctx);
+    for (const [key, value] of Object.entries(tenantEntries)) {
+      metadata.set(key, value);
+    }
+    try {
+      const response = await firstValueFrom(
+        this.auth
+          .issueSessionTicket(
+            {
+              tenantId: tenantEntries['x-tenant-id'] ?? '',
+              roomId: input.roomId,
+              peerId: input.peerId,
+            },
+            metadata,
+          )
+          .pipe(timeout({ each: ctx.deadlineMs })),
+      );
+      return { ticket: response.ticket, expiresAt: response.expiresAt };
+    } catch (err) {
+      throw toBackendError('IssueSessionTicket', ctx, err);
     }
   }
 }

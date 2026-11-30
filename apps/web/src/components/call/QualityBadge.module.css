@@ -1,0 +1,94 @@
+.badge,
+.badgePoor {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 12px;
+  border-radius: 9999px;
+  background: #1f2937;
+  color: #f9fafb;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badgePoor .word {
+  color: #ef4444;
+}
+
+.bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.bar,
+.barLit {
+  width: 4px;
+  border-radius: 2px;
+  background: #4b5563;
+}
+
+.bar:nth-child(1),
+.barLit:nth-child(1) {
+  height: 4px;
+}
+
+.bar:nth-child(2),
+.barLit:nth-child(2) {
+  height: 7px;
+}
+
+.bar:nth-child(3),
+.barLit:nth-child(3) {
+  height: 10px;
+}
+
+.bar:nth-child(4),
+.barLit:nth-child(4) {
+  height: 13px;
+}
+
+.barLit {
+  background: #10b981;
+}
+
+.badgePoor .barLit {
+  background: #ef4444;
+}
+
+.word {
+  letter-spacing: 0.02em;
+}
+
+.details {
+  font-size: 11px;
+  font-weight: 400;
+  color: #d1d5db;
+}
+
+.summary {
+  cursor: pointer;
+  display: inline;
+}
+
+.visuallyHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .barLit {
+    transition: background-color 0.3s ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .barLit {
+    transition: none;
+  }
+}

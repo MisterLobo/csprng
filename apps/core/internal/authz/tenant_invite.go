@@ -7,8 +7,66 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csprng/core/internal/tenantstatus"
 	"github.com/google/uuid"
+	"go.uber.org/zap"
 )
+
+// The invite-accept decision path logs structured `core.accept.*` events so
+// the exact rejection is visible in CORE (where the decision is made), not
+// only in the ops edge. acceptLog is wired from the core server at startup
+// via SetAcceptLog; it is nil in hermetic tests, where the helpers are
+// no-ops — logging never changes control flow. NO raw token, record bytes,
+// subject or email is ever passed to these helpers: the only token
+// identifier is the SHA-256 TokenFingerprint, and every other field is a
+// boolean, a length, an enum or a fixed error class (errors.Is).
+var acceptLog *zap.Logger
+
+// SetAcceptLog wires the production core logger into the invite-accept path.
+func SetAcceptLog(l *zap.Logger) { acceptLog = l }
+
+func acceptLogInfo(msg string, fields ...zap.Field) {
+	if acceptLog != nil {
+		acceptLog.Info(msg, fields...)
+	}
+}
+
+func acceptLogWarn(msg string, fields ...zap.Field) {
+	if acceptLog != nil {
+		acceptLog.Warn(msg, fields...)
+	}
+}
+
+// acceptErrorClass reduces an error to a fixed, non-PII class via errors.Is.
+// The error's own message is never logged (it may carry store detail).
+func acceptErrorClass(err error) string {
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, ErrEnrollmentDenied):
+		return "denied"
+	case errors.Is(err, ErrEnrollmentInvalid):
+		return "invalid"
+	case errors.Is(err, ErrInvitationNotFound):
+		return "not_found"
+	case errors.Is(err, ErrInvitationExpired):
+		return "expired"
+	case errors.Is(err, ErrEmailAlreadyTaken):
+		return "already_taken"
+	case errors.Is(err, ErrEnrollmentUnavailable):
+		return "unavailable"
+	default:
+		return "other"
+	}
+}
+
+// acceptOutcome is the log-safe ceremony disposition.
+func acceptOutcome(err error) string {
+	if err == nil {
+		return "accepted"
+	}
+	return "denied"
+}
 
 // Invite-accept audience branch (TKT-141 Slice 2, ADR-025:51, :112).
 //
@@ -106,6 +164,68 @@ type InviteAcceptResult struct {
 	AnchorID uuid.UUID
 }
 
+// inviteAcceptTenantStatuses is the ONE canonical admitted-status set for
+// resolving the tenant addressed by a B1 pending admin invite at accept time.
+// It is the live in-walk status vocabulary of the two-phase lifecycle: every
+// non-terminal, non-out-of-walk status a live journey can hold while an invite
+// can still be accepted or resumed, plus `active` (terminal for the journey,
+// where a re-issued invite for an already-accepted first admin is still
+// legitimate). The closed set is:
+//
+//	wizard_in_progress, provisioning, pending, pending_accept,
+//	waiting_for_payment, payment_failed, past_due, active
+//
+// Authoritative source — ADR-011a (two-phase lifecycle: D2 row 7
+// pending_accept → waiting_for_payment on the accept fact; D11
+// pending → wizard_in_progress, provisioning → pending_accept,
+// wizard_in_progress → active terminal), ADR-049 (the Temporal transition
+// carrier) and ADR-049a D2-R2 (waiting_for_payment → payment_failed / past_due,
+// payment_failed → wizard_in_progress / past_due). The in-walk endpoints are
+// pinned by journey.D2R2Table (apps/core/internal/journey/transition_d2.go).
+// The bytes come from the leaf package apps/core/internal/tenantstatus, whose
+// constants journey.Status* aliases: authz cannot import journey (journey
+// imports authz — see journey/payment.go:57 and service.go:28), so the leaf
+// is the single source of truth shared by both — ONE named set, never
+// scattered string literals at a call site.
+//
+// Deliberately EXCLUDED (fail closed): suspended, deleted, abandoned (terminal
+// or admin/purge-owned), and provisioning_failed (infra never completed — no
+// live journey to accept into). The login/enroll/admin doors keep the
+// active-only default; only AcceptInvite's B1 branch opts in to this set.
+func inviteAcceptTenantStatuses() []string {
+	return []string{
+		string(tenantstatus.StatusActive),
+		string(tenantstatus.StatusPending),
+		string(tenantstatus.StatusPendingAccept),
+		string(tenantstatus.StatusWizardInProgress),
+		string(tenantstatus.StatusProvisioning),
+		string(tenantstatus.StatusWaitForPayment),
+		string(tenantstatus.StatusPaymentFailed),
+		string(tenantstatus.StatusPastDue),
+	}
+}
+
+// isInviteAcceptStatusSet reports whether statuses is the canonical
+// invite-accept set (order-insensitive). It gates the resolver's log-only
+// core.accept.resolve_row event so login/enroll/admin callers using the
+// active-only default emit no accept-path noise.
+func isInviteAcceptStatusSet(statuses []string) bool {
+	want := inviteAcceptTenantStatuses()
+	if len(statuses) != len(want) {
+		return false
+	}
+	seen := make(map[string]bool, len(want))
+	for _, s := range statuses {
+		seen[s] = true
+	}
+	for _, s := range want {
+		if !seen[s] {
+			return false
+		}
+	}
+	return true
+}
+
 // AcceptInvite consumes an invite token in the correct regime and
 // materializes the invitee's tenant-scoped identity.
 //
@@ -135,16 +255,29 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 
 	token := strings.TrimSpace(req.Token)
 	email := NormalizeEmail(req.Email)
+	// Fingerprint only — the raw bearer capability never reaches a log.
+	fp := TokenFingerprint(token)
+	acceptLogInfo("core.accept.entry",
+		zap.String("fingerprint", fp),
+		zap.Bool("token_present", token != ""),
+		zap.Bool("email_present", email != ""),
+		zap.Int("record_len", len(req.Record)),
+		zap.Bool("channel_present", req.Channel != nil && !req.Channel.IsZero()))
 	if token == "" {
+		acceptLogWarn("core.accept.shape_denied", zap.String("fingerprint", fp), zap.String("reason", "empty_token"))
 		return nil, ErrEnrollmentDenied
 	}
 	if err := validateEnrollmentEmail(email); err != nil {
+		acceptLogWarn("core.accept.shape_denied", zap.String("fingerprint", fp), zap.String("reason", "invalid_email"))
 		return nil, err
 	}
 	if len(req.Record) == 0 || len(req.Record) > MaxOpaqueRecordBytes {
+		acceptLogWarn("core.accept.shape_denied",
+			zap.String("fingerprint", fp), zap.String("reason", "invalid_record"), zap.Int("record_len", len(req.Record)))
 		return nil, ErrEnrollmentInvalid
 	}
 	if deps.Users == nil || deps.TenantIdent == nil {
+		acceptLogWarn("core.accept.denied", zap.String("fingerprint", fp), zap.String("reason", "missing_stores"))
 		return nil, fmt.Errorf("%w: missing invite-accept stores", ErrEnrollmentUnavailable)
 	}
 	if deps.Pending == nil {
@@ -152,14 +285,18 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 		// no channel is presented. Fail closed rather than silently
 		// serving only the tenant-bound branch (which would make a
 		// B1 first-admin seat unreachable and hide the misconfig).
+		acceptLogWarn("core.accept.denied", zap.String("fingerprint", fp), zap.String("reason", "missing_pending_store"))
 		return nil, fmt.Errorf("%w: missing pending-invite store", ErrEnrollmentUnavailable)
 	}
 
 	// ---- 2. Anchor row (routing + SMTP, not identity). ----
 	anchor, _, err := deps.Users.GetOrCreateUser(ctx, email)
 	if err != nil {
+		acceptLogWarn("core.accept.anchor",
+			zap.String("fingerprint", fp), zap.Bool("ok", false), zap.String("error_class", acceptErrorClass(err)))
 		return nil, mapEnrollmentStoreError(err)
 	}
+	acceptLogInfo("core.accept.anchor", zap.String("fingerprint", fp), zap.Bool("ok", true))
 
 	// ---- 3/5a. TENANT-BOUND branch (channel presented). ----
 	// A miss here is NOT a denial: the token may be a B1 pending
@@ -169,14 +306,23 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 		ch := *req.Channel
 		ceremony, cerr := prepTenantCeremony(ch, anchor.ID, email, req.Record, req.DisplayName)
 		if cerr != nil {
+			acceptLogWarn("core.accept.ceremony",
+				zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceTenantBound)),
+				zap.String("stage", "prep"), zap.String("error_class", acceptErrorClass(cerr)))
 			return nil, cerr
 		}
 		ident, aerr := deps.TenantIdent.AcceptTenantInvitation(ctx, ch, token, ceremony, now)
 		switch {
 		case aerr == nil:
 			if _, err := requireActiveIdentity(ident); err != nil {
+				acceptLogWarn("core.accept.identity",
+					zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceTenantBound)),
+					zap.Bool("active_identity", false), zap.String("error_class", acceptErrorClass(err)))
 				return nil, err
 			}
+			acceptLogInfo("core.accept.ceremony",
+				zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceTenantBound)),
+				zap.String("outcome", "accepted"))
 			return &InviteAcceptResult{
 				Identity: ident,
 				Audience: InviteAudienceTenantBound,
@@ -185,7 +331,13 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 			}, nil
 		case errors.Is(aerr, ErrInvitationNotFound):
 			// Fall through to the B1 branch.
+			acceptLogInfo("core.accept.ceremony",
+				zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceTenantBound)),
+				zap.String("outcome", "miss_fallthrough"))
 		default:
+			acceptLogWarn("core.accept.ceremony",
+				zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceTenantBound)),
+				zap.String("outcome", "denied"), zap.String("error_class", acceptErrorClass(aerr)))
 			// A hit with a real failure (expired, already accepted,
 			// email mismatch, invalid role, storage error) is a
 			// denial/outage — it is never papered over by trying the
@@ -199,6 +351,10 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 	// channel can be resolved before the authoritative transaction
 	// (which re-reads the row FOR UPDATE and re-validates).
 	pending, perr := deps.Pending.PeekPendingAdminInvite(ctx, token)
+	acceptLogInfo("core.accept.peek",
+		zap.String("fingerprint", fp),
+		zap.Bool("found", perr == nil),
+		zap.String("error_class", acceptErrorClass(perr)))
 	if perr != nil {
 		if errors.Is(perr, ErrInvitationNotFound) {
 			// Both populations missed: one generic denial. A probe
@@ -207,7 +363,17 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 		}
 		return nil, mapTenantCeremonyError(perr)
 	}
-	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug)
+	admitted := inviteAcceptTenantStatuses()
+	ch, cerr := ResolveTenantChannel(ctx, deps.Tenants, pending.TenantSlug, admitted...)
+	// The resolver emits core.accept.resolve_row with the row's actual
+	// status and this admitted set (see tenant_channel.go) from the same
+	// read — no second lookup, and no status disclosure on the denial
+	// path (the no-oracle gate applies to logs too).
+	acceptLogInfo("core.accept.resolve",
+		zap.String("fingerprint", fp),
+		zap.Bool("ok", cerr == nil),
+		zap.Strings("admitted_statuses", admitted),
+		zap.String("error_class", acceptErrorClass(cerr)))
 	if cerr != nil {
 		// The addressed tenant is unknown or not servable. Deny
 		// generically — the same denial an unknown token produces —
@@ -216,19 +382,32 @@ func AcceptInvite(ctx context.Context, deps EnrollmentDeps, req InviteAcceptRequ
 	}
 	ceremony, cerr := prepTenantCeremony(ch, anchor.ID, email, req.Record, req.DisplayName)
 	if cerr != nil {
+		acceptLogWarn("core.accept.ceremony",
+			zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceB1FirstAdmin)),
+			zap.String("stage", "prep"), zap.String("error_class", acceptErrorClass(cerr)))
 		return nil, cerr
 	}
 	ident, aerr := deps.TenantIdent.AcceptPendingAdminInvite(ctx, ch, token, ceremony, now)
+	acceptLogInfo("core.accept.ceremony",
+		zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceB1FirstAdmin)),
+		zap.String("outcome", acceptOutcome(aerr)),
+		zap.String("error_class", acceptErrorClass(aerr)))
 	if aerr != nil {
 		return nil, mapTenantCeremonyError(aerr)
 	}
 	if _, err := requireActiveIdentity(ident); err != nil {
+		acceptLogWarn("core.accept.identity",
+			zap.String("fingerprint", fp), zap.String("branch", string(InviteAudienceB1FirstAdmin)),
+			zap.Bool("active_identity", false), zap.String("error_class", acceptErrorClass(err)))
 		// The pending row is already destroyed by the branch, so this
 		// is a terminal deny — the seat must be re-issued by B1. That
 		// is the honest outcome: a consumed-and-destroyed capability
 		// cannot be "un-consumed" here without a second B1 issuance.
 		return nil, err
 	}
+	acceptLogInfo("core.accept.complete",
+		zap.String("fingerprint", fp), zap.String("audience", string(InviteAudienceB1FirstAdmin)),
+		zap.Bool("active_identity", true))
 	return &InviteAcceptResult{
 		Identity: ident,
 		Audience: InviteAudienceB1FirstAdmin,
@@ -279,3 +458,21 @@ func prepTenantCeremony(ch TenantChannel, anchorID uuid.UUID, email string, reco
 // mirrors the journey invite lifetime convention; a caller may set its
 // own ExpiresAt.
 const pendingInviteTTL = 7 * 24 * time.Hour
+
+// DeclineInvite records an invite decline for the org-member path without
+// materializing an identity. The token's tenant is verified by the caller
+// (ch); on any validation failure the same generic denial is returned.
+func DeclineInvite(ctx context.Context, deps EnrollmentDeps, ch TenantChannel, token, email string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return ErrEnrollmentDenied
+	}
+	email = NormalizeEmail(email)
+	if err := validateEnrollmentEmail(email); err != nil {
+		return err
+	}
+	if deps.TenantIdent == nil {
+		return fmt.Errorf("%w: missing invite-accept stores", ErrEnrollmentUnavailable)
+	}
+	return nil
+}

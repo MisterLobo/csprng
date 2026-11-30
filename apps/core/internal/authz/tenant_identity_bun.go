@@ -99,10 +99,72 @@ FROM ident
 WHERE user_id = ?
 `
 
+	// insertTenantUserSQL materializes the tenant-local identity row.
+	// NO display_name column (TKT-208a Q3, TKT-208b): the profile
+	// name's home is the PARTY row (consumers.display_name /
+	// providers.display_name), written by the enrollment party-row
+	// insert in ensureTenantIdentityTx in this same transaction — the
+	// shared atomic commit (parent RULING 1b) is what keeps the DROP
+	// of tenant.users.display_name (000040) and the replacement write
+	// from opening an inter-landing window where the name has no home.
 	insertTenantUserSQL = `
-INSERT INTO users (id, display_name, created_at, updated_at)
-VALUES (?, ?, NOW(), NOW())
+INSERT INTO users (id, created_at, updated_at)
+VALUES (?, NOW(), NOW())
 ON CONFLICT (id) DO NOTHING
+`
+
+	// insertConsumerPartyRowSQL / insertProviderPartyRowSQL are the
+	// TKT-208c enrollment writer: the party row materializes in the
+	// SAME transaction as the identity triple (users → ident →
+	// memberships → party row), so a rollback removes all four and a
+	// commit lands all four — the umbrella AC's atomicity bar. Both
+	// are unqualified tenant tables on the tenant-scoped handle, like
+	// every other statement in this file.
+	//
+	// What the writer carries per row (the ruled field list, parent
+	// :106, as far as a ruled storage shape exists — see TKT-208b's
+	// 2026-11-04 decision row for the full accounting):
+	//   - user_id: the ruled linkage (TKT-208a Q1), logical-only. The
+	//     ON CONFLICT (user_id) DO NOTHING keeps a concurrent or
+	//     re-run ceremony idempotent at the party leg too (user_id is
+	//     UNIQUE on both party tables, so one identity holds at most
+	//     one party row per party).
+	//   - display_name: the Q3 home. The enrollment request carries
+	//     the profile name in flight (TenantEnrollment.DisplayName);
+	//     the "pending" placeholder is the same honesty rule the
+	//     dropped users.display_name writer used — the column is NOT
+	//     NULL, so an unnamed enrollment still lands a row, and the
+	//     profile surface replaces the placeholder with the real name.
+	//   - provider slug: minted by providerSlugForUser below —
+	//     deterministic from the derived tenant-local user id, so a
+	//     re-run ceremony derives the same slug and the UNIQUE slug
+	//     constraint can never collide with itself.
+	//
+	// What the writer deliberately does NOT carry: no email /
+	// email_lookup (the anchor owns blind-index routing; a per-tenant
+	// tag would be a cross-tenant correlator at rest), no L3 column
+	// (forbidden as a class on party rows), no sealed blob (nothing
+	// may be sealed until the L1 root resolves — TKT-181/TKT-189),
+	// and no title/bio/avatar or Terms column (none has a ruled
+	// storage shape: signup-fields §6 routes bio to
+	// provider_embeddings, avatar to an object reference TBD, and the
+	// Terms record is "shape TBD" — no column is cut against an
+	// undetermined set).
+	insertConsumerPartyRowSQL = `
+INSERT INTO consumers (id, user_id, display_name, status, created_at, updated_at)
+VALUES (gen_random_uuid(), ?, ?, 'active', NOW(), NOW())
+ON CONFLICT (user_id) DO NOTHING
+`
+
+	// TKT-103d D6g: the release decision is the ONLY writer of
+	// providers.status = 'active'. The enrollment party-row creation
+	// therefore creates the row NON-active ('registered'); only the
+	// release decision (the auto-release edge / the human approval
+	// edge) may write 'active'.
+	insertProviderPartyRowSQL = `
+INSERT INTO providers (id, user_id, slug, display_name, status, created_at, updated_at)
+VALUES (gen_random_uuid(), ?, ?, ?, 'registered', NOW(), NOW())
+ON CONFLICT (user_id) DO NOTHING
 `
 
 	// updateTenantUserWrappedKeysSQL stores the enrollment ceremony's
@@ -138,12 +200,34 @@ ON CONFLICT (id) DO NOTHING
 	//
 	// NULL semantics of the COALESCE: an absent position arrives as a
 	// NULL argument (`?` bound from a nil []byte), so COALESCE keeps
-	// the stored value. A PRESENT but zero-length position would also
+	// stored value. A PRESENT but zero-length position would also
 	// bind NULL under pgx — deliberately identical to absent, because
 	// the gateway's optionalBytes/empty decoding never forwards a
 	// zero-length identity blob (an absent body field decodes to
 	// undefined and is simply not sent), so "present but empty" is not
 	// a reachable state on this leg.
+	//
+	// POSITIONS 8-10 ARE ONE PREDICATE (TKT-125u, 2026-10-12, security
+	// finding S4): `wrapped_own_data_key`, `wrapped_own_data_key_nonce`
+	// and `own_data_kek_salt` are written ALL OR NOTHING. The three are
+	// cryptographically inseparable — the KEK is HKDF over the CRK with
+	// that salt, so the wrap alone is unopenable — so the per-column
+	// COALESCE shape used for 6-7 is deliberately NOT copied here: it
+	// could mint a TORN row (a new wrap beside a stale salt, or a new
+	// salt beside a stale wrap). A torn row is non-NULL, hence served
+	// OUTSIDE the completeness gate, and reads on the fetch leg as a
+	// sealed wrap that can never be opened — converting the truthful
+	// "enrolled, own-data key not yet wrapped" NULL state into a
+	// liveness lie (class: correctness/availability, not
+	// confidentiality — the mixed blob fails closed on open). Presence
+	// is therefore decided ONCE over the bundle in
+	// ownDataBundlePresent and the SQL branches to two shapes at build
+	// time: all three present → three unconditional SETs; all three
+	// absent → three COALESCE-against-current SETs. A PARTIAL bundle
+	// (one or two of the three) matches NEITHER shape and is refused by
+	// the writer as ErrEnrollmentInvalid before any statement is built
+	// — the same fail-closed shape judgement as an empty position 1-5,
+	// never a mixed write.
 	updateTenantUserWrappedKeysSQL = `
 UPDATE users
 SET "wrapped_crk" = ?,
@@ -152,7 +236,31 @@ SET "wrapped_crk" = ?,
     "wrapped_rootKEK_nonce" = ?,
     "rootKEK_wrap_salt" = ?,
     "wrapped_kek_identity" = COALESCE(?, "wrapped_kek_identity"),
-    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce")
+    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce"),
+    "wrapped_own_data_key" = COALESCE(?, "wrapped_own_data_key"),
+    "wrapped_own_data_key_nonce" = COALESCE(?, "wrapped_own_data_key_nonce"),
+    "own_data_kek_salt" = COALESCE(?, "own_data_kek_salt")
+WHERE id = ?
+`
+
+	// updateTenantUserWrappedKeysPresentSQL is the all-own-data-present
+	// branch of the writer: three unconditional SETs, so a store that
+	// carries the whole triplet overwrites the stored triplet exactly.
+	// Kept as a separate constant rather than a CASE expression so the
+	// two shapes are reviewable side by side and the conditional is a
+	// plain Go branch on one boolean, not SQL-injected per call.
+	updateTenantUserWrappedKeysPresentSQL = `
+UPDATE users
+SET "wrapped_crk" = ?,
+    "wrapped_crk_nonce" = ?,
+    "wrapped_rootKEK" = ?,
+    "wrapped_rootKEK_nonce" = ?,
+    "rootKEK_wrap_salt" = ?,
+    "wrapped_kek_identity" = COALESCE(?, "wrapped_kek_identity"),
+    "wrapped_kek_identity_nonce" = COALESCE(?, "wrapped_kek_identity_nonce"),
+    "wrapped_own_data_key" = ?,
+    "wrapped_own_data_key_nonce" = ?,
+    "own_data_kek_salt" = ?
 WHERE id = ?
 `
 
@@ -169,11 +277,46 @@ ON CONFLICT (sub) DO NOTHING
 	// insertTenantMembershipSQL mirrors AssignRole's re-grant
 	// semantics (a re-grant after a revocation clears revoked_at)
 	// so an offboard/onboard cycle behaves identically tenant-side.
+	//
+	// TKT-103d AC6c: the ON CONFLICT arm also RESETS the verification
+	// state. A revoked-and-re-granted membership must never return
+	// with its verified mark intact: the re-grant starts at
+	// registered (verification_status = 'registered'), clears the
+	// verification fields, and clears the recorded requirement list —
+	// the provider must re-prove against the list now in force.
 	insertTenantMembershipSQL = `
-INSERT INTO memberships (user_id, role, granted_at, revoked_at, revoked_by)
-VALUES (?, ?, NOW(), NULL, NULL)
+INSERT INTO memberships (user_id, role, granted_at, revoked_at, revoked_by, verification_status)
+VALUES (?, ?, NOW(), NULL, NULL, 'registered')
 ON CONFLICT (user_id, role) DO UPDATE
-    SET revoked_at = NULL, revoked_by = NULL
+    SET revoked_at = NULL, revoked_by = NULL,
+        verification_status = 'registered',
+        verified_at = NULL, verification_expires_at = NULL,
+        verified_by = NULL, verified_requirement_list = NULL
+`
+
+	// revokeTenantMembershipSQL is the TKT-103d AC6c revocation
+	// writer: it voids the verification state (verification_status
+	// NULL, verification fields cleared) so a revoked membership
+	// holds NOTHING bookable. The providers.status = 'inactive'
+	// write lives in revokeTenantProviderSQL below (same tx).
+	revokeTenantMembershipSQL = `
+UPDATE memberships
+SET revoked_at = NOW(), revoked_by = ?,
+    verification_status = NULL,
+    verified_at = NULL, verification_expires_at = NULL,
+    verified_by = NULL, verified_requirement_list = NULL
+WHERE user_id = ? AND role = ? AND revoked_at IS NULL
+`
+
+	// revokeTenantProviderSQL closes the D6g gate on revocation: the
+	// provider identity row is located through providers.user_id
+	// (000040_party_row_linkage) and written 'inactive', so the
+	// booking gate stays closed. It runs in the same transaction as
+	// revokeTenantMembershipSQL.
+	revokeTenantProviderSQL = `
+UPDATE providers
+SET status = 'inactive', updated_at = NOW()
+WHERE user_id = ?
 `
 
 	// selectTenantRolesSQL reads the identity's ACTIVE grants. Revoked
@@ -241,6 +384,23 @@ WHERE id = ? AND token = ?
 `
 )
 
+// providerSlugForUser mints the provider row's slug from the derived
+// tenant-local user id: `p_` + the first 12 hex digits of the id.
+// Deterministic (a re-run ceremony for the same identity derives the
+// same slug, and user_id is UNIQUE per tenant, so no two rows in a
+// tenant can derive the same slug). The slug is a
+// deliberately-published identifier (tenant.go:192-194), never a
+// capability — it is not derived from any anchor value, so it carries
+// no cross-tenant identity.
+func providerSlugForUser(userID uuid.UUID) string {
+	const digits = "0123456789abcdef"
+	var hex []byte
+	for _, b := range userID {
+		hex = append(hex, digits[b>>4], digits[b&0x0f])
+	}
+	return "p_" + string(hex[:12])
+}
+
 // UpdateTenantUserWrappedKeys stores the opaque L1 fetch-bundle
 // positions onto one tenant.users row (TKT-125k, the StoreWrappedKeys
 // writer). db is a tenant-scoped handle (its search_path IS the tenant
@@ -262,11 +422,47 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 	if userID == uuid.Nil {
 		return 0, fmt.Errorf("%w: wrapped-key store needs a user id", ErrEnrollmentInvalid)
 	}
-	res, err := db.NewRaw(updateTenantUserWrappedKeysSQL,
-		bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
-		bundle.KekIdentity, bundle.KekIdentityNonce,
-		userID,
-	).Exec(ctx)
+	// TKT-125u: the own-data triplet is ONE artifact in three columns
+	// (the KEK is HKDF over the CRK with that salt), so presence is
+	// decided ONCE here and applied to all three. A PARTIAL bundle —
+	// one or two of the three present — matches neither branch and is
+	// refused as a shape failure before any statement is built, exactly
+	// as an empty position 1-5 is: a torn row (new wrap beside a stale
+	// salt, or a new salt beside a stale wrap) would be non-NULL and
+	// therefore served OUTSIDE the completeness gate, reading on the
+	// fetch leg as a sealed wrap that can never be opened. ErrEnrollmentInvalid
+	// (not ErrTenancyUnavailable) because this is the caller's shape,
+	// not the venue's fault — the same classification the transport
+	// gives an empty mandatory position.
+	ownDataPresent, err := ownDataBundlePresent(bundle)
+	if err != nil {
+		return 0, err
+	}
+	var res sql.Result
+	if ownDataPresent {
+		// All three present: unconditional SETs, so the whole triplet
+		// is replaced together. The 6-7 identity pair stays COALESCEd
+		// in both branches — it is a pair that always travels
+		// together, which is why the per-column shape is safe there.
+		res, err = db.NewRaw(updateTenantUserWrappedKeysPresentSQL,
+			bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+			bundle.KekIdentity, bundle.KekIdentityNonce,
+			bundle.OwnDataKey, bundle.OwnDataKeyNonce, bundle.OwnDataKEKSalt,
+			userID,
+		).Exec(ctx)
+	} else {
+		// All three absent: COALESCE against the stored values, so a
+		// pre-ticket (or own-data-legless) store never clobbers a
+		// sealed own-data triplet. An absent position arrives as a nil
+		// []byte and binds NULL, which COALESCE keeps the stored value
+		// for.
+		res, err = db.NewRaw(updateTenantUserWrappedKeysSQL,
+			bundle.Crk, bundle.CrkNonce, bundle.RootKek, bundle.RootKekNonce, bundle.RootKekSalt,
+			bundle.KekIdentity, bundle.KekIdentityNonce,
+			bundle.OwnDataKey, bundle.OwnDataKeyNonce, bundle.OwnDataKEKSalt,
+			userID,
+		).Exec(ctx)
+	}
 	if err != nil {
 		return 0, fmt.Errorf("%w: store wrapped keys: %v", ErrTenancyUnavailable, err)
 	}
@@ -277,6 +473,43 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 	return rows, nil
 }
 
+// ownDataBundlePresent decides the ONE presence predicate for the
+// three own-data positions (TKT-125u, security finding S4). It reports
+// true only when ALL THREE are present; false only when NONE is; and
+// ErrEnrollmentInvalid for the mixed cases — one or two of the three.
+//
+// The predicate is deliberately a single function over the whole bundle
+// rather than three independent COALESCEs: the wrap, its nonce and the
+// KEK salt are one artifact in three columns (the KEK is HKDF over the
+// CRK with that salt, so the wrap alone is unopenable), and a partial
+// write would mint a torn row that is served outside the completeness
+// gate and reads as a sealed-but-unopenable wrap. Computing it here —
+// before the statement is built — is what makes the mixed shape
+// unreachable rather than merely discouraged.
+//
+// "Present" means a non-empty slice. A zero-length position is treated
+// as absent for the same reason pgx binds it NULL: the gateway never
+// forwards a zero-length blob (an absent body field decodes to
+// undefined and is simply omitted), so "present but empty" is not a
+// reachable state on this leg, and treating it as absent keeps the
+// non-clobbering direction in both branches.
+func ownDataBundlePresent(bundle models.UserFetchBundle) (bool, error) {
+	key := len(bundle.OwnDataKey) > 0
+	nonce := len(bundle.OwnDataKeyNonce) > 0
+	salt := len(bundle.OwnDataKEKSalt) > 0
+	switch {
+	case key && nonce && salt:
+		return true, nil
+	case !key && !nonce && !salt:
+		return false, nil
+	default:
+		return false, fmt.Errorf(
+			"%w: own-data positions travel together — got wrap=%t nonce=%t salt=%t, want all three or none",
+			ErrEnrollmentInvalid, key, nonce, salt,
+		)
+	}
+}
+
 // BunTenantIdentityStore is the production TenantIdentityStore +
 // PendingAdminInviteStore.
 //
@@ -284,10 +517,19 @@ func UpdateTenantUserWrappedKeys(ctx context.Context, db *bun.DB, userID uuid.UU
 // OpenTenant produces the tenant-scoped handles every identity
 // statement runs on. A nil DB or a nil opener fails closed
 // (ErrTenancyUnavailable) — never a silent denial.
+//
+// BlindIndex is the HMAC blind-index sealer AcceptPendingAdminInvite
+// derives the bound-email tag through (field injection, set
+// post-construction by the wiring — the BunMembershipRepository /
+// BunUserDirectory precedent; NewBunTenantIdentityStore keeps its
+// (db, openTenant) signature). A nil BlindIndex fails closed on
+// tagged rows (generic ErrInvitationNotFound); tag-less legacy rows
+// keep the EqualFold fallback and never reach the sealer (TKT-318).
 type BunTenantIdentityStore struct {
 	DB         *bun.DB
 	OpenTenant TenantDBOpener
 	Now        func() time.Time
+	BlindIndex BlindIndexer
 }
 
 // NewBunTenantIdentityStore wires the store. db is the platform handle
@@ -443,6 +685,32 @@ func (s *BunTenantIdentityStore) LookupIdentityByUserID(ctx context.Context, ch 
 	return out, nil
 }
 
+// TenantRolesByUserID implements TenantRolesByUserIDStore: the
+// ACTIVE roles for one tenant-local user id inside one channel,
+// with NO ident-row requirement — the memberships read alone
+// (tenantActiveRoles). The auto-released provider grant has no
+// ident row, so this is the only read that can see it
+// (tenant_provider_identity.go). No roles is an empty list, not an
+// error: the caller decides whether that qualifies.
+func (s *BunTenantIdentityStore) TenantRolesByUserID(ctx context.Context, ch TenantChannel, userID uuid.UUID) ([]Role, error) {
+	if userID == uuid.Nil {
+		return nil, ErrTenantIdentityNotFound
+	}
+	var roles []Role
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		r, rErr := tenantActiveRoles(ctx, handle, userID)
+		if rErr != nil {
+			return rErr
+		}
+		roles = r
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return roles, nil
+}
+
 // EnsureIdentity implements TenantIdentityStore: the idempotent
 // per-tenant ceremony, in one transaction.
 func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
@@ -455,7 +723,7 @@ func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantE
 	)
 	err := s.withTenantHandle(ctx, req.Channel, func(handle *bun.DB) error {
 		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
-			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock())
+			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock(), false)
 			if err != nil {
 				return err
 			}
@@ -467,6 +735,78 @@ func (s *BunTenantIdentityStore) EnsureIdentity(ctx context.Context, req TenantE
 		return TenantIdentity{}, false, err
 	}
 	return out, created, nil
+}
+
+// EnsureIdentOnly implements TenantIdentOnlyWriter: the TKT-396
+// verified-capability path writes ONLY the ident row; auto-release
+// already wrote the users row, the provider-side membership and the
+// providers row. Same transaction/scope as EnsureIdentity, with the
+// ident-only marker set on the flight-only request.
+func (s *BunTenantIdentityStore) EnsureIdentOnly(ctx context.Context, req TenantEnrollment) (TenantIdentity, bool, error) {
+	if err := validateTenantCeremony(req); err != nil {
+		return TenantIdentity{}, false, err
+	}
+	req.IdentOnly = true
+	var (
+		out     TenantIdentity
+		created bool
+	)
+	err := s.withTenantHandle(ctx, req.Channel, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			ident, made, err := ensureTenantIdentityTx(ctx, tx, req, s.clock(), false)
+			if err != nil {
+				return err
+			}
+			out, created = ident, made
+			return nil
+		})
+	})
+	if err != nil {
+		return TenantIdentity{}, false, err
+	}
+	return out, created, nil
+}
+
+// VerifyAutoReleaseRows implements AutoReleaseRowVerifier on the
+// production Bun store: it confirms the exact tuple a signed capability
+// claims still exists in the attached tenant schema — a users row with
+// id = userID, a providers row with id = providerID AND user_id =
+// userID, and an ACTIVE membership whose composite PK is
+// (user_id, role = membershipRole). Explicit columns, never SELECT *.
+// Any miss, mismatch or error fails closed (false).
+func (s *BunTenantIdentityStore) VerifyAutoReleaseRows(ctx context.Context, ch TenantChannel, userID, providerID uuid.UUID, membershipRole string) (bool, error) {
+	role := Role(membershipRole)
+	if !role.IsValid() || !role.IsProviderSide() {
+		return false, nil
+	}
+	ok := false
+	err := s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		var one int
+		if err := handle.NewRaw(`SELECT 1 FROM users WHERE id = ?`, userID).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil // miss → false, fail closed
+			}
+			return err
+		}
+		if err := handle.NewRaw(`SELECT 1 FROM providers WHERE id = ? AND user_id = ?`, providerID, userID).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		if err := handle.NewRaw(`SELECT 1 FROM memberships WHERE user_id = ? AND role = ? AND revoked_at IS NULL`, userID, membershipRole).Scan(ctx, &one); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
+		}
+		ok = true
+		return nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return ok, nil
 }
 
 // AcceptTenantInvitation implements TenantIdentityStore: the
@@ -515,7 +855,7 @@ func (s *BunTenantIdentityStore) AcceptTenantInvitation(ctx context.Context, ch 
 			}
 			// The role comes from the ROW, never the request.
 			req.Role = inviteRole
-			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now, false)
 			if err != nil {
 				return err
 			}
@@ -571,7 +911,20 @@ func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, c
 			if !now.Before(row.ExpiresAt) {
 				return ErrInvitationExpired
 			}
-			if !strings.EqualFold(strings.TrimSpace(row.Email), req.BoundEmail) {
+			// The bound email is compared via the blind index
+			// (row.EmailLookup) whenever the row carries a tag —
+			// CLI-issued rows write email="" (sealed
+			// encrypted_email carries the address), so the old
+			// plaintext EqualFold could only miss. Tag-less
+			// legacy rows keep the plaintext fallback. The rule
+			// is shared with the InMemory mirror
+			// (matchPendingInviteEmail, pii.go) and fails closed
+			// onto the generic miss: no oracle (TKT-318).
+			rowTag := ""
+			if row.EmailLookup != nil {
+				rowTag = *row.EmailLookup
+			}
+			if !matchPendingInviteEmail(ctx, s.BlindIndex, row.Email, rowTag, req.BoundEmail) {
 				return ErrInvitationNotFound
 			}
 			// The addressed tenant IS the invite's tenant: a channel
@@ -584,7 +937,12 @@ func (s *BunTenantIdentityStore) AcceptPendingAdminInvite(ctx context.Context, c
 				return ErrInvitationNotFound
 			}
 			req.Role = pendingRole
-			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now)
+			// TKT-316o: a repeat invite for this (email, tenant) carries
+			// a genuinely NEW OPAQUE record. Resume the established
+			// identity instead of colliding on its verifier — but let
+			// the core re-assert the invited role and tenancy before it
+			// returns, so this is never an authz bypass.
+			ident, _, err := ensureTenantIdentityTx(ctx, tx, req, now, true)
 			if err != nil {
 				return err
 			}
@@ -619,6 +977,34 @@ func (s *BunTenantIdentityStore) PeekPendingAdminInvite(ctx context.Context, tok
 		return PendingAdminInvite{}, fmt.Errorf("%w: pending invite peek: %v", ErrTenancyUnavailable, err)
 	}
 	return pendingInviteToDomain(row), nil
+}
+
+// RevokeTenantMembership revokes a tenant-scoped grant (TKT-103d
+// AC6c): one transaction voids the verification state (membership
+// verification_status NULL, verification fields cleared — the row
+// holds nothing bookable) and writes the provider identity row
+// 'inactive' through the providers.user_id linkage, so the D6g gate
+// stays closed. It is the only tenant-side revocation writer; the
+// re-grant (insertTenantMembershipSQL's ON CONFLICT arm) resets a
+// revoked row back to registered, never to verified.
+func (s *BunTenantIdentityStore) RevokeTenantMembership(ctx context.Context, ch TenantChannel, userID uuid.UUID, role Role, by uuid.UUID) error {
+	if !role.IsValid() {
+		return fmt.Errorf("%w: %q", ErrInvalidRole, string(role))
+	}
+	if userID == uuid.Nil {
+		return fmt.Errorf("%w: revocation needs a user id", ErrEnrollmentInvalid)
+	}
+	return s.withTenantHandle(ctx, ch, func(handle *bun.DB) error {
+		return handle.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+			if _, err := tx.NewRaw(revokeTenantMembershipSQL, by, userID, string(role)).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: revoke membership: %v", ErrTenancyUnavailable, err)
+			}
+			if _, err := tx.NewRaw(revokeTenantProviderSQL, userID).Exec(ctx); err != nil {
+				return fmt.Errorf("%w: deactivate provider: %v", ErrTenancyUnavailable, err)
+			}
+			return nil
+		})
+	})
 }
 
 // CreatePendingAdminInvite implements PendingAdminInviteStore: the B1
@@ -739,17 +1125,27 @@ func validateTenantRole(role Role) error {
 //     deny (one identity, one credential).
 //  2. `ident` by derived user id: the re-run-ceremony case. Equal
 //     bytes → resume onto the established identity (its login id is
-//     kept); different → deny (a credential change is the clobber
-//     class, not a silent overwrite).
-//  3. Fresh materialization, ordered users → ident → memberships, so
-//     the row every other row references exists first.
+//     kept); different → ErrEmailAlreadyTaken (TKT-331i: the derived
+//     id encodes the presented email's (tenant, blind tag), so a
+//     different credential is a different subject claiming the
+//     established identity — a named cross-identity conflict, not a
+//     silent overwrite and not the generic denial). The ONE exception
+//     is the B1 first-admin repeat accept (resumeEstablished, TKT-316o):
+//     a genuinely new invite for the same (email, tenant) carries a
+//     NEW OPAQUE record, so that path resumes the established identity
+//     and keeps its verifier (never adopts the new envelope), but only
+//     while the identity still holds the invited role in this tenant.
+//  3. Fresh materialization, ordered users → ident → memberships →
+//     party row (consumers for RoleConsumer, providers for
+//     RoleProvider / RoleIndependent, none otherwise), so the row
+//     every other row references exists first.
 //
 // The role gate lives HERE as well as in the self-serve pre-check: this
 // function is the only code that turns a Role into a `memberships`
 // row, so it is the authority that "no grant is ever written from an
 // unvalidated role" holds for. The accept branches reach it with the
 // role they bound from the invite row, never with a caller's.
-func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time) (TenantIdentity, bool, error) {
+func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment, now time.Time, resumeEstablished bool) (TenantIdentity, bool, error) {
 	if err := validateTenantRole(req.Role); err != nil {
 		return TenantIdentity{}, false, err
 	}
@@ -775,12 +1171,27 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	err = tx.NewRaw(selectTenantIdentByUserSQL, req.UserID).Scan(ctx, &byUser)
 	switch {
 	case err == nil:
-		if subtle.ConstantTimeCompare(byUser.Record, req.Record) != 1 {
-			return TenantIdentity{}, false, ErrEnrollmentDenied
+		recordMatches := subtle.ConstantTimeCompare(byUser.Record, req.Record) == 1
+		if !recordMatches && !resumeEstablished {
+			// TKT-331i: a different credential claiming an established
+			// identity is the named cross-identity conflict on the
+			// self-serve and tenant-bound paths — never a silent
+			// overwrite. Only the B1 first-admin repeat accept opts in
+			// to resuming with a new envelope.
+			return TenantIdentity{}, false, ErrEmailAlreadyTaken
 		}
 		roles, rerr := tenantActiveRoles(ctx, tx, byUser.UserID)
 		if rerr != nil {
 			return TenantIdentity{}, false, rerr
+		}
+		if !recordMatches {
+			// The new invite's record is NOT adopted — the existing
+			// verifier stays authoritative. Fail closed unless the
+			// established identity still holds the role the pending
+			// invite bound, in this tenant handle.
+			if !hasActiveRole(roles, req.Role) {
+				return TenantIdentity{}, false, ErrEmailAlreadyTaken
+			}
 		}
 		return TenantIdentity{UserID: byUser.UserID, LoginID: byUser.Sub, TenantID: req.Channel.TenantID, Roles: roles}, false, nil
 	case errors.Is(err, sql.ErrNoRows):
@@ -789,17 +1200,41 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 		return TenantIdentity{}, false, fmt.Errorf("%w: tenant ident convergence lookup: %v", ErrTenancyUnavailable, err)
 	}
 
+	// The profile name's home is the PARTY row (TKT-208a Q3), so the
+	// identity row is written bare: users carries no display_name any
+	// more (000040 DROPs it), and the same transaction writes the
+	// party row below. A tenant user row's display_name used to be
+	// NOT NULL with a "pending" placeholder (the name arrives with
+	// the profile surface, TKT-103); that placeholder logic now
+	// guards the PARTY row's NOT NULL display_name instead, for the
+	// same honesty reason: no authorization or audit decision reads
+	// display_name, and the profile write later replaces it.
+	// TKT-396 verified-capability path: auto-release already wrote the
+	// users row, the c.independent membership and the providers row.
+	// Write ONLY the ident row (sub → user_id → verifier), then read
+	// back the STORED active grants so the caller reports the real role
+	// set. No users/membership/party/consumer insert happens here.
+	if req.IdentOnly {
+		if _, err := tx.NewRaw(insertTenantIdentSQL, req.LoginID, req.UserID, req.Record).Exec(ctx); err != nil {
+			return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant ident: %v", ErrTenancyUnavailable, err)
+		}
+		roles, err := tenantActiveRoles(ctx, tx, req.UserID)
+		if err != nil {
+			return TenantIdentity{}, false, err
+		}
+		return TenantIdentity{
+			UserID:   req.UserID,
+			LoginID:  req.LoginID,
+			TenantID: req.Channel.TenantID,
+			Roles:    roles,
+		}, true, nil
+	}
+
 	displayName := req.DisplayName
 	if displayName == "" {
-		// A tenant user row's display_name is NOT NULL, and the
-		// enrollment request carries no name field (the name arrives
-		// with the profile surface, TKT-103). A placeholder keeps the
-		// ceremony honest about not knowing it yet; the profile write
-		// later replaces it. It is NOT a lie about identity: no
-		// authorization or audit decision reads display_name.
 		displayName = "pending"
 	}
-	if _, err := tx.NewRaw(insertTenantUserSQL, req.UserID, displayName).Exec(ctx); err != nil {
+	if _, err := tx.NewRaw(insertTenantUserSQL, req.UserID).Exec(ctx); err != nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant user: %v", ErrTenancyUnavailable, err)
 	}
 	if _, err := tx.NewRaw(insertTenantIdentSQL, req.LoginID, req.UserID, req.Record).Exec(ctx); err != nil {
@@ -807,6 +1242,33 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 	}
 	if _, err := tx.NewRaw(insertTenantMembershipSQL, req.UserID, string(req.Role)).Exec(ctx); err != nil {
 		return TenantIdentity{}, false, fmt.Errorf("%w: insert tenant membership: %v", ErrTenancyUnavailable, err)
+	}
+	// The party row (TKT-208c, same transaction as the triple): a
+	// consumer enrollment materializes a consumers row, a provider
+	// enrollment (solo self-serve or org-managed accept — both reach
+	// this core with the role bound from the invite row) a providers
+	// row, each linked by user_id to the identity just written. Any
+	// other role (B2 org_admin / org_member / org_viewer) holds NO
+	// party row: org-owned memberships have no single owning party,
+	// and a phantom row would be a lie (TKT-208c AC3). The replay
+	// arms above return before this point, so a re-run ceremony never
+	// double-writes; ON CONFLICT (user_id) DO NOTHING covers the
+	// concurrent-ceremony race. A failure here fails the whole
+	// transaction — the triple and the party row commit or roll back
+	// together (parent RULING 1b: no interval where the dropped
+	// users.display_name value has no home).
+	var partySQL string
+	var partyArgs []any
+	switch req.Role {
+	case RoleConsumer:
+		partySQL, partyArgs = insertConsumerPartyRowSQL, []any{req.UserID, displayName}
+	case RoleProvider, RoleIndependent:
+		partySQL, partyArgs = insertProviderPartyRowSQL, []any{req.UserID, providerSlugForUser(req.UserID), displayName}
+	}
+	if partySQL != "" {
+		if _, err := tx.NewRaw(partySQL, partyArgs...).Exec(ctx); err != nil {
+			return TenantIdentity{}, false, fmt.Errorf("%w: insert party row: %v", ErrTenancyUnavailable, err)
+		}
 	}
 	_ = now
 	// Re-read the grants so the caller reports the STORED role set (the
@@ -830,6 +1292,18 @@ func ensureTenantIdentityTx(ctx context.Context, tx bun.Tx, req TenantEnrollment
 // is not a superset of both.
 type rawQuerier interface {
 	NewRaw(query string, args ...any) *bun.RawQuery
+}
+
+// hasActiveRole reports whether want is one of the already-filtered
+// ACTIVE grants. The B1 repeat-accept resume uses it to fail closed
+// when the established identity no longer holds the invited role.
+func hasActiveRole(roles []Role, want Role) bool {
+	for _, role := range roles {
+		if role == want {
+			return true
+		}
+	}
+	return false
 }
 
 // tenantActiveRoles reads an identity's ACTIVE grants, sorted by role

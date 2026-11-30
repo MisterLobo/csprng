@@ -133,8 +133,10 @@ func TestSettleTenantRowSuccessAndFailure(t *testing.T) {
 		t.Fatalf("settle success: %v", err)
 	}
 	row, _ := store.FindByID(ctx, testTenantID)
-	if row.Status != StatusActive {
-		t.Errorf("status = %q, want active", row.Status)
+	// TKT-380: settle no longer writes on success — the invite step owns
+	// the single success status write (pending_accept via the lifecycle seam).
+	if row.Status != StatusProvisioning {
+		t.Errorf("status = %q, want %q (settle must not write on success)", row.Status, StatusProvisioning)
 	}
 
 	store2 := NewMemTenantStore()
@@ -145,6 +147,23 @@ func TestSettleTenantRowSuccessAndFailure(t *testing.T) {
 	row2, _ := store2.FindByID(ctx, testTenantID)
 	if row2.Status != StatusProvisioningFailed {
 		t.Errorf("status = %q, want provisioning_failed", row2.Status)
+	}
+}
+
+// TestLegacyActiveWriteRetired pins AC4: the provisioning finalizer never
+// lands the row on legacy `active` on its success leg (the pinned Phase 1
+// terminal is pending_accept, written by the invite step — ADR-049 F-TOJ).
+func TestLegacyActiveWriteRetired(t *testing.T) {
+	ctx := context.Background()
+	store := NewMemTenantStore()
+	mustInsert(t, store, provisioningTenant(testTenantID, testSlug))
+	in := ProvisionWorkflowInput{TenantID: testTenantID, Slug: testSlug}
+	if err := SettleTenantRow(ctx, store, in, WorkflowResult{Succeeded: true}); err != nil {
+		t.Fatalf("settle success: %v", err)
+	}
+	row, _ := store.FindByID(ctx, testTenantID)
+	if row.Status == StatusActive {
+		t.Fatalf("legacy direct active write still present: status = %q", row.Status)
 	}
 }
 
@@ -247,14 +266,19 @@ func TestLiveProvisioningStepsTerminalRun(t *testing.T) {
 // runs settle them with no test-side settle call.
 func TestWireProvisioningEndToEnd(t *testing.T) {
 	ctx := context.Background()
-	s := newExecScript()
-	// Live grant behaviour: the provisioner stub defers the grant, and
-	// TenantRef carries no founder — the seed records a deferral.
-	s.seeder = &stubProvisionSeeder{err: provision.ErrSeedDeferred}
-	exec := NewInProcessExecutor(s.deps())
-	exec.Sleep = func(time.Duration) {} // hermetic: no real backoff waits
 	store := NewMemTenantStore()
 	mustInsert(t, store, provisioningTenant(testTenantID, testSlug))
+	// TKT-380: the invite step is the single success writer — wire the
+	// service's final-status seam as the email dependency so the end-to-end
+	// walk lands on the pinned Phase 1 terminal.
+	svc := &Service{Tenants: store, TransitionReceipts: &captureReceiptSink{}}
+	s := newExecScript()
+	d := s.deps()
+	d.SendEmail = func(ctx context.Context, tenantID string) error {
+		return svc.ApplyInviteFinalStatus(ctx, tenantID)
+	}
+	exec := NewInProcessExecutor(d)
+	exec.Sleep = func(time.Duration) {} // hermetic: no real backoff waits
 
 	var settleErrs []error
 	starter := WireProvisioning(exec, store, func(err error) { settleErrs = append(settleErrs, err) })
@@ -269,15 +293,19 @@ func TestWireProvisioningEndToEnd(t *testing.T) {
 		t.Fatalf("result = %+v", snap.Result)
 	}
 	row, _ := store.FindByID(ctx, testTenantID)
-	if row.Status != StatusActive {
-		t.Errorf("status = %q, want active via OnComplete settle", row.Status)
+	if row.Status != StatusPendingAccept {
+		t.Errorf("status = %q, want %q via invite-step final write", row.Status, StatusPendingAccept)
 	}
 	if len(settleErrs) != 0 {
 		t.Errorf("settle errors = %v, want none", settleErrs)
 	}
-	// The seed deferred visibly: TenantRef carries no founder yet.
-	if !snap.Result.SeedDeferred {
-		t.Error("seed must defer (no creator on TenantRef) rather than fail")
+	// TKT-377: the final recorded step is the noop email send.
+	if len(snap.Result.Steps) != len(provision.OrderedSteps)+1 {
+		t.Errorf("steps = %+v, want %d records (5 infra + email)", snap.Result.Steps, len(provision.OrderedSteps)+1)
+	}
+	last := snap.Result.Steps[len(snap.Result.Steps)-1]
+	if last.Name != EmailStepName || last.Status != StepDone {
+		t.Errorf("final step = %+v, want done %s", last, EmailStepName)
 	}
 }
 

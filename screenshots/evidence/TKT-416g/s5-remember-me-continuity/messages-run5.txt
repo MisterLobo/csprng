@@ -1,0 +1,21 @@
+Verbatim UI message (registration failure alert on /auth/register):
+Registration failed. Please try again or contact support if the problem persists.
+
+Verbatim HTTP response body (POST http://localhost:3001/api/v1/auth/enroll, reqid=52, 503, date Mon, 30 Nov 2026 02:43:14 GMT):
+{"code":"upstream_unavailable","message":"Auth backend unreachable","request_id":"10efbafa-f70d-4a85-b4d1-f3e66411269f"}
+
+Verbatim browser console messages (list_console_messages, msgid 6-10):
+msgid=6 [info] %cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold (2 args)
+msgid=7 [log] [HMR] connected (1 args)
+msgid=8 [error] Failed to load resource: the server responded with a status of 401 (Unauthorized) (0 args)
+msgid=9 [error] Failed to load resource: the server responded with a status of 503 (Service Unavailable) (0 args)
+msgid=10 [error] error: JourneyApiError: Auth backend unreachable (2 args)
+
+Verbatim gateway log lines (gateway pid 160311, /tmp/opencode/gw-final.log, read-only):
+[Nest] 160311  - 11/30/2026, 10:43:14 AM     LOG [TenantJourneyService] forward GetTenant request_id=663f8cef-165d-47b7-b98c-e4729b09f214 auth=none idempotency=absent
+[Nest] 160311  - 11/30/2026, 10:43:14 AM     WARN [TenantJourneyService] forward GetTenant request_id=663f8cef-165d-47b7-b98c-e4729b09f214 outcome=backend_error code=UNAUTHENTICATED latency_ms=21
+[Nest] 160311  - 11/30/2026, 10:43:14 AM     WARN [TenantContextMiddleware] tenant context: slug=localhost unresolvable via Core
+[Nest] 160311  - 11/30/2026, 10:43:14 AM     LOG [AuthProxyService] enroll.start request_id=10efbafa-f70d-4a85-b4d1-f3e66411269f
+[Nest] 160311  - 11/30/2026, 10:43:14 AM     WARN [AuthProxyService] enroll.start request_id=10efbafa-f70d-4a85-b4d1-f3e66411269f outcome=backend_error code=UNAVAILABLE latency_ms=4
+
+No remember-me expiry/refresh messages exist in this run — the decisive boundary was never reached (Signal OpaqueAuth backend down). Nothing above is synthesized: every line is copied from the observed tool output or server log.

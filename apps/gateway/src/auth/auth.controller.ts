@@ -1,14 +1,18 @@
 import {
   Body,
   Controller,
+  Get,
   Headers,
   HttpCode,
   HttpException,
   HttpStatus,
   Logger,
+  Param,
   Post,
+  Req,
 } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import type { Request } from 'express';
 import { AuthProxyService, authContext } from './auth.service';
 import type { CoreToken } from './backends';
 import {
@@ -16,13 +20,17 @@ import {
   parseRefreshBody,
   parseValidateBody,
   parseEnrollBody,
+  parseInviteToken,
+  parseJoinTicketBody,
   parseWrappedKeysBody,
+  parseProviderWrappedKeysBody,
   parseIdentityBody,
   toAuthEnvelope,
   toWrappedKeysResponse,
   type AuthErrorEnvelope,
 } from './dto';
 import { extractBearerToken } from '../tenant-journey/jwt-hook';
+import { Public } from './decorators';
 
 /**
  * Browser-facing auth REST surface (TKT-070 Phase 3, proxy only).
@@ -38,6 +46,22 @@ import { extractBearerToken } from '../tenant-journey/jwt-hook';
  * Gateway holds no JWT state: `logout` is a stateless client-clear ack and
  * revocation itself is Core-side (`AuthService.RevokeToken`).
  */
+/**
+ * TKT-207x: fail-closed `Origin` allowlist for the mint route.
+ * Parses the same `CORS_ORIGIN` source as `main.ts:40-44`
+ * (comma-separated, default `http://localhost:3000`). This is NOT the
+ * `enableCors` surface — it is the route's own check, before any Core
+ * call. An absent or non-allowlisted `Origin` is dropped with no Core call;
+ * the only legitimate caller (TKT-207y) sets an explicit `Origin` naming
+ * the web app's origin.
+ */
+function mintAllowedOrigins(): string[] {
+  return (process.env.CORS_ORIGIN ?? 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter((o) => o.length > 0);
+}
+
 @Controller('v1/auth')
 export class AuthController {
   private readonly logger = new Logger(AuthController.name);
@@ -55,18 +79,30 @@ export class AuthController {
     throw new HttpException(body, status);
   }
 
-  /** Core JWT bytes → edge JSON (unpadded base64url framing, payloads verbatim). */
+  /**
+   * Core JWT bytes → edge JSON. `token` keeps its pinned plain UTF-8
+   * framing (TKT-416f F4 correction). The optional TKT-416f refresh
+   * credential is emitted ONLY when Core carried one: an empty string
+   * would be planted as a credential by the BFF. Unlike `token`, it is
+   * strict base64url because `parseRefreshBody` decodes it through
+   * `decodeBase64Field`. The Gateway maps the field only — it never
+   * mints, validates or revokes.
+   */
   private tokenBody(token: CoreToken): Record<string, unknown> {
     return {
-      token: token.token.toString('base64url'),
+      token: token.token.toString(),
       token_type: token.tokenType,
       expires_in: token.expiresIn,
       subject: token.subject,
       tenant_id: token.tenantId,
       roles: [...token.roles],
+      ...(token.refreshToken
+        ? { refresh_token: token.refreshToken.toString('base64url') }
+        : {}),
     };
   }
 
+  @Public()
   @Post('login')
   @HttpCode(200)
   async login(
@@ -108,12 +144,14 @@ export class AuthController {
     return this.tokenBody(token);
   }
 
+  @Public()
   @Post('enroll')
   @HttpCode(200)
   async enroll(
     @Body() body: unknown,
     @Headers('x-request-id') requestIdHeader?: string,
     @Headers('authorization') authorization?: string,
+    @Headers('x-invite-token') inviteTokenHeader?: string,
   ): Promise<Record<string, unknown>> {
     const requestId = requestIdHeader?.trim() || randomUUID();
     const ctx = authContext(requestId, extractBearerToken(authorization));
@@ -126,11 +164,30 @@ export class AuthController {
         HttpStatus.BAD_REQUEST,
       );
     }
+    // TKT-396: the signed auto-release capability is an auth-style HEADER,
+    // never a JSON body field. Reuse the DTO's exact boundary rule so a
+    // present-but-invalid header (empty or oversized) fails closed with the
+    // same 400 envelope; an ABSENT header is optional and simply proxies as
+    // absence, leaving the normal consumer enrollment path untouched.
+    const invite = parseInviteToken({ invite_token: inviteTokenHeader });
+    if ('failure' in invite) {
+      this.fail(
+        invite.failure.code,
+        invite.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const inviteToken = invite.inviteToken;
     if (parsed.input.kind === 'start') {
       const out = await this.auth.enrollStart(
         {
           sub: parsed.input.sub,
           registrationRequest: parsed.input.registrationRequest,
+          // TKT-396: the signed auto-release capability is an opaque
+          // pass-through from the x-invite-token header — forwarded
+          // downstream, never interpreted, verified, logged or echoed here.
+          inviteToken,
         },
         ctx,
       );
@@ -146,6 +203,8 @@ export class AuthController {
       {
         sub: parsed.input.sub,
         registrationUpload: parsed.input.registrationUpload,
+        // TKT-396: same opaque header capability on the finish leg.
+        inviteToken,
       },
       ctx,
     );
@@ -153,11 +212,12 @@ export class AuthController {
       enrolled: true,
       sub: out.sub,
       tenant_id: out.tenantId,
-      bootstrap_credential: out.credential.toString('base64'),
+      bootstrap_credential: out.credential.toString('base64url'),
       expires_in: out.expiresIn,
     };
   }
 
+  @Public()
   @Post('validate')
   @HttpCode(200)
   async validate(
@@ -183,6 +243,7 @@ export class AuthController {
     return this.tokenBody(token);
   }
 
+  @Public()
   @Post('logout')
   @HttpCode(200)
   logout(
@@ -202,6 +263,7 @@ export class AuthController {
     return { cleared: true };
   }
 
+  @Public()
   @Post('refresh')
   @HttpCode(200)
   async refresh(
@@ -264,6 +326,7 @@ export class AuthController {
    * verbatim (never unwrapped/derived/logged), Core down surfaces as
    * generic 503 `upstream_unavailable`.
    */
+  @Public()
   @Post('wrapped-keys')
   @HttpCode(200)
   async wrappedKeys(
@@ -304,6 +367,25 @@ export class AuthController {
                   wrappedKekIdentityNonce: parsed.input.wrappedKekIdentityNonce,
                 }
               : {}),
+            // TKT-125u positions 9-11: spread only when the body
+            // carried them, per field. A pre-ticket client's
+            // five-position store leaves all three undefined, and the
+            // backend seam then OMITS them from the Core request so
+            // the one-presence-predicate writer sees an all-absent
+            // bundle and keeps the stored values. A PARTIAL body
+            // reaches Core partial, which is deliberate: the shape
+            // failure belongs to the writer that can see the row.
+            ...(parsed.input.wrappedOwnDataKey
+              ? { wrappedOwnDataKey: parsed.input.wrappedOwnDataKey }
+              : {}),
+            ...(parsed.input.wrappedOwnDataKeyNonce
+              ? {
+                  wrappedOwnDataKeyNonce: parsed.input.wrappedOwnDataKeyNonce,
+                }
+              : {}),
+            ...(parsed.input.ownDataKekSalt
+              ? { ownDataKekSalt: parsed.input.ownDataKekSalt }
+              : {}),
           },
         },
         ctx,
@@ -315,6 +397,55 @@ export class AuthController {
   }
 
   /**
+   * TKT-051o: `POST /api/v1/auth/provider-wrapped-keys` — store the
+   * caller's provider long-term keypair wrap via Core
+   * (`StoreProviderWrappedKeys`) and return the stored lengths.
+   * Thin-proxy: boundary validation only (400 — the four base64
+   * blobs, no kind, no provider id, no tenancy), identity is the
+   * bearer (Core resolves the row from the claim), the blobs are
+   * opaque/never logged, Core down surfaces as generic 503
+   * `upstream_unavailable`. The response carries stored lengths
+   * only (no key bytes echoed).
+   */
+  @Public()
+  @Post('provider-wrapped-keys')
+  @HttpCode(200)
+  async storeProviderWrappedKeys(
+    @Body() body: unknown,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseProviderWrappedKeysBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const out = await this.auth.storeProviderWrappedKeys(
+      {
+        blobs: {
+          pubkey: parsed.input.pubkey,
+          wrappedPrivkey: parsed.input.wrappedPrivkey,
+          wrappedPrivkeyNonce: parsed.input.wrappedPrivkeyNonce,
+          kekSalt: parsed.input.kekSalt,
+        },
+      },
+      ctx,
+    );
+    return {
+      pubkey_len: out.pubkeyLen,
+      wrapped_privkey_len: out.wrappedPrivkeyLen,
+      wrapped_privkey_nonce_len: out.wrappedPrivkeyNonceLen,
+      kek_salt_len: out.kekSaltLen,
+    };
+  }
+
+  /**
    * TKT-125n: `POST /api/v1/auth/identity` — return the caller's own
    * tenant users-row id from Core (`ReadCallerIdentity`) as `{user_id}`.
    * Thin-proxy: boundary validation only (400 — the body must be
@@ -323,6 +454,7 @@ export class AuthController {
    * id is forwarded verbatim (never derived/logged), Core down
    * surfaces as generic 503 `upstream_unavailable`.
    */
+  @Public()
   @Post('identity')
   @HttpCode(200)
   async identity(
@@ -343,5 +475,89 @@ export class AuthController {
     }
     const out = await this.auth.readCallerIdentity(ctx);
     return { user_id: out.userId };
+  }
+
+  /**
+   * TKT-207x: `POST /api/v1/auth/join-ticket` — mint a wave-1 join ticket
+   * via Core `IssueSessionTicket` and return `{ticket, expires_at}`
+   * unchanged in shape. Authenticated route (2026-11-05 ruling, option
+   * (b)): this handler is NOT `@Public()` — the gateway `AuthMiddleware`
+   * verifies the bearer pre-handler (RS256 pubkey verification via
+   * Valkey, with HS256 fallback in unarmed mode) because
+   * `/api/v1/auth/join-ticket` is absent from its `publicPaths`. The backend method itself holds no join-ticket key and
+   * verifies nothing; it forwards the bearer opaquely as gRPC metadata and
+   * Core re-validates the mint. Thin-proxy: boundary validation only
+   * (400 — `{room_id, peer_id}` only, never a tenant), the bearer rides
+   * the non-cookie `Authorization: Bearer *** header and is forwarded
+   * opaquely as gRPC metadata (never interpreted/logged/echoed). Before
+   * any Core call, the fail-closed `Origin` allowlist (same
+   * `CORS_ORIGIN` parse as `main.ts:40`) drops absent/non-allowlisted
+   * callers with no Core call. Core refusal or hop failure errors with no
+   * ticket returned.
+   */
+  @Post('join-ticket')
+  @HttpCode(200)
+  async joinTicket(
+    @Body() body: unknown,
+    @Req() req: Request,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+    @Headers('origin') origin?: string,
+  ): Promise<Record<string, unknown>> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    if (!origin || !mintAllowedOrigins().includes(origin)) {
+      this.fail(
+        'origin_not_allowed',
+        'Origin not allowed',
+        requestId,
+        HttpStatus.FORBIDDEN,
+      );
+    }
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const parsed = parseJoinTicketBody(body);
+    if ('failure' in parsed) {
+      this.fail(
+        parsed.failure.code,
+        parsed.failure.message,
+        requestId,
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const out = await this.auth.issueSessionTicket(parsed.input, ctx, req);
+    return { ticket: out.ticket, expires_at: out.expiresAt };
+  }
+
+  /**
+   * TKT-125v: thin proxy for provider pubkey (auth-mounted alias).
+   */
+  @Get('provider-pubkey/:providerId')
+  @HttpCode(200)
+  async providerPubkeyAlias(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ pubkey: string }> {
+    return this.providerPubkey(providerId, requestIdHeader, authorization);
+  }
+
+  @Get('providers/:providerId/pubkey')
+  @HttpCode(200)
+  async providerPubkeyAlias2(
+    @Param('providerId') providerId: string,
+    @Headers('x-request-id') requestIdHeader?: string,
+    @Headers('authorization') authorization?: string,
+  ): Promise<{ pubkey: string }> {
+    return this.providerPubkey(providerId, requestIdHeader, authorization);
+  }
+
+  private async providerPubkey(
+    providerId: string,
+    requestIdHeader: string | undefined,
+    authorization: string | undefined,
+  ): Promise<{ pubkey: string }> {
+    const requestId = requestIdHeader?.trim() || randomUUID();
+    const ctx = authContext(requestId, extractBearerToken(authorization));
+    const out = await this.auth.fetchProviderPubkey({ providerId }, ctx);
+    return { pubkey: out.pubkey.toString('base64') };
   }
 }

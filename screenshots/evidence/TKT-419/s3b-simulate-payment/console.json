@@ -1,0 +1,8 @@
+[
+  { "msgid": 58, "type": "log", "text": "[Fast Refresh] rebuilding (1 args)" },
+  {
+    "msgid": 59,
+    "type": "log",
+    "text": "[Fast Refresh] done in 148ms (1 args)"
+  }
+]

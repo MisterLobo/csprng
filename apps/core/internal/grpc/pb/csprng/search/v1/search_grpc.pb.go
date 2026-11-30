@@ -21,6 +21,8 @@ const _ = grpc.SupportPackageIsVersion9
 const (
 	SemanticRetrieval_Retrieve_FullMethodName             = "/csprng.search.v1.SemanticRetrieval/Retrieve"
 	SemanticRetrieval_FilterByAvailability_FullMethodName = "/csprng.search.v1.SemanticRetrieval/FilterByAvailability"
+	SemanticRetrieval_StoreEmbeddings_FullMethodName      = "/csprng.search.v1.SemanticRetrieval/StoreEmbeddings"
+	SemanticRetrieval_Search_FullMethodName               = "/csprng.search.v1.SemanticRetrieval/Search"
 )
 
 // SemanticRetrievalClient is the client API for SemanticRetrieval service.
@@ -63,6 +65,25 @@ type SemanticRetrievalClient interface {
 	// are returned with degraded=true (proceed with all Stage 2
 	// candidates, flagged).
 	FilterByAvailability(ctx context.Context, in *FilterByAvailabilityRequest, opts ...grpc.CallOption) (*FilterByAvailabilityResponse, error)
+	// Store embeddings for providers (ingest side of the semantic retrieval
+	// pipeline, TKT-106n). Batch-capable; called with a single item today,
+	// backfill reuses the shape.
+	StoreEmbeddings(ctx context.Context, in *StoreEmbeddingsRequest, opts ...grpc.CallOption) (*StoreEmbeddingsResponse, error)
+	// Search is the composed pipeline RPC (TKT-106p). It runs the full
+	// composed path — semantic retrieval → availability filter → graph
+	// enrichment → rubric ranking — and returns the ranked result set.
+	//
+	// This is the RPC that N calls on G. G calls P for the embedding
+	// (`EmbeddingService.EmbedQuery`) and then runs the rest of the
+	// composed path in-process. The request carries the envelope, model
+	// version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
+	// tenant is derived from the verified session context, never from the
+	// request body.
+	//
+	// Privacy: this message contains NO free-form text fields. The
+	// envelope is structured, the vector is int8-quantized, and the model
+	// version is a version identifier.
+	Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error)
 }
 
 type semanticRetrievalClient struct {
@@ -87,6 +108,26 @@ func (c *semanticRetrievalClient) FilterByAvailability(ctx context.Context, in *
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(FilterByAvailabilityResponse)
 	err := c.cc.Invoke(ctx, SemanticRetrieval_FilterByAvailability_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *semanticRetrievalClient) StoreEmbeddings(ctx context.Context, in *StoreEmbeddingsRequest, opts ...grpc.CallOption) (*StoreEmbeddingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(StoreEmbeddingsResponse)
+	err := c.cc.Invoke(ctx, SemanticRetrieval_StoreEmbeddings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *semanticRetrievalClient) Search(ctx context.Context, in *SearchRequest, opts ...grpc.CallOption) (*SearchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SearchResponse)
+	err := c.cc.Invoke(ctx, SemanticRetrieval_Search_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -133,6 +174,25 @@ type SemanticRetrievalServer interface {
 	// are returned with degraded=true (proceed with all Stage 2
 	// candidates, flagged).
 	FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error)
+	// Store embeddings for providers (ingest side of the semantic retrieval
+	// pipeline, TKT-106n). Batch-capable; called with a single item today,
+	// backfill reuses the shape.
+	StoreEmbeddings(context.Context, *StoreEmbeddingsRequest) (*StoreEmbeddingsResponse, error)
+	// Search is the composed pipeline RPC (TKT-106p). It runs the full
+	// composed path — semantic retrieval → availability filter → graph
+	// enrichment → rubric ranking — and returns the ranked result set.
+	//
+	// This is the RPC that N calls on G. G calls P for the embedding
+	// (`EmbeddingService.EmbedQuery`) and then runs the rest of the
+	// composed path in-process. The request carries the envelope, model
+	// version, and top_n. A caller-chosen tenant field is FORBIDDEN: the
+	// tenant is derived from the verified session context, never from the
+	// request body.
+	//
+	// Privacy: this message contains NO free-form text fields. The
+	// envelope is structured, the vector is int8-quantized, and the model
+	// version is a version identifier.
+	Search(context.Context, *SearchRequest) (*SearchResponse, error)
 	mustEmbedUnimplementedSemanticRetrievalServer()
 }
 
@@ -148,6 +208,12 @@ func (UnimplementedSemanticRetrievalServer) Retrieve(context.Context, *RetrieveR
 }
 func (UnimplementedSemanticRetrievalServer) FilterByAvailability(context.Context, *FilterByAvailabilityRequest) (*FilterByAvailabilityResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method FilterByAvailability not implemented")
+}
+func (UnimplementedSemanticRetrievalServer) StoreEmbeddings(context.Context, *StoreEmbeddingsRequest) (*StoreEmbeddingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method StoreEmbeddings not implemented")
+}
+func (UnimplementedSemanticRetrievalServer) Search(context.Context, *SearchRequest) (*SearchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method Search not implemented")
 }
 func (UnimplementedSemanticRetrievalServer) mustEmbedUnimplementedSemanticRetrievalServer() {}
 func (UnimplementedSemanticRetrievalServer) testEmbeddedByValue()                           {}
@@ -206,6 +272,42 @@ func _SemanticRetrieval_FilterByAvailability_Handler(srv interface{}, ctx contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _SemanticRetrieval_StoreEmbeddings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(StoreEmbeddingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SemanticRetrievalServer).StoreEmbeddings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SemanticRetrieval_StoreEmbeddings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SemanticRetrievalServer).StoreEmbeddings(ctx, req.(*StoreEmbeddingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _SemanticRetrieval_Search_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SearchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(SemanticRetrievalServer).Search(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: SemanticRetrieval_Search_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(SemanticRetrievalServer).Search(ctx, req.(*SearchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // SemanticRetrieval_ServiceDesc is the grpc.ServiceDesc for SemanticRetrieval service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -220,6 +322,150 @@ var SemanticRetrieval_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "FilterByAvailability",
 			Handler:    _SemanticRetrieval_FilterByAvailability_Handler,
+		},
+		{
+			MethodName: "StoreEmbeddings",
+			Handler:    _SemanticRetrieval_StoreEmbeddings_Handler,
+		},
+		{
+			MethodName: "Search",
+			Handler:    _SemanticRetrieval_Search_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "csprng/search/v1/search.proto",
+}
+
+const (
+	EmbeddingService_EmbedQuery_FullMethodName = "/csprng.search.v1.EmbeddingService/EmbedQuery"
+)
+
+// EmbeddingServiceClient is the client API for EmbeddingService service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+//
+// Embedding service for the G→P embedding hop (TKT-106t, ADR-018b).
+//
+// P (the Python AI authority) computes the query embedding for the
+// G→P hop. G is the client; P is the server — the Go core never
+// serves this service.
+//
+// Privacy contract (ADR-018b):
+//   - The request carries the StructuredEnvelope ONLY — zero free-form
+//     text crosses the wire
+//   - NO tenant field in the body: the tenant rides the `authorization`
+//     gRPC metadata as the caller's bearer, forwarded verbatim by G to
+//     P, and P validates it independently
+//   - The response carries the SERVER's model stamp, never the client's
+type EmbeddingServiceClient interface {
+	// EmbedQuery computes the query embedding for the caller's structured
+	// envelope. The envelope is the only input; the tenant is not in the
+	// body.
+	EmbedQuery(ctx context.Context, in *EmbedQueryRequest, opts ...grpc.CallOption) (*EmbedQueryResponse, error)
+}
+
+type embeddingServiceClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewEmbeddingServiceClient(cc grpc.ClientConnInterface) EmbeddingServiceClient {
+	return &embeddingServiceClient{cc}
+}
+
+func (c *embeddingServiceClient) EmbedQuery(ctx context.Context, in *EmbedQueryRequest, opts ...grpc.CallOption) (*EmbedQueryResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EmbedQueryResponse)
+	err := c.cc.Invoke(ctx, EmbeddingService_EmbedQuery_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// EmbeddingServiceServer is the server API for EmbeddingService service.
+// All implementations must embed UnimplementedEmbeddingServiceServer
+// for forward compatibility.
+//
+// Embedding service for the G→P embedding hop (TKT-106t, ADR-018b).
+//
+// P (the Python AI authority) computes the query embedding for the
+// G→P hop. G is the client; P is the server — the Go core never
+// serves this service.
+//
+// Privacy contract (ADR-018b):
+//   - The request carries the StructuredEnvelope ONLY — zero free-form
+//     text crosses the wire
+//   - NO tenant field in the body: the tenant rides the `authorization`
+//     gRPC metadata as the caller's bearer, forwarded verbatim by G to
+//     P, and P validates it independently
+//   - The response carries the SERVER's model stamp, never the client's
+type EmbeddingServiceServer interface {
+	// EmbedQuery computes the query embedding for the caller's structured
+	// envelope. The envelope is the only input; the tenant is not in the
+	// body.
+	EmbedQuery(context.Context, *EmbedQueryRequest) (*EmbedQueryResponse, error)
+	mustEmbedUnimplementedEmbeddingServiceServer()
+}
+
+// UnimplementedEmbeddingServiceServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedEmbeddingServiceServer struct{}
+
+func (UnimplementedEmbeddingServiceServer) EmbedQuery(context.Context, *EmbedQueryRequest) (*EmbedQueryResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EmbedQuery not implemented")
+}
+func (UnimplementedEmbeddingServiceServer) mustEmbedUnimplementedEmbeddingServiceServer() {}
+func (UnimplementedEmbeddingServiceServer) testEmbeddedByValue()                          {}
+
+// UnsafeEmbeddingServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to EmbeddingServiceServer will
+// result in compilation errors.
+type UnsafeEmbeddingServiceServer interface {
+	mustEmbedUnimplementedEmbeddingServiceServer()
+}
+
+func RegisterEmbeddingServiceServer(s grpc.ServiceRegistrar, srv EmbeddingServiceServer) {
+	// If the following call panics, it indicates UnimplementedEmbeddingServiceServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&EmbeddingService_ServiceDesc, srv)
+}
+
+func _EmbeddingService_EmbedQuery_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EmbedQueryRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(EmbeddingServiceServer).EmbedQuery(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: EmbeddingService_EmbedQuery_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(EmbeddingServiceServer).EmbedQuery(ctx, req.(*EmbedQueryRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// EmbeddingService_ServiceDesc is the grpc.ServiceDesc for EmbeddingService service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var EmbeddingService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "csprng.search.v1.EmbeddingService",
+	HandlerType: (*EmbeddingServiceServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "EmbedQuery",
+			Handler:    _EmbeddingService_EmbedQuery_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

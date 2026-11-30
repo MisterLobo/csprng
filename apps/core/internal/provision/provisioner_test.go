@@ -266,14 +266,6 @@ func TestProvisionHonoursCancelledContext(t *testing.T) {
 	}
 }
 
-func TestSeedOrgAdminDeferred(t *testing.T) {
-	p := NewDefaultProvisioner("db", "openbao", "valkey", "temporal")
-	err := p.SeedOrgAdmin(context.Background(), SeedRequest{TenantID: "tid", UserID: "uid"})
-	if !errors.Is(err, ErrSeedDeferred) {
-		t.Errorf("SeedOrgAdmin = %v, want ErrSeedDeferred", err)
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Temporal adapter tests removed: provisionTemporal now uses tctl
 // (ADR-011) against the gRPC endpoint (:7233), not HTTP mocks.
@@ -319,9 +311,9 @@ func TestProvisionOpenBaoCreate(t *testing.T) {
 	if mounts != 1 {
 		t.Errorf("expected one mount-enable POST, got %d", mounts)
 	}
-	// TKT-124: one TRK create + one create per purpose (4 purposes).
-	if keyPosts != 5 {
-		t.Errorf("expected five key create POSTs (TRK + 4 purpose keys), got %d", keyPosts)
+	// TKT-124 (trued TKT-316w): one TRK create + one create per purpose (6 purposes).
+	if keyPosts != 7 {
+		t.Errorf("expected seven key create POSTs (TRK + 6 purpose keys), got %d", keyPosts)
 	}
 }
 
@@ -378,12 +370,14 @@ func TestProvisionOpenBaoMountThenCreateOrder(t *testing.T) {
 	// /v1/<slug>/keys/<slug> — assert the exact paths (a nested /transit/
 	// segment routes nowhere and 404s). TKT-124: the TRK check/create is
 	// followed by one GET+POST per purpose key (identity, storage, audit,
-	// booking — openbao.AllPurposes order).
+	// booking, market, market-pub — openbao.AllPurposes order).
 	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme", "POST /v1/acme/keys/acme",
 		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
 		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
 		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
-		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking",
+		"GET /v1/acme/keys/acme-market", "POST /v1/acme/keys/acme-market",
+		"GET /v1/acme/keys/acme-market-pub", "POST /v1/acme/keys/acme-market-pub"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
@@ -415,7 +409,7 @@ func TestProvisionOpenBaoKeyPresentSkipsCreate(t *testing.T) {
 	// purpose-key checks still run (no keyless tenant on re-run).
 	want := []string{"POST /v1/sys/mounts/acme", "GET /v1/acme/keys/acme",
 		"GET /v1/acme/keys/acme-identity", "GET /v1/acme/keys/acme-storage",
-		"GET /v1/acme/keys/acme-audit", "GET /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-audit", "GET /v1/acme/keys/acme-booking", "GET /v1/acme/keys/acme-market", "GET /v1/acme/keys/acme-market-pub"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v (no TRK create when the key exists, purpose checks still run)", calls, want)
 	}
@@ -468,7 +462,7 @@ func TestProvisionOpenBaoMountAlreadyInUseIsIdempotent(t *testing.T) {
 		t.Errorf("mount 400 already-in-use + key GET 200 should succeed: %v", err)
 	}
 	// TKT-124: TRK check + one check per purpose key (all 200 here).
-	if keyGets != 5 {
+	if keyGets != 7 {
 		t.Errorf("expected key check to proceed after idempotent mount skip, key GETs = %d", keyGets)
 	}
 }
@@ -594,9 +588,11 @@ func TestProvisionOpenBaoMountMissingTokenPreserved(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived pins the create
-// shape: purpose-key POSTs must carry type aes256-gcm96 + derived=true
-// (mirroring TransitClient.EnsurePerPurposeKeys), while the TRK POST keeps
-// the historic empty body.
+// shape: purpose-key POSTs must carry the per-family creation spec from
+// openbao.PerPurposeKeySpec (siblings: type aes256-gcm96 + derived=true;
+// market-pub: type rsa-2048 + derived=false — mirroring
+// TransitClient.EnsurePerPurposeKeys), while the TRK POST keeps the
+// historic empty body.
 func TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
 	bodies := map[string]string{}
@@ -621,17 +617,22 @@ func TestProvisionOpenBaoLegacyPurposeKeyBodiesAreDerived(t *testing.T) {
 	if got := bodies["/v1/acme/keys/acme"]; got != "" {
 		t.Errorf("TRK create body = %q, want empty (historic shape)", got)
 	}
-	for _, purpose := range []string{"identity", "storage", "audit", "booking"} {
+	for _, purpose := range []string{"identity", "storage", "audit", "booking", "market"} {
 		got := bodies["/v1/acme/keys/acme-"+purpose]
 		if !strings.Contains(got, `"derived":true`) || !strings.Contains(got, "aes256-gcm96") {
 			t.Errorf("purpose %q create body = %q, want type aes256-gcm96 + derived=true", purpose, got)
 		}
 	}
+	if got := bodies["/v1/acme/keys/acme-market-pub"]; !strings.Contains(got, "rsa-2048") || !strings.Contains(got, `"derived":false`) {
+		t.Errorf("purpose %q create body = %q, want type rsa-2048 + derived=false", "market-pub", got)
+	} else if strings.Contains(got, "aes256-gcm96") {
+		t.Errorf("purpose %q create body = %q, want no aes256-gcm96 on the RSA arm", "market-pub", got)
+	}
 }
 
 // TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists is the
 // early-return regression test: a pre-existing TRK (GET 200) must NOT skip
-// purpose-key creation — the tenant still gets all four purpose keys and
+// purpose-key creation — the tenant still gets all six purpose keys and
 // no TRK create POST fires.
 func TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists(t *testing.T) {
 	t.Setenv("OPENBAO_TOKEN", "test-token")
@@ -664,8 +665,8 @@ func TestProvisionOpenBaoLegacyEnsuresPurposeKeysWhenTRKExists(t *testing.T) {
 	if trkPosts != 0 {
 		t.Errorf("TRK create POSTs = %d, want 0 (key pre-exists)", trkPosts)
 	}
-	if purposePosts != 4 {
-		t.Errorf("purpose create POSTs = %d, want 4 (no keyless tenant)", purposePosts)
+	if purposePosts != 6 {
+		t.Errorf("purpose create POSTs = %d, want 6 (no keyless tenant)", purposePosts)
 	}
 }
 
@@ -920,7 +921,9 @@ func TestProvisionOpenBaoTransitHTTPSPreservedEndToEnd(t *testing.T) {
 		"GET /v1/acme/keys/acme-identity", "POST /v1/acme/keys/acme-identity",
 		"GET /v1/acme/keys/acme-storage", "POST /v1/acme/keys/acme-storage",
 		"GET /v1/acme/keys/acme-audit", "POST /v1/acme/keys/acme-audit",
-		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking"}
+		"GET /v1/acme/keys/acme-booking", "POST /v1/acme/keys/acme-booking",
+		"GET /v1/acme/keys/acme-market", "POST /v1/acme/keys/acme-market",
+		"GET /v1/acme/keys/acme-market-pub", "POST /v1/acme/keys/acme-market-pub"}
 	if len(calls) != len(want) {
 		t.Fatalf("calls = %v, want %v", calls, want)
 	}
@@ -997,10 +1000,10 @@ func startFakeValkeyServer(t *testing.T, handler func(net.Conn, []string)) strin
 						// Not an array (should not happen for our commands), ignore
 						continue
 					}
-				count := 0
-				fmt.Sscanf(line, "*%d", &count)
-				var elems []string
-				for count > 0 {
+					count := 0
+					fmt.Sscanf(line, "*%d", &count)
+					var elems []string
+					for count > 0 {
 						lenLine, err := reader.ReadString('\n')
 						if err != nil {
 							return

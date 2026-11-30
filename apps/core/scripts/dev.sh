@@ -48,6 +48,7 @@ Notes:
   - Health endpoint: http://localhost:8080/healthz
   - HTTP PORT 8080, gRPC GRPC_PORT 50051
   - Debug mode serves Delve on :8999 with DEBUG=1 (see .air.debug.toml full_bin)
+  - Debug mode also appends console output to apps/core/logs/core-debug.log (gitignored).
 
 Options:
   --debug     Run with Delve via air -c .air.debug.toml (:8999, DEBUG=1).
@@ -131,6 +132,13 @@ esac
 # sets the knob, and empty/garbage/zero/negative values fail
 # closed to 30m in config.GetDurationEnv.
 : "${CSPRNG_BOOTSTRAP_SESSION_TTL:=8760h}"
+# TKT-416f / ADR-017c: production defaults are the named Core constants
+# authz.DefaultAccessTTL and authz.DefaultRefreshTTL. These DEV-ONLY
+# overrides keep long development loops alive; config.GetDurationEnv
+# fails closed to those named defaults for unset/empty/invalid/zero/
+# negative values. No dev literal reaches prod config or a binding section.
+export CSPRNG_ACCESS_TOKEN_TTL=1h
+export CSPRNG_REFRESH_TOKEN_TTL=336h
 export DATABASE_URL NATS_URL OPENBAO_ADDR OPENBAO_CACERT VALKEY_ADDR VALKEY_URL VALKEY_TLS_CA
 export OTEL_EXPORTER_OTLP_ENDPOINT OTEL_SERVICE_NAME
 export PORT GRPC_PORT CSPRNG_BOOTSTRAP_SESSION_TTL
@@ -163,6 +171,29 @@ if ! command -v air >/dev/null 2>&1; then
 fi
 
 if [ "$DEBUG_MODE" -eq 1 ]; then
-  exec air -c .air.debug.toml
+  # Keep both channels: console stays live, and every byte is appended to a
+  # file outside tmp/ (Air's clean_on_exit wipes tmp/ when it exits).
+  LOG_DIR="$APP_DIR/logs"
+  mkdir -p "$LOG_DIR"
+  LOG_FILE="$LOG_DIR/core-debug.log"
+  LOG_MAX_BYTES=$((5 * 1024 * 1024))
+  LOG_KEEP_LINES=2000
+  # Fresh file per dev.sh run; Air rebuilds append to it within that run.
+  (umask 077; : >"$LOG_FILE")
+  printf 'dev.sh [core]: debug log -> %s (console output preserved, capped at %s bytes)\n' "$LOG_FILE" "$LOG_MAX_BYTES" >&2
+  set +e
+  lines=0
+  air -c .air.debug.toml 2>&1 | while IFS= read -r line || [ -n "$line" ]; do
+    printf '%s\n' "$line"
+    printf '%s\n' "$line" >>"$LOG_FILE"
+    lines=$((lines + 1))
+    if [ "$lines" -ge 200 ] && [ "$(wc -c <"$LOG_FILE")" -gt "$LOG_MAX_BYTES" ]; then
+      tail -n "$LOG_KEEP_LINES" "$LOG_FILE" >"$LOG_FILE.tmp" && mv "$LOG_FILE.tmp" "$LOG_FILE"
+      lines=0
+    fi
+  done
+  status=$?
+  set -e
+  exit "$status"
 fi
 exec air -c .air.toml
