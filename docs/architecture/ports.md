@@ -67,6 +67,10 @@ Rows mix three layers — the Notes column always names which one applies:
 | 55005                                        | TCP      | gateway                                   | NestJS gRPC face (health + Signal proxy), code default                                            | Env `GRPC_PORT` (default 55005 since `8a2935c`; replaces 50052; `env.example` 50052 stale)              |
 | 58088                                        | TCP      | signal (host)                             | Native `dev.sh` HTTP default only (overrides yaml 8080)                                           | Env `PORT`; dev-only (usage comment claiming 8081 is stale)                                             |
 | 61666                                        | TCP      | signal (host)                             | Native-dev gRPC (`dev.sh`/`.env`); gateway dial default `SIGNAL_GRPC_URL`                         | Fractured vs in-cluster 50051 — layer explicit; ai/ops still default 50051 (`verify` follow-up)         |
+| 30080                                        | TCP      | k3d load-balancer (local venue, host)     | Local HTTP front door: host `30080` → container `80` on the k3d load balancer                     | HOST, local-only override; `HTTP_HOST_PORT` (default `30080`) in `setup-local.sh`. Not a prod value      |
+| 30443                                        | TCP      | k3d load-balancer (local venue, host)     | Local HTTPS front door: host `30443` → container `443` on the k3d load balancer                   | HOST, local-only override; `HTTPS_HOST_PORT` (default `30443`) in `setup-local.sh`. Not a prod value     |
+
+**Local venue front door (rootless).** `setup-local.sh` maps the k3d load balancer to high host ports (`30080:80@loadbalancer`, `30443:443@loadbalancer`) instead of privileged `80`/`443`, because a rootless host cannot bind ports below `ip_unprivileged_port_start` (typically 1024). Both host ports are env-overridable via `HTTP_HOST_PORT` / `HTTPS_HOST_PORT`. These are **local-development host bindings only** — they are not production ingress values, and no in-cluster Service port changes with them.
 
 ## Port Allocation Rules
 
