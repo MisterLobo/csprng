@@ -9,7 +9,11 @@
 # exec boundary); read-only for this host copy path.
 # Rerun-safe: key file present -> overwrite .env OPENBAO_TOKEN line
 # unconditionally; all other .env lines stay byte-identical. Secrets travel
-# via local shell vars only (never argv) and are never printed.
+# via local shell vars and are never printed. TKT-425 adds ONE exception: the
+# cluster-only Secret core-openbao is delivered via kubectl --from-literal so
+# the in-cluster Core pod can read the same token through secretKeyRef; it is
+# never echoed and never written into a committed file. The mode-600 .env
+# behavior stays unchanged.
 # Usage: ./infrastructure/scripts/fetch-openbao-token.sh
 # Invoked by the Tilt `openbao-token` local_resource; also safe to run manually.
 
@@ -89,6 +93,19 @@ sync_env() {
   echo "OpenBao root token written to apps/core/.env (OPENBAO_TOKEN set, file mode 600)."
 }
 
+# TKT-425: mirror the SAME root token into the in-cluster Secret core-openbao.
+# The host .env path only serves native dev; Core inside the cluster has no
+# access to it and needs the token for the OpenBao Transit client
+# (server.go:1782 -> transit.go:104 client.SetToken). Secret material is
+# cluster-only: never printed, never written into the repo. Create/update is
+# idempotent (dry-run + apply), so reruns of this Tilt resource are safe.
+sync_secret() {
+  kubectl -n "$NAMESPACE" create secret generic core-openbao \
+    --from-literal="OPENBAO_TOKEN=$ROOT_TOKEN" \
+    --dry-run=client -o yaml | kubectl -n "$NAMESPACE" apply -f -
+  echo "OpenBao root token mirrored to cluster Secret core-openbao (not printed)."
+}
+
 # Copy-only loop (~10 min: 120 x 5s). Status poll is the true gate — no pod-Ready wait.
 # The sidecar owns init/unseal/enables; here: key present -> copy token to
 # .env; else terminal keyless check -> else poll.
@@ -98,6 +115,7 @@ while [ "$POLLS" -lt 120 ]; do
     echo "Key file present; copying token to .env..."
     load_token_from_key_file || exit 1
     sync_env
+    sync_secret
     ROOT_TOKEN=""
     exit 0
   fi

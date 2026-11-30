@@ -32,6 +32,11 @@ spec:
                   key: PORT
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: otel-collector:4317
+            - name: OPENBAO_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: core-openbao
+                  key: OPENBAO_TOKEN
           livenessProbe:
             httpGet:
               path: /healthz
