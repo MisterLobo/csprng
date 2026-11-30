@@ -204,6 +204,10 @@ Live build failed in `mediasoup-sys 0.24.0`'s bundled OpenSSL: `fatal error: lin
 
 User ruling: "Dockerfiles should expose the bound ports". Commit `d5eaeffbf` (`Refs: TKT-427`) sets Signal `EXPOSE 8081` + `EXPOSE 61666` and its HEALTHCHECK to `8081/healthz`, and adds Core `EXPOSE 50051` with `/healthz`, plus Ops `EXPOSE 8083`/`50054` with `/healthz`. These are metadata/health lines only; no bound port or Kustomize Service changed.
 
+### By-addition correction (2026-11-30) — Signal HTTP is 58088, not 8081
+
+User: "signal http port is 58088 per dev.sh". Verified `apps/signal/scripts/dev.sh:78` sets `PORT:=58088`; the `PORT=8081` in the help text (`:39`) and `env.example:6` is stale per `docs/architecture/ports.md:68`. Commit `97d927a4a` (`Refs: TKT-427`) changes Signal's bound HTTP to 58088 in `base/signal.yaml` (containerPort/Service/probes/Ingress backend), `signal-config PORT`, `signal.Dockerfile` EXPOSE + HEALTHCHECK, and both Tilt forwards (`58088` fullstack, `58088:58088` staging). gRPC remains 61666 per dev.sh:40.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
