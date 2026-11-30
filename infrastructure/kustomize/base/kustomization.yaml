@@ -47,7 +47,7 @@ configMapGenerator:
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey'
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops'
       - 'CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180'
-      - 'DEBUG=1'
+      - 'DEBUG=0'
       - 'ENV=staging'
       - 'GRACE_PERIOD_DURATION_SECONDS=3600'
       - 'GRPC_PORT=50051'

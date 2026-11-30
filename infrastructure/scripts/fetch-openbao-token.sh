@@ -131,7 +131,15 @@ add_secret_from_env() {
 sync_secret() {
   SECRET_ARGS=()
   add_secret_from_env OPENBAO_TOKEN "$ROOT_TOKEN"
-  add_secret_from_env DATABASE_URL "$DEV_DATABASE_URL"
+  # Host .env DSN points at localhost:5432 (native dev); the pod must dial
+  # the in-cluster postgres Service. Translate host form before mirroring.
+  local dsn=""
+  dsn="$(env_value DATABASE_URL)"
+  if [ -z "$dsn" ]; then dsn="$DEV_DATABASE_URL"; fi
+  dsn="$(printf '%s' "$dsn" | sed -e 's#@localhost:5432/#@postgres:5432/#g' -e 's#@\[::1\]:5432/#@postgres:5432/#g')"
+  SECRET_ARGS+=("--from-literal=DATABASE_URL=${dsn}")
+  echo "  DATABASE_URL: included (in-cluster host)."
+  dsn=""
   add_secret_from_env VALKEY_URL "$DEV_VALKEY_URL"
   local key
   # VAULT_TOKEN IS mirrored: credential-shaped by name, even though cmd/core
