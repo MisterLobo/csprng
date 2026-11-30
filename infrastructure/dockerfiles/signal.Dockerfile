@@ -16,7 +16,8 @@ COPY Cargo.toml Cargo.lock build.rs ./
 COPY config ./config
 COPY src ./src
 COPY proto /proto
-RUN cargo build --release --locked
+RUN cargo update -p engineioxide --precise 0.17.7 \
+    && cargo build --release
 
 # Runtime env (TKT-427) is supplied by the POD via envFrom (csprng-app-env,
 # signal-config, signal-secrets), never baked into this image. The dev CA
