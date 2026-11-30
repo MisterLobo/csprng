@@ -30,11 +30,12 @@ COPY --from=builder /app/.venv /app/.venv
 COPY --from=builder /app/src /app/src
 COPY --from=builder /app/pyproject.toml /app/
 
-EXPOSE 8080
+EXPOSE 8082
+EXPOSE 50053
 
 # The absolute interpreter keeps this check working without a baked PATH;
 # httpx is installed in the venv, not the system python.
 HEALTHCHECK --interval=30s --timeout=10s --start-period=10s --retries=3 \
-  CMD /app/.venv/bin/python -c "import httpx; httpx.get('http://localhost:8080/health').raise_for_status()" || exit 1
+  CMD /app/.venv/bin/python -c "import httpx; httpx.get('http://localhost:8082/healthz').raise_for_status()" || exit 1
 
 ENTRYPOINT ["/app/.venv/bin/python", "-m", "src"]
