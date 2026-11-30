@@ -39,7 +39,8 @@ ENV PORT=8080 \
     VALKEY_URL=rediss://default:valkey-dev-password@valkey:6380 \
     VALKEY_TLS_CA=/app/certs/dev-ca.crt \
     OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 \
-    OTEL_SERVICE_NAME=csprng-core
+    OTEL_SERVICE_NAME=csprng-core \
+    TEMPORAL_ADDRESS=temporal:7233
 COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 # Live update syncs source here; for Go, a restart is needed after sync
 COPY . .
@@ -59,7 +60,8 @@ ENV PORT=8080 \
     VALKEY_URL=rediss://default:valkey-dev-password@valkey:6380 \
     VALKEY_TLS_CA=/app/certs/dev-ca.crt \
     OTEL_EXPORTER_OTLP_ENDPOINT=otel-collector:4317 \
-    OTEL_SERVICE_NAME=csprng-core
+    OTEL_SERVICE_NAME=csprng-core \
+    TEMPORAL_ADDRESS=temporal:7233
 COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 
 EXPOSE 8080
