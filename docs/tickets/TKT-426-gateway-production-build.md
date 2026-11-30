@@ -119,6 +119,10 @@ No `kubectl`, `tilt`, `docker`, k3d, port-forward, package install, build or ser
 | `docs/tickets/TKT-426-gateway-production-build.md` | 2026-11-30 | <cut commit> |
 | `docs/tickets/README.md` (index row) | 2026-11-30 | <cut commit> |
 
+### By-addition correction (2026-11-30) — gateway probe paths
+
+The live rebuild risk named in this ticket was real: `infrastructure/kustomize/base/gateway.yaml:40,46` probed `/health`, but `apps/gateway/src/health/health.controller.ts:14,20` serves `/healthz` and `/readyz` (the Dockerfile HEALTHCHECK at `:50` already used `/healthz`). Fixed in commit `94cc8de14` (`Refs: TKT-426`): liveness → `/healthz`, readiness → `/readyz`. Manifest-only; no image rebuild needed for the probe change. This mirrors the Core readiness correction recorded in TKT-425.
+
 ## Risks / open questions
 
 - Gateway still uses a host `docker_build`; the rootless dockerd cannot push to host `localhost:5000`. If the user reports a push failure after the build is fixed, gateway needs the same Kaniko treatment as Core (separate slice).
