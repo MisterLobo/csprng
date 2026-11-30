@@ -359,7 +359,7 @@ if mode == 'fullstack':
     # Runtime port-forwards
     k8s_resource(
         workload='gateway',
-        port_forwards=['3000', '155005:55005'],
+        port_forwards=['3000', '15505:55005'],
         resource_deps=['registry-port-forward'],
     )
 
@@ -400,7 +400,7 @@ if mode == 'staging':
     runtime_images(staging=True)
 
     # STAGING MODE RESOURCES
-    k8s_resource(workload='gateway', port_forwards=['155005:55005'], resource_deps=['registry-port-forward'])
+    k8s_resource(workload='gateway', port_forwards=['15505:55005'], resource_deps=['registry-port-forward'])
     # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
     # gRPC local side remapped to 150051 to avoid the host core dev listener.
     k8s_resource(workload='core', port_forwards=['150051:50051'], resource_deps=['core-image'])
