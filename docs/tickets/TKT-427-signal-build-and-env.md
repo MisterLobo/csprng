@@ -172,6 +172,10 @@ Implementation shape: generalise Core's on-demand assets into reusable, paramete
 
 Live Kaniko build failed at `COPY proto /proto`: `proto: no such file or directory` (inside the Job workspace). Inspection of `tmp/signal-build-context.tar.gz` showed `gen/`, `scheduler.txt` and no `proto/` — i.e. neither `APP_CONTEXT_FILES` nor `APP_EXTRA_PATHS` from the Tilt `local_resource` cmd string reached `ensure-app-image.sh`. Fix in commit `2f4a6ebb7` (`Refs: TKT-427`): the script now sets app-specific defaults by name (`signal` → `APP_CONTEXT_FILES="Cargo.toml build.rs src config"`, `APP_EXTRA_PATHS=proto`) when those env vars are unset, so the context contract cannot be lost in Tilt cmd quoting. A read-only re-packaging probe produced a tarball with `./proto/` and no stray `gen/`/`scheduler.txt`. The Tilt cmd string keeps its explicit assignments as documented overrides.
 
+### By-addition correction (2026-11-30) — Signal builder needs rustc 1.95
+
+Live Kaniko build failed: `rustc 1.94.1 is not supported by ... lock_api@0.5.0 / parking_lot@0.13.0 / parking_lot_core@0.10.0 require rustc 1.95`. The Dockerfile's `rust:1.94-alpine` builder resolved crates above its toolchain. Bumped to `rust:1.95-alpine` in commit `6ba282348` (`Refs: TKT-427`); no dependency pinning was attempted because the failure is the toolchain floor, not a specific crate version. The stale PVC tarball carried the older Dockerfile, so a forced rebuild is required.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
