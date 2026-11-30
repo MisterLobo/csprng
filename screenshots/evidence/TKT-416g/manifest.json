@@ -24,6 +24,18 @@
     "size": 1456
   },
   {
+    "path": "s5-remember-me-continuity/after-run5.png",
+    "sha256": "6b0a0461ec769940561589a334cf70928bcb6fe2a83f71826d126b12632df764",
+    "bytes": 445505,
+    "size": 445505
+  },
+  {
+    "path": "s5-remember-me-continuity/after-run5.snapshot.txt",
+    "sha256": "7092f846e8af275e4a8b1bbb5efa11fd422f5eb5206c9d5fe64ecdd71fa86870",
+    "bytes": 1676,
+    "size": 1676
+  },
+  {
     "path": "s5-remember-me-continuity/after.png",
     "sha256": "883144b2cc8cf12072458fe153e3ab286d5dc4611828a3b3d1b795be4a146836",
     "bytes": 225842,
@@ -60,6 +72,18 @@
     "size": 1436
   },
   {
+    "path": "s5-remember-me-continuity/before-run5.png",
+    "sha256": "f8dbb7a97810b640b724a75b428d561f318d5dcf588eac45f904545e4a864e32",
+    "bytes": 396382,
+    "size": 396382
+  },
+  {
+    "path": "s5-remember-me-continuity/before-run5.snapshot.txt",
+    "sha256": "2ffa95410c86430753881983949547608d51660b470e4c7005f6ea4a7eb17a9b",
+    "bytes": 1378,
+    "size": 1378
+  },
+  {
     "path": "s5-remember-me-continuity/before.png",
     "sha256": "f8dbb7a97810b640b724a75b428d561f318d5dcf588eac45f904545e4a864e32",
     "bytes": 396382,
@@ -82,6 +106,12 @@
     "sha256": "655d9d08be3d4b4836d4309ad5f5557e3fbbdde335f67771819aba0e47a70c98",
     "bytes": 2214,
     "size": 2214
+  },
+  {
+    "path": "s5-remember-me-continuity/console-run5.json",
+    "sha256": "9293439b2c30e4f95e5dac3af0595ff8e3222fb3f15b44c69bd99ba93c7996ce",
+    "bytes": 739,
+    "size": 739
   },
   {
     "path": "s5-remember-me-continuity/console.json",
@@ -126,6 +156,12 @@
     "size": 1677
   },
   {
+    "path": "s5-remember-me-continuity/messages-run5.txt",
+    "sha256": "8d09bd39df219d7f866415eba9a02c6237e464efaeafe3958f36465bc52abb95",
+    "bytes": 2077,
+    "size": 2077
+  },
+  {
     "path": "s5-remember-me-continuity/messages.txt",
     "sha256": "24b14176a812ea1b54bcee477f29b73eb366051d9b73b8a73a86b56ee4b00483",
     "bytes": 1069,
@@ -142,6 +178,12 @@
     "sha256": "1c2f5c6f38d1358ea4f4459ed3c9eb10ae38690be53916eafb5790fbbdedfe60",
     "bytes": 8014,
     "size": 8014
+  },
+  {
+    "path": "s5-remember-me-continuity/network-run5.json",
+    "sha256": "cf2630b4171491982d336da051449343b6a3c4a491c0839206b05792f0b098ce",
+    "bytes": 4688,
+    "size": 4688
   },
   {
     "path": "s5-remember-me-continuity/network.json",
@@ -162,6 +204,12 @@
     "size": 13247
   },
   {
+    "path": "s5-remember-me-continuity/notes-run5.md",
+    "sha256": "974ffa4a8847b2b712d5b072f093048cf7dc55c42bc57c546e1e377f1e8165bb",
+    "bytes": 13757,
+    "size": 13757
+  },
+  {
     "path": "s5-remember-me-continuity/notes.md",
     "sha256": "d112ffc0ffa531ec044613a993ee695e3e761170f18f08fae41a8ef54e866e3e",
     "bytes": 9207,
@@ -178,6 +226,12 @@
     "sha256": "78580dab0d2505a11da72a1d167609e817da93dfc5b0710859df74687ce57063",
     "bytes": 28798,
     "size": 28798
+  },
+  {
+    "path": "s5-remember-me-continuity/recording-run5.webm",
+    "sha256": "cbc67a4a57d609ece448653a21b147191db7b7b9e1f03e05fbe772b91da003e0",
+    "bytes": 20513,
+    "size": 20513
   },
   {
     "path": "s5-remember-me-continuity/recording.webm",

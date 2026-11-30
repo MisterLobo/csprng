@@ -1,0 +1,32 @@
+[
+  {
+    "msgid": 6,
+    "level": "info",
+    "text": "%cDownload the React DevTools for a better development experience: https://react.dev/link/react-devtools font-weight:bold",
+    "args": 2
+  },
+  {
+    "msgid": 7,
+    "level": "log",
+    "text": "[HMR] connected",
+    "args": 1
+  },
+  {
+    "msgid": 8,
+    "level": "error",
+    "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+    "args": 0
+  },
+  {
+    "msgid": 9,
+    "level": "error",
+    "text": "Failed to load resource: the server responded with a status of 503 (Service Unavailable)",
+    "args": 0
+  },
+  {
+    "msgid": 10,
+    "level": "error",
+    "text": "error: JourneyApiError: Auth backend unreachable",
+    "args": 2
+  }
+]

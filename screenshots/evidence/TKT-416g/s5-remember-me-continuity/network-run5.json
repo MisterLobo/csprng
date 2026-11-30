@@ -1,0 +1,50 @@
+[
+  {
+    "protocol": "OBSERVATION",
+    "direction": "browser->DOM",
+    "timestamp": "2026-11-30T10:41:xx+08:00 (local clock minute at stage start; no response header for a DOM probe)",
+    "endpoint_or_event": "Stage-start viewport and media probes on the login page (http://localhost:3000/auth/login)",
+    "payload_or_excerpt": "{\"vp\":{\"innerWidth\":854,\"innerHeight\":480,\"devicePixelRatio\":1,\"href\":\"http://localhost:3000/auth/login\"},\"media\":{\"camera\":\"denied\",\"microphone\":\"denied\"},\"gum\":\"NotAllowedError\"}",
+    "source": "chrome-devtools-nomedia evaluate_script (returned value copied verbatim)"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->web",
+    "timestamp": "2026-11-30T10:4x+08:00 (local clock minute at capture; response header not read)",
+    "endpoint_or_event": "GET http://localhost:3000/api/auth/session (stage-start anonymous session check, reqid=49)",
+    "payload_or_excerpt": "401. Observed in list_network_requests; body not read. Expected anonymous state before sign-in.",
+    "source": "chrome-devtools-nomedia list_network_requests reqid=49"
+  },
+  {
+    "protocol": "HTTP",
+    "direction": "browser->gateway",
+    "timestamp": "Mon, 30 Nov 2026 02:43:14 GMT (= 2026-11-30T10:43:14+08:00)",
+    "endpoint_or_event": "POST http://localhost:3001/api/v1/auth/enroll (fresh test/dev account registration, reqid=52)",
+    "payload_or_excerpt": "503. Request headers verbatim: host:localhost:3001; origin:http://localhost:3000; referer:http://localhost:3000/; content-type:application/json; idempotency-key:6e85130c-ab38-4220-b6c1-769539a3e40e; content-length:123. Request body: {\"sub\":\"proof.rememberme.run5.1796006470@example.com\",\"registration_request\":<OPAQUE registration_request bytes omitted>}. Response body exactly {\"code\":\"upstream_unavailable\",\"message\":\"Auth backend unreachable\",\"request_id\":\"10efbafa-f70d-4a85-b4d1-f3e66411269f\"}. No authenticated session was established; no cookies were planted.",
+    "source": "chrome-devtools-nomedia get_network_request reqid=52; response header date Mon, 30 Nov 2026 02:43:14 GMT"
+  },
+  {
+    "protocol": "SERVER_LOG",
+    "direction": "gateway->core/signal",
+    "timestamp": "11/30/2026, 10:43:14 AM (gateway local clock)",
+    "endpoint_or_event": "Gateway AuthProxyService enroll.start backend failure",
+    "payload_or_excerpt": "[AuthProxyService] enroll.start request_id=10efbafa-f70d-4a85-b4d1-f3e66411269f outcome=backend_error code=UNAVAILABLE latency_ms=4 ; [TenantJourneyService] forward GetTenant request_id=663f8cef-165d-47b7-b98c-e4729b09f214 outcome=backend_error code=UNAUTHENTICATED latency_ms=21 ; [TenantContextMiddleware] tenant context: slug=localhost unresolvable via Core. Gateway defaults SIGNAL_AUTH_GRPC_URL=localhost:61666 (no override env set).",
+    "source": "/tmp/opencode/gw-final.log (gateway pid 160311 stdout/stderr), read-only after the failure"
+  },
+  {
+    "protocol": "OBSERVATION",
+    "direction": "conductor->venue",
+    "timestamp": "diagnosed 2026-11-30T10:44:32+08:00",
+    "endpoint_or_event": "Signal OpaqueAuth backend is DOWN — root cause of the 503; stage STOPPED here",
+    "payload_or_excerpt": "check-ports.sh: TCP localhost:58088 (signal (host)) connection refused; TCP localhost:61666 (signal gRPC (host)) connection refused. No signal process listening (ss -tlnp shows only :50051/:8080 core 166609 and :55005 gateway 160311). apps/signal/tmp/signal-debug.log last heartbeat 2026-11-29T16:37:52Z; no heartbeats since. Gateway /api/v1/auth/enroll AND /api/v1/auth/login both forward OPAQUE PAKE to Signal (auth.service.js login.start -> this.signal.startLogin, login.finish -> this.signal.finishLogin), so no authentication path exists while Signal is down. No service was started, no port-forward created, no retry with different input.",
+    "source": "./scripts/check-ports.sh, ss -tlnp, apps/gateway/dist/auth/auth.service.js, apps/signal/tmp/signal-debug.log"
+  },
+  {
+    "protocol": "OBSERVATION",
+    "direction": "browser->DOM",
+    "timestamp": "2026-11-30T10:44:xx+08:00 (local clock at capture)",
+    "endpoint_or_event": "Session-after (blocked) DOM state on /auth/register",
+    "payload_or_excerpt": "{\"href\":\"http://localhost:3000/auth/register\",\"heading\":\"Create Account\",\"hasSignInForm\":true,\"alertText\":\"Registration failed. Please try again or contact support if the problem persists.\"} — no authenticated dashboard, no Protected Route Active marker, no access-token expiry, no refresh POST, no rehydration. The decisive expiry/refresh boundary was never reached.",
+    "source": "chrome-devtools-nomedia evaluate_script; after-run5.snapshot.txt"
+  }
+]
