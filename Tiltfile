@@ -402,7 +402,7 @@ if mode == 'staging':
     # STAGING MODE RESOURCES
     k8s_resource(workload='gateway', port_forwards=['15505:55005'], resource_deps=['registry-port-forward'])
     # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
-    # gRPC local side remapped to 150051 to avoid the host core dev listener.
+    # gRPC local side remapped to 15051 to avoid the host core dev listener.
     k8s_resource(workload='core', port_forwards=['15051:50051'], resource_deps=['core-image'])
     k8s_resource(workload='signal', resource_deps=['registry-port-forward'])
     k8s_resource(workload='ai', port_forwards=['15053:50053'], resource_deps=['registry-port-forward'])
