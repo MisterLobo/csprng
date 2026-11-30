@@ -32,7 +32,7 @@ DATA_DIR="/openbao/data"
 # Pre-existing documented dev defaults, used ONLY when the gitignored .env has
 # no value: DSN credentials from config.go:136 (in-cluster host from the
 # former Dockerfile ENV) and the Valkey dev password from valkey.yaml:12-16.
-DEV_DATABASE_URL='postgres://csprng:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8'
+DEV_DATABASE_URL='postgres://csprng_app:csprng-dev@postgres:5432/csprng?sslmode=require&standard_conforming_strings=on&client_encoding=UTF8'
 DEV_VALKEY_URL='rediss://default:valkey-dev-password@valkey:6380'
 
 # Dev-only escape hatch: wipe pod + PVC, then run the normal ceremony fresh.
@@ -136,7 +136,7 @@ sync_secret() {
   local dsn=""
   dsn="$(env_value DATABASE_URL)"
   if [ -z "$dsn" ]; then dsn="$DEV_DATABASE_URL"; fi
-  dsn="$(printf '%s' "$dsn" | sed -e 's#@localhost:5432/#@postgres:5432/#g' -e 's#@\[::1\]:5432/#@postgres:5432/#g')"
+  dsn="$(printf '%s' "$dsn" | sed -e 's#@localhost:5432/#@postgres:5432/#g' -e 's#@\[::1\]:5432/#@postgres:5432/#g' -e 's#postgres://csprng:#postgres://csprng_app:#')"
   SECRET_ARGS+=("--from-literal=DATABASE_URL=${dsn}")
   echo "  DATABASE_URL: included (in-cluster host)."
   dsn=""
