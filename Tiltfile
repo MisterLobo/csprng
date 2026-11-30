@@ -94,9 +94,11 @@ k8s_resource(workload='registry')
 if mode != 'infra-only':
     local_resource('registry-port-forward', serve_cmd='kubectl -n csprng port-forward svc/registry 5000:5000', labels=['infra'], resource_deps=['registry'])
 
-# Core image (TKT-425): built IN-CLUSTER by Kaniko from a host-built Go
-# binary; Core has no host docker_build (the rootless dockerd cannot push to
-# the pinned in-cluster registry). The hook probes
+# Core image (TKT-425): built IN-CLUSTER by Kaniko from a tarball of the
+# local working tree (source + the existing Go 1.26 builder Dockerfile),
+# pushed straight to the pinned registry. Core has no host docker_build: the
+# rootless dockerd cannot reach the in-cluster registry via host localhost.
+# The hook probes
 # /v2/csprng/core/manifests/latest: 200 = no-op, 404 = build via the Core
 # Kaniko Job, anything else = fail closed. Guarded off infra-only, which
 # builds no images. Core's app resources gate on this instead of the host
@@ -362,7 +364,8 @@ if mode == 'fullstack':
     )
 
     # Core pulls the pinned in-cluster ref built by core-image; it needs no
-    # host push bridge (TKT-425). HTTP + gRPC forwards stay byte-identical.
+    # host push bridge (TKT-425). HTTP forward unchanged; gRPC local side
+    # remapped to 150051 because host core dev owns 50051.
     k8s_resource(
         workload='core',
         port_forwards=['8080', '150051:50051'],
@@ -398,7 +401,8 @@ if mode == 'staging':
 
     # STAGING MODE RESOURCES
     k8s_resource(workload='gateway', port_forwards=['155005:55005'], resource_deps=['registry-port-forward'])
-    # Pulls the pinned in-cluster ref built by core-image (no host push bridge).
+    # Pulls the pinned in-cluster ref built by core-image (no host push bridge);
+    # gRPC local side remapped to 150051 to avoid the host core dev listener.
     k8s_resource(workload='core', port_forwards=['150051:50051'], resource_deps=['core-image'])
     k8s_resource(workload='signal', resource_deps=['registry-port-forward'])
     k8s_resource(workload='ai', port_forwards=['150053:50053'], resource_deps=['registry-port-forward'])
