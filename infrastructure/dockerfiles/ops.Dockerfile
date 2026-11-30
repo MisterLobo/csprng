@@ -26,9 +26,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 COPY --from=builder /app/publish .
 
-EXPOSE 8080
+EXPOSE 8083
+EXPOSE 50054
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-  CMD curl -f http://localhost:8080/health || exit 1
+  CMD curl -f http://localhost:8083/healthz || exit 1
 
 ENTRYPOINT ["dotnet", "CsPrng.Ops.dll"]
