@@ -69,6 +69,16 @@ else
 fi
 [ -d "$CONTEXT_DIR" ] || { echo "Error: context dir not found: $CONTEXT_DIR" >&2; exit 2; }
 
+# App-specific context contract lives here, not only in the Tilt cmd string:
+# Tilt's local_resource cmd does not reliably propagate inline VAR=value
+# assignments to this script, so keep the defaults intrinsic to the app name.
+case "$APP" in
+  signal)
+    APP_CONTEXT_FILES="${APP_CONTEXT_FILES:-Cargo.toml build.rs src config}"
+    APP_EXTRA_PATHS="${APP_EXTRA_PATHS:-proto}"
+    ;;
+esac
+
 NAMESPACE="${NAMESPACE:-csprng}"
 PF_PORT="${PF_PORT:-15502}"
 FORCE_APP_IMAGE="${FORCE_APP_IMAGE:-0}"
