@@ -52,7 +52,7 @@ configMapGenerator:
       - 'GRACE_PERIOD_DURATION_SECONDS=3600'
       - 'GRPC_PORT=50051'
       - 'LOG_LEVEL=debug'
-      - 'NATS_TLS_CA=../../infrastructure/certs/dev-ca.crt'
+      - 'NATS_TLS_CA=/app/certs/dev-ca.crt'
       - 'OPAQUE_GRPC_HOST='
       - 'OTEL_SERVICE_NAME=csprng-core'
       - 'PAYMENTS_BACKEND=stripe'

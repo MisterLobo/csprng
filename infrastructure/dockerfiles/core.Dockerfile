@@ -13,17 +13,18 @@ RUN go mod download
 COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /core ./cmd/core
 
-# Runtime env (TKT-425) is supplied by the POD via ConfigMap csprng-app-env
-# (envFrom in base/core.yaml), not baked into this image. Secrets stay in
-# Secrets. The dev CA (CN=csprng-dev-CA) is still copied from the Kaniko
-# context so OPENBAO_CACERT / VALKEY_TLS_CA paths resolve inside the image.
+# Runtime env (TKT-425) is supplied by the POD via ConfigMaps/Secrets
+# (envFrom in base/core.yaml), not baked into this image. The dev CA BYTES
+# are likewise supplied by the POD: ConfigMap csprng-dev-ca is mounted at
+# /app/certs, so OPENBAO_CACERT / VALKEY_TLS_CA paths resolve without any
+# cert material in the image or the Kaniko context. ca-certificates is kept
+# for the system trust store.
 
 # Development stage (used by Tilt for live update)
 FROM alpine:3.20 AS development
 WORKDIR /app
 RUN apk add --no-cache ca-certificates git
 COPY --from=builder /core /app/core
-COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 # Live update syncs source here; for Go, a restart is needed after sync
 COPY . .
 
@@ -32,7 +33,6 @@ FROM scratch AS production
 WORKDIR /app
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /core /app/core
-COPY certs/dev-ca.crt /app/certs/dev-ca.crt
 
 EXPOSE 8080
 

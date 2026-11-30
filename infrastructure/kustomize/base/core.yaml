@@ -44,6 +44,10 @@ spec:
                 secretKeyRef:
                   name: core-openbao
                   key: OPENBAO_TOKEN
+          volumeMounts:
+            - name: dev-ca
+              mountPath: /app/certs
+              readOnly: true
           livenessProbe:
             httpGet:
               path: /healthz
@@ -63,6 +67,10 @@ spec:
             limits:
               cpu: 1000m
               memory: 1Gi
+      volumes:
+        - name: dev-ca
+          configMap:
+            name: csprng-dev-ca
 ---
 apiVersion: v1
 kind: Service

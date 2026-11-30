@@ -62,6 +62,14 @@ configMapGenerator:
   - name: pgtest-ext-init
     files:
       - pgtest/ext-init.sql
+  # TKT-425: the dev CA BYTES are a single cluster-side source, generated from
+  # the gitignored setup-generated file (NOT a literal path string). The name
+  # is hashed by kustomize; the nameReference transformer rewrites the volume
+  # reference in base/core.yaml. Loaded by both overlays/infra (fullstack) and
+  # overlays/staging (which includes ../../infra).
+  - name: csprng-dev-ca
+    files:
+      - ../../certs/dev-ca.crt
 
 # TKT-040: `labels` with includeSelectors:false (NOT commonLabels) — the
 # environment marker stays on pods/services for consistency but is kept OUT
