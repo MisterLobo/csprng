@@ -234,6 +234,10 @@ Earlier decision/evidence rows in this ticket recorded the gRPC **local** ports 
 - Disclosure: no standalone `kustomize` binary is installed and `kubectl kustomize` is forbidden by R5, so no live render was executed; resolution was verified by grep of the infra resource entry plus the staging overlay's `../../infra` inclusion. ✅
 - `gate-doc-integrity --quiet` → `REGRESSION=0`; stamp-order/future → `PASS` ✅
 
+### By-addition correction (2026-11-30) — Core readiness probe
+
+The live pod reached Running but its readiness probe returned 404: `base/core.yaml:51` still used `path: /ready`, while Core serves `GET /readyz` (`apps/core/internal/server/server.go:1146`) and `GET /healthz` for liveness (`server.go:1145`). Fixed to `/readyz` in commit `dfbfd0851` (`Refs: TKT-425`); liveness was already correct. This is a manifest-only change — no image rebuild required. The related probe defects for other runtimes (AI's `/health`, etc.) remain owned elsewhere and are out of this slice.
+
 ## Risks / open questions
 
 - The hook script runs `kubectl` on the host and is invoked by Tilt (user-owned runtime); agents never run it.
