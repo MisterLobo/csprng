@@ -184,6 +184,10 @@ Live Kaniko build failed at `mediasoup-sys v0.24.1` build script: `Failed to gen
 
 Live Kaniko build failed: `/usr/bin/python3: No module named pip` → `mediasoup-sys` build.rs panicked with `Failed to install Python invoke package`. Added `py3-pip` to the builder apk set and `python3 -m pip install --no-cache-dir --break-system-packages invoke` in commit `9cdf28af3` (`Refs: TKT-427`). The rustfmt component from the previous fix is retained. A forced rebuild is required so the packaged tarball contains this Dockerfile.
 
+### By-addition decision (2026-11-30) — app manifests declare dev HTTP + gRPC ports
+
+User ruling: "fix app yaml each has grpc, http ports must use same port as dev", with gateway/admin/web excluded (no gRPC ports). Chosen values are the dev.sh numbers: core `8080`/`50051`, signal `8081`/`61666`, ai `8082`/`50053`, ops `8083`/`50054`. Commit `51a6f9508` (`Refs: TKT-427`) adds `name: grpc` containerPort + Service port to core/signal/ai/ops, changes signal's HTTP from stale 58088 to 8081 (probes + Ingress backend + staging Tilt forward updated), changes ai/ops HTTP from 8080 to 8082/8083 with probes corrected to `/healthz`/`/readyz`, and sets the matching PORT/GRPC_PORT literals in `core-config`/`signal-config`/`ai-config`/`ops-config`. A foreign uncommitted `ENV=staging` hunk in `base/kustomization.yaml` was deliberately left out of the staged patch (filtered via `git apply --cached`) and remains in the working tree for its owner.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
