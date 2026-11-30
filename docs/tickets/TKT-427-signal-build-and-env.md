@@ -192,6 +192,10 @@ User ruling: "fix app yaml each has grpc, http ports must use same port as dev",
 
 Live build failed inside `socketioxide 0.18.7` (`E0284`/`E0283` on `engine_svc.poll_ready`) because the lockless Kaniko context resolved `engineioxide 0.17.9` (published 2026-11-01), which adds a second `tower_service::Service` impl; root `Cargo.lock:2172` pins the known-good `0.17.7`. Commit `466780fcc` (`Refs: TKT-427`) stages repo-root `Cargo.lock` into the Signal tarball via the intrinsic `APP_EXTRA_PATHS`, adds `COPY Cargo.lock ./` and `cargo build --release --locked` to the Dockerfile, and removes the ineffective env assignments from the Tilt `local_resource` cmd (the intrinsic defaults now own the context). Read-only staging probe: tarball contains `Cargo.lock` + `./proto/`, no stray `gen/`/`scheduler.txt`. Forced rebuild required.
 
+### By-addition decision (2026-11-30) — Kaniko layer cache
+
+Added `--cache=true`, `--cache-repo=10.43.109.94:5000/csprng/build-cache` and `--cache-ttl=336h` to the generic Job template in `6c30a473a` (`Refs: TKT-427`), and the same to Core's Job in `9531f41c9` (`Refs: TKT-425`). Kaniko caches RUN/COPY layers in the in-cluster registry (`--cache-run-layers` defaults true per the Kaniko README), so crate/uv downloads in stable early layers are reused on rebuilds. Limiting rule from the docs: after a cache miss, later layers are built without consulting the cache — keep base/toolchain steps stable to preserve hits.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
