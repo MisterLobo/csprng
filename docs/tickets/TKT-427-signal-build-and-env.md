@@ -98,6 +98,16 @@ Implementation lane pastes executed static evidence here BY ADDITION. No cluster
 | `docs/tickets/TKT-427-signal-build-and-env.md` | 2026-11-30 | <cut commit> |
 | `docs/tickets/README.md` (index row) | 2026-11-30 | <cut commit> |
 
+### By-addition decision (2026-11-30) — port-forward sequencing
+
+The user first asked to drop gRPC host forwards (apps use in-cluster Service DNS and only HTTP probes need host access) — landed as `73696055a`, which also added HTTP probe forwards in staging (`gateway 13000:3000`, `core 8080`, `signal 8081:8080`, `ai 8082:8080`, `ops 8083:8080`). The user then corrected: **remove the gRPC forwards only once every app is verified up and running**. Restored in `504b4d13e`; both HTTP and gRPC forwards are present in fullstack and staging. The earlier removal is retained as landed history and is SUPERSEDED by this ruling. Removal trigger: all app workloads Ready and probed, after which a separate narrow commit drops only the gRPC entries.
+
+### By-addition decision (2026-11-30) — build Signal with in-cluster Kaniko, not host `docker_build`
+
+The user ruled: "same way as core build the images via kaniko dont you think". The host `docker_build` push to `localhost:5000` was proven impossible (rootless dockerd runs in its own network namespace; `registry.yaml:4-12`), and Core now works only because Kaniko builds and pushes inside the cluster. Therefore Signal's image MUST be built by a Kaniko Job from a tarball of the local working tree, using `csprng-dev-ca`-style shared infrastructure. The earlier AC1 (`context='apps/signal'` in a `docker_build`) is SUPERSEDED by this decision; the Dockerfile/context fix and the two-tier env work remain.
+
+Implementation shape: generalise Core's on-demand assets into reusable, parameterised ones so later apps (gateway, ops, ai, web, admin) can reuse them: a shared `build-context` PVC (already exists), a Job template parameterised by app name, `ensure-app-image.sh <app> <context-dir>` (probe → tarball → helper pod `kubectl cp` → Job → wait → re-probe), and `watch-app-kaniko-logs.sh` (read-only log stream). Core's currently-working `core-kaniko-job.yaml` / `ensure-core-image.sh` / `watch-core-kaniko-logs.sh` stay byte-identical — do not refactor a verified workload. Tiltfile: remove Signal's `docker_build`; add guarded `local_resource('signal-image', ...)` (resource_deps keep registry) and `signal-kaniko-logs`; Signal's `k8s_resource` depends on `signal-image` plus the existing deps. Keep bare selector contract for other apps and all port-forwards untouched. Record that convergence of Core onto the generic assets is a follow-up after all apps are verified.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
