@@ -176,6 +176,10 @@ Live Kaniko build failed at `COPY proto /proto`: `proto: no such file or directo
 
 Live Kaniko build failed: `rustc 1.94.1 is not supported by ... lock_api@0.5.0 / parking_lot@0.13.0 / parking_lot_core@0.10.0 require rustc 1.95`. The Dockerfile's `rust:1.94-alpine` builder resolved crates above its toolchain. Bumped to `rust:1.95-alpine` in commit `6ba282348` (`Refs: TKT-427`); no dependency pinning was attempted because the failure is the toolchain floor, not a specific crate version. The stale PVC tarball carried the older Dockerfile, so a forced rebuild is required.
 
+### By-addition correction (2026-11-30) — rustfmt needed for signal codegen
+
+Live Kaniko build failed at `mediasoup-sys v0.24.1` build script: `Failed to generate Rust code from flatbuffers: Unable to write the file to rustfmt — Broken pipe (os error 32)` (planus-codegen pipes generated Rust through `rustfmt`). The `rust:1.95-alpine` builder lacks that component. Added `rustup component add rustfmt` to the builder stage in commit `1ef7d4e01` (`Refs: TKT-427`); apk dependencies are unchanged. A forced rebuild is required to replace the stale tarball in the build-context PVC.
+
 ## Risks / open questions
 
 - Signal still uses a host `docker_build`; the rootless dockerd push path may fail as it did for Core. If so, Kaniko migration is a follow-up.
