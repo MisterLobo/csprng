@@ -27,6 +27,10 @@ spec:
           envFrom:
             - configMapRef:
                 name: csprng-app-env
+            - configMapRef:
+                name: core-config
+            - secretRef:
+                name: core-openbao
           env:
             - name: PORT
               valueFrom:

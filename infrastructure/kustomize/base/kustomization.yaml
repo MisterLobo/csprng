@@ -26,6 +26,12 @@ configMapGenerator:
   - name: core-config
     literals:
       - PORT=8080
+      - GRPC_PORT=50051
+      - OTEL_SERVICE_NAME=csprng-core
+      - LOG_LEVEL=info
+      - CSPRNG_TENANT_ADMIN_ASSERTION_ISSUER=csprng-ops
+      - CSPRNG_TENANT_ADMIN_ASSERTION_AUDIENCE=tenant-admin-journey
+      - CSPRNG_TENANT_ADMIN_ASSERTION_TTL_SECONDS=180
   - name: signal-config
     literals:
       - PORT=8080
